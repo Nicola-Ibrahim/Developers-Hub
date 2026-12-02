@@ -49,7 +49,15 @@ class MenuTests(unittest.TestCase):
         os.close(slave)
         output = bytearray()
         try:
-            time.sleep(0.05)
+            deadline = time.monotonic() + 5
+            while b"Your choice: " not in output and time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if ready:
+                    output.extend(os.read(master, 4096))
+            if b"Your choice: " not in output:
+                process.kill()
+                process.wait()
+                self.fail("TTY menu did not show its prompt")
             os.write(master, data.encode())
             deadline = time.monotonic() + 5
             while process.poll() is None and time.monotonic() < deadline:
@@ -61,6 +69,7 @@ class MenuTests(unittest.TestCase):
                         break
             if process.poll() is None:
                 process.kill()
+                process.wait()
                 self.fail("TTY menu did not exit after receiving the selection")
         finally:
             os.close(master)
