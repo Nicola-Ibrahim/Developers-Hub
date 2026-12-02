@@ -143,6 +143,9 @@ def test_packaged_stack():
             service.pop("build", None)
             service["pull_policy"] = "missing"
             if name in {"postgres", "migrate", "api", "worker"}:
+                # The canonical Compose file uses interpolated environment
+                # fields; this isolated test supplies its own private env file.
+                service.pop("environment", None)
                 service["env_file"] = [str(backend_env)]
             if name in {"migrate", "api", "worker"}:
                 service["image"] = os.environ.get("PLATFORM_TEST_API_IMAGE", "devops-hub-api:local")

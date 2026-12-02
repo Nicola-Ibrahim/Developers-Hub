@@ -1,22 +1,28 @@
-name: Platform CI
+name: CI
 
 on:
-  pull_request:
   push:
     branches: ["**"]
+  pull_request:
   workflow_call:
+    inputs:
+      skip_packaged_stack:
+        description: Skip local image packaging; release workflow runs acceptance on scanned release images.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: platform-ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16.6
@@ -43,11 +49,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
-      - name: Lint and format
+      - name: Lint, type check and format
         run: |
           uv run --frozen ruff check src migrations tests
           uv run --frozen ruff format --check src migrations tests
-      - run: uv run --frozen mypy src
+          uv run --frozen mypy src
       - name: Render approved FastAPI acceptance application
         run: |
           uv run --frozen python - <<'PYTHON'
@@ -55,9 +61,7 @@ jobs:
           from pathlib import Path
           from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
           target = Path(os.environ["RUNNER_TEMP"]) / "generated-fastapi"
-          catalog = FilesystemTemplateCatalog(
-              Path("src/devops_platform/infra/templates/catalogs"),
-          )
+          catalog = FilesystemTemplateCatalog(Path("src/devops_platform/infra/templates/catalogs"))
           for item in catalog.render("python-fastapi", "1.0.0", {"application_name": "ci-demo"}):
               path = target / item.path
               path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,8 +74,7 @@ jobs:
           uv run --frozen ruff check app tests
           uv run --frozen ruff format --check app tests
           uv run --frozen pytest -q
-      - name: Prepare isolated lifecycle images
-        working-directory: .
+      - name: Build test fixture image
         run: |
           docker pull postgres:16
           docker build -t devops-hub/generated-fastapi:ci "$RUNNER_TEMP/generated-fastapi"
@@ -86,17 +89,20 @@ jobs:
             openpolicyagent/opa:1.0.1-static run --server --addr=0.0.0.0:8181 /policies
           trap 'docker stop platform-ci-opa >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8181/health >/dev/null; then
-              break
-            fi
+            curl --fail --silent http://127.0.0.1:8181/health >/dev/null && break
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:8181/health >/dev/null
           uv run --frozen pytest -q
       - run: uv build
+      - name: Validate authorization policies
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
+          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
 
   infrastructure:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,47 +116,45 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: docker/setup-compose-action@v2
+        with:
+          version: v2.34.0
       - name: Install Ansible and declared collections
         run: |
           python -m pip install --disable-pip-version-check 'ansible-core==2.18.2'
           ansible-galaxy collection install -r infrastructure/ansible/requirements.yml
       - name: Check playbook syntax
-        env:
-          ANSIBLE_CONFIG: ${{ github.workspace }}/infrastructure/ansible/hosting/ansible.cfg
         run: |
           ANSIBLE_CONFIG="$GITHUB_WORKSPACE/infrastructure/ansible/local/ansible.cfg" ansible-playbook -i infrastructure/ansible/local/inventory/local.yml infrastructure/ansible/local/playbooks/bootstrap-local.yml --syntax-check
-          ansible-playbook -i infrastructure/ansible/hosting/inventory/staging.yml infrastructure/ansible/hosting/playbooks/setup.yml --syntax-check
-      - name: Validate local Compose model
-        run: docker compose config --quiet
-      - name: Check developer and hosting scripts without live resources
+          ANSIBLE_CONFIG="$GITHUB_WORKSPACE/infrastructure/ansible/hosting/ansible.cfg" ansible-playbook -i infrastructure/ansible/hosting/inventory/staging.yml infrastructure/ansible/hosting/playbooks/setup.yml --syntax-check
+      - name: Check local configuration and scripts
         run: |
+          docker compose --env-file /dev/null config --quiet
           bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh infrastructure/scripts/*.sh
           sh -n docker-entrypoint.sh
           python -m unittest discover -s scripts/tests -v
-      - name: Validate authorization policies
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
-          docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
-
-
-  packaged-images:
-    # Release validation exercises the actual multi-architecture images before promotion.
-    if: github.ref_type != 'tag'
-    runs-on: ubuntu-latest
+  packaged-stack:
+    if: ${{ !inputs.skip_packaged_stack }}
     needs: [backend, infrastructure]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: docker/setup-compose-action@v2
+        with:
+          version: v2.34.0
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.8.6"
           enable-cache: true
       - run: uv sync --frozen --python 3.12
-      - name: Build packaged API and OPA
+      - name: Build local images from the source checkout
         run: |
-          docker compose --env-file /dev/null build api opa
-          docker pull postgres:16
+          docker build -t devops-hub-api:local -f Dockerfile .
+          docker build -t devops-hub-opa:local -f infrastructure/policies/Dockerfile infrastructure/policies
+          docker pull postgres:16.6
       - name: Run packaged-stack acceptance
         env:
           PLATFORM_RUN_PACKAGED_ACCEPTANCE: "1"
@@ -158,11 +162,5 @@ jobs:
           PLATFORM_TEST_API_IMAGE: devops-hub-api:local
           PLATFORM_TEST_OPA_IMAGE: devops-hub-opa:local
         run: uv run --frozen pytest -q tests/acceptance
-      - name: Start portable stack from an isolated directory
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir="$(mktemp -d)"
-          docker compose --env-file /dev/null --profile '*' config --no-env-resolution --no-path-resolution --format json |
-            python3 scripts/release_compose.py --local devops-hub-api:local devops-hub-opa:local postgres:16.6 > "$dir/compose.yaml"
-          bash scripts/smoke_stack.sh "$dir/compose.yaml"
+      - name: Start source-independent stack from a clean directory
+        run: bash scripts/smoke_stack.sh

@@ -5,7 +5,9 @@ docker_start() {
   [[ $# -eq 0 ]] || { fail 'up takes no options' 2; return $?; }
   require_local_docker || return 1
   python3 "${REPO_ROOT}/scripts/helpers/init_env.py" || { fail 'Local environment initialization failed.'; return 1; }
-  local_compose up --build -d --wait --remove-orphans || { fail 'Compose startup/readiness failed (including migration completion).'; return 1; }
+  docker build --tag devops-hub-api:local --file "${REPO_ROOT}/Dockerfile" "${REPO_ROOT}" || { fail 'Could not build the local API image.'; return 1; }
+  docker build --tag devops-hub-opa:local --file "${REPO_ROOT}/infrastructure/policies/Dockerfile" "${REPO_ROOT}/infrastructure/policies" || { fail 'Could not build the local OPA image.'; return 1; }
+  local_compose up -d --wait --remove-orphans || { fail 'Compose startup/readiness failed (including migration completion).'; return 1; }
   printf 'Core services passed Compose readiness. API: http://127.0.0.1:8000/health/ready\n'
 }
 

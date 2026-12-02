@@ -101,10 +101,14 @@ class DeveloperCommandTests(unittest.TestCase):
     def test_up_and_down_use_core_compose_and_preserve_volumes(self):
         result = self.run_command("up")
         self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        self.assertIn("build --tag devops-hub-api:local", calls)
+        self.assertIn("build --tag devops-hub-opa:local", calls)
         self.assertIn(
-            "--project-name devops-hub up --build -d --wait --remove-orphans",
-            self.log.read_text(),
+            "--project-name devops-hub up -d --wait --remove-orphans",
+            calls,
         )
+        self.assertNotIn("compose build", calls)
         self.assertEqual(self.run_command("down").returncode, 0)
         self.assertIn(
             "--project-name devops-hub down --remove-orphans",
@@ -132,7 +136,12 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertNotIn("./infrastructure/policies:/policies:ro", compose)
         self.assertIn("data.devops.authorization.decision.policy_revision", compose)
         self.assertIn("service_completed_successfully", compose)
-        self.assertIn("127.0.0.1:8000:8000", compose)
+        self.assertIn('published: "${API_PORT:-8000}"', compose)
+        self.assertIn("host_ip: 127.0.0.1", compose)
+        self.assertNotIn("build:", compose)
+        self.assertNotIn("pull_policy: build", compose)
+        self.assertIn("pull_policy: missing", compose)
+        self.assertIn("${API_IMAGE:-devops-hub-api:local}", compose)
 
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
@@ -272,9 +281,11 @@ class DeveloperCommandTests(unittest.TestCase):
             + str(self.root / "compose.yaml")
             + " --project-directory "
             + str(self.root)
-            + " --project-name devops-hub up --build -d --wait --remove-orphans",
+            + " --project-name devops-hub up -d --wait --remove-orphans",
             self.log.read_text(),
         )
+        self.assertIn("build --tag devops-hub-api:local", self.log.read_text())
+        self.assertIn("build --tag devops-hub-opa:local", self.log.read_text())
         self.assertNotIn("profile", result.stderr.lower())
         self.assertNotIn("worker startup", result.stdout.lower())
 
@@ -289,7 +300,7 @@ class DeveloperCommandTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("up --build -d --wait --remove-orphans", self.log.read_text())
+        self.assertIn("up -d --wait --remove-orphans", self.log.read_text())
         self.log.unlink()
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],

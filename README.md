@@ -26,15 +26,16 @@ The frontend is an external system that consumes the API. Its source and deploym
 Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, and Python 3.
 
 From the repository root, `scripts/dev.sh up` initializes private credentials
-and starts the stack. The API and OPA use `pull_policy: build` so they build
-from the current checkout. PostgreSQL uses `pull_policy: missing` and stores
-data in `devops-hub_control_plane_data`. Alembic completes before the API
-starts. The API and OPA run without source or policy mounts.
+and builds the API and OPA images from the current checkout before starting
+the stack. The canonical `compose.yaml` contains image references only and
+uses `pull_policy: missing`; the development script owns local image builds.
+PostgreSQL stores data in `devops-hub_control_plane_data`. Alembic completes
+before the API starts. The API and OPA run without source or policy mounts.
 
 - API documentation at <http://127.0.0.1:8000/docs>
 - Readiness at <http://127.0.0.1:8000/health/ready>
 
-Stop local services with `docker compose down`. This preserves the PostgreSQL volume.
+Stop local services with `scripts/dev.sh down`. This preserves the PostgreSQL volume.
 
 ## Development
 
@@ -71,7 +72,7 @@ uv run mypy src
 uv run pytest -q tests/unit
 ```
 
-Integration tests may require a disposable PostgreSQL database or Docker depending on the test. See [tests](tests/) and [CI](.github/workflows/platform-ci.yml).
+Integration tests may require a disposable PostgreSQL database or Docker depending on the test. See [tests](tests/) and [CI](.github/workflows/ci.yml).
 
 ## Published stack
 
@@ -101,7 +102,8 @@ See [Docker's Compose OCI guide](https://docs.docker.com/compose/how-tos/oci-art
 
 ## Releases
 
-Platform CI runs on branch pushes and pull requests. A release uses a stable
+Platform CI runs on branch pushes and pull requests without publishing
+artifacts. A release uses a stable
 `vMAJOR.MINOR.PATCH` tag on a commit already reviewed and merged into
 protected `main`. Configure a repository tag ruleset to restrict creation,
 updates and deletion of release tags to authorized maintainers. Configure
@@ -109,16 +111,19 @@ the `release` GitHub environment to allow release tags and require an
 independent reviewer. Set `RELEASE_PUBLISH_ENABLED=true` when these protections
 are in place.
 
-The tag workflow repeats CI against the tagged commit, builds AMD64 and
-ARM64 images, scans the image candidates, and promotes matching API, OPA,
-and Compose versions. Publishing is separate from deployment.
+The tag workflow reuses CI validation against the tagged commit, builds each
+AMD64 and ARM64 API and OPA image once, scans the immutable image digests,
+then adds matching release tags and publishes the Compose application with
+Docker Compose's native OCI publisher. This pins image references to digests
+without rebuilding them. Publishing is separate from deployment.
 
 ECR publishing is optional. The existing Terraform publish role trusts
 `refs/heads/main`, so it cannot authorize the tag job in the protected
 `release` environment. Review a narrowly scoped trust policy for
 `repo:OWNER/REPOSITORY:environment:release` before setting
 `AWS_ECR_TAG_RELEASE_ENABLED=true` and configuring the AWS publishing
-variables.
+variables. The mirror copies the already scanned API manifest and does not
+build it again. AWS trust changes are intentionally not included here.
 
 ## Repository map
 
