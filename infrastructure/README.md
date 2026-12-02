@@ -4,13 +4,19 @@
 
 `Terraform 1.10+` · `AWS` · `EC2` · `EBS` · `ECR` · `S3` · `IAM / OIDC`
 
-[Project overview](../../../README.md) · [C4 architecture](../../../docs/architecture.md) · [Backend](../../../backend/README.md)
+[Project overview](../README.md) · [C4 architecture](../docs/architecture.md) · [Backend](../backend/README.md)
 
 ---
 
 ## Scope
 
 This Terraform configuration describes an **optional AWS hosting target**. It is not required for the local demonstration and does not constitute an automated production deployment.
+
+Platform operations owns the hosting and local workspace configuration, backup
+and recovery tools, OPA deployment, and Prometheus configuration and alerts.
+Backend authorization owns the Rego decision rules and tests in [policies/](policies/).
+DeveloperPlatform owns the execution of developer-requested resources through
+its [provisioning infrastructure](../backend/src/devops_platform/infra/provisioning/).
 
 | Infrastructure | Responsibility |
 | --- | --- |
@@ -52,7 +58,7 @@ flowchart LR
 ### 1. Create protected Terraform state storage
 
 ```bash
-cd state-bootstrap
+cd terraform/state-bootstrap
 terraform init
 terraform plan -var='state_bucket_name=your-globally-unique-bucket'
 ```
@@ -90,10 +96,10 @@ The EBS data volume is **not formatted automatically**. Its initializer requires
 
 | Area | Path |
 | --- | --- |
-| S3 state bootstrap | [`state-bootstrap/`](state-bootstrap/) |
-| AWS host and IAM resources | [`aws-platform/`](aws-platform/) |
-| Platform host setup | [Ansible playbook](../ansible/playbooks/setup.yml) |
-| Backup and restore utilities | [`../scripts/`](../scripts/) |
+| S3 state bootstrap | [`state-bootstrap/`](terraform/state-bootstrap/) |
+| AWS host and IAM resources | [`aws-platform/`](terraform/aws-platform/) |
+| Platform host setup | [Ansible playbook](ansible/hosting/playbooks/setup.yml) |
+| Backup and restore utilities | [`scripts/`](scripts/) |
 
 ---
 

@@ -31,8 +31,8 @@ from devops_platform.infra.persistence.application_bindings import (
 from devops_platform.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
 )
-from devops_platform.infra.providers.docker_application import DockerApplicationAdapter
 from devops_platform.infra.providers.github import GitHubRepositoryAdapter
+from devops_platform.infra.provisioning.adapters.docker_application import DockerApplicationAdapter
 from devops_platform.infra.security.approval import StaticApprovedImageCatalog
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from devops_platform.infra.security.fingerprint import Sha256RequestFingerprint

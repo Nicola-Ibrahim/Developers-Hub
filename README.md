@@ -105,6 +105,6 @@ To inspect or stop local services:
 | Project resources, application delivery and workers | [`backend/src/devops_platform`](backend/src/devops_platform/) |
 | HTTP API and backend runtime | [`backend/src/api`](backend/src/api/) · [`backend/src/backend.py`](backend/src/backend.py) |
 | Developer dashboard | [`frontend/src/features`](frontend/src/features/) |
-| Infrastructure configuration | [`ops`](ops/) · [Terraform notes](ops/hosting/terraform/README.md) |
+| Infrastructure configuration | [`infrastructure`](infrastructure/) · [Terraform notes](infrastructure/terraform/README.md) |
 
 Cross-system diagrams remain in [`docs/`](docs/README.md). Backend and frontend diagrams are maintained with their component documentation in [`backend/docs/`](backend/docs/README.md) and [`frontend/docs/`](frontend/docs/README.md).

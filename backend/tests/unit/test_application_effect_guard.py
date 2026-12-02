@@ -9,7 +9,7 @@ from devops_platform.application.interfaces.software_delivery import (
     DeliveryClaim,
     DeliveryResult,
 )
-from devops_platform.infra.workers.application_host import ApplicationDeliveryHost
+from devops_platform.infra.provisioning.workers.application_host import ApplicationDeliveryHost
 
 
 def test_application_effect_and_completion_keep_exclusive_ownership():

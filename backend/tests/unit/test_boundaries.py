@@ -98,7 +98,10 @@ def violation(module, target):
         return module_context is not None and module_parts[1:2] in (["application"], ["domain"])
     if module_context:
         layer_parts = module_parts[1:2]
-        if module.startswith(module_context + ".infra.workers.") and other == "backend":
+        if (
+            module.startswith(module_context + ".infra.provisioning.workers.")
+            and other == "backend"
+        ):
             return False
         if target in {
             "shared.application.interfaces.unit_of_work",

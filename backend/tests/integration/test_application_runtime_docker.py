@@ -36,11 +36,11 @@ from devops_platform.infra.persistence.models.resources import (
     Resource,
     ResourceSecret,
 )
-from devops_platform.infra.providers.application_runtime import (
+from devops_platform.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
-from devops_platform.infra.providers.docker_application import DockerApplicationAdapter
-from devops_platform.infra.providers.docker_postgres import DockerPostgresProvider
+from devops_platform.infra.provisioning.adapters.docker_application import DockerApplicationAdapter
+from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from identity.infra.persistence.models.user import InternalUserRow
 

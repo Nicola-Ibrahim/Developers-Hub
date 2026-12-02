@@ -13,7 +13,7 @@ Edit the `.drawio` source and keep its SVG preview synchronized. See [documentat
 
 ## Supporting illustrations
 
-These SVG illustrations describe Ansible-based hosting and deployment concepts. They are contextual assets, not authoritative deployment diagrams; use the editable AWS hosting diagram and current [Terraform instructions](../../ops/hosting/terraform/README.md) for the repository's actual hosting definition.
+These SVG illustrations describe Ansible-based hosting and deployment concepts. They are contextual assets, not authoritative deployment diagrams; use the editable AWS hosting diagram and current [Terraform instructions](../../infrastructure/terraform/README.md) for the repository's actual hosting definition.
 
 - [Ansible in CI/CD](images/ansible.svg)
 - [SSH deployment compared with Ansible](images/deploy_with_ansible.svg)

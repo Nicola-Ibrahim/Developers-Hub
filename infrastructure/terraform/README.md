@@ -18,7 +18,7 @@ back it up; this directory intentionally has no remote backend. Review cost and
 retention before applying either configuration.
 
 ```sh
-cd ops/hosting/terraform/state-bootstrap
+cd infrastructure/terraform/state-bootstrap
 terraform init
 terraform plan -var='state_bucket_name=<globally-unique-name>'
 # Apply only after reviewing the plan and approving AWS access.
@@ -39,7 +39,7 @@ VPN /32 or another approved CIDR. SSM is the deploy path and database ports are
 never public.
 
 ```sh
-cd ops/hosting/terraform/aws-platform
+cd infrastructure/terraform/aws-platform
 terraform init -backend-config=backend.hcl
 terraform fmt -check -recursive
 terraform plan -var-file=private.tfvars
@@ -109,7 +109,7 @@ daily systemd timer. The private age identity remains outside the host and bucke
 ## Safe teardown
 
 Before destroying the host, export any platform control-plane data using the
-backup procedure in `../../../docs/operations.md`, stop new resource requests, inspect
+[backup utility](../scripts/backup-control-plane.sh), stop new resource requests, inspect
 and remove developer resources through the platform lifecycle API, then review
 the Terraform destroy plan and expected EC2/EBS/EIP costs. Preserve or deliberately
 remove the Terraform state bucket through a separate reviewed process. Terraform

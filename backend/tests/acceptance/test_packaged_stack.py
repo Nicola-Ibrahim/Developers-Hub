@@ -120,7 +120,11 @@ def test_packaged_stack():
         # Provider acceptance owns its worker; it is not a local-stack service.
         model["services"]["worker"] = {
             **model["services"]["migrate"],
-            "command": ["python", "-m", "devops_platform.infra.workers.resource_worker"],
+            "command": [
+                "python",
+                "-m",
+                "devops_platform.infra.provisioning.workers.resource_worker",
+            ],
             "restart": "unless-stopped",
             "depends_on": {
                 "postgres": {"condition": "service_healthy"},
@@ -292,7 +296,7 @@ from devops_platform.application.interfaces.resources import (
     DatabaseCredentials,
     ProvisioningJob,
 )
-from devops_platform.infra.providers.docker_postgres import DockerPostgresProvider
+from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.persistence.models.resources import QuotaBudget
 from shared.infra.settings import Settings
 from shared.infra.persistence.database import create_async_database_engine

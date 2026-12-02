@@ -110,7 +110,7 @@ flowchart LR
 - **PostgreSQL:** source of truth for control-plane resources, identities, and operation state; schema managed explicitly by Alembic.
 - **OPA:** policy decisions for identity authorization; project-specific authorization also lives in the platform application.
 - **Docker:** implemented local runtime provider; cloud provider support remains future work.
-- **Terraform and Ansible:** supporting hosting/bootstrap infrastructure in [`ops/`](../ops/), not proof of an automated production deployment.
+- **Terraform and Ansible:** supporting hosting/bootstrap infrastructure in [`infrastructure/`](../infrastructure/), not proof of an automated production deployment.
 
 ## Key source entry points
 
@@ -122,7 +122,7 @@ flowchart LR
 | Backend startup and dependency bindings | [`backend/src/backend.py`](../backend/src/backend.py) |
 | Identity module dispatch | [`backend/src/identity/infra/module.py`](../backend/src/identity/infra/module.py) |
 | Platform per-operation DI | [`backend/src/devops_platform/infra/di/providers_action.py`](../backend/src/devops_platform/infra/di/providers_action.py) |
-| Resource worker | [`backend/src/devops_platform/infra/workers/resource_worker.py`](../backend/src/devops_platform/infra/workers/resource_worker.py) |
-| Application delivery worker | [`backend/src/devops_platform/infra/workers/application_host.py`](../backend/src/devops_platform/infra/workers/application_host.py) |
+| Resource worker | [`backend/src/devops_platform/infra/provisioning/workers/resource_worker.py`](../backend/src/devops_platform/infra/provisioning/workers/resource_worker.py) |
+| Application delivery worker | [`backend/src/devops_platform/infra/provisioning/workers/application_host.py`](../backend/src/devops_platform/infra/provisioning/workers/application_host.py) |
 
 *Diagrams document the architecture visible in the current repository; they do not constitute integration or production-readiness certification.*

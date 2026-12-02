@@ -30,7 +30,7 @@ from devops_platform.infra.persistence.repositories.worker_queue import (
     PostgresResourceEffectGuard,
     SqlAlchemyProvisioningQueue,
 )
-from devops_platform.infra.providers.docker_postgres import DockerPostgresProvider
+from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from shared.infra.settings import Settings
 

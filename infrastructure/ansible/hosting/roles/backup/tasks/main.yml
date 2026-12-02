@@ -35,7 +35,7 @@
 
 - name: Install encrypted control-plane backup script
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../scripts/backup-control-plane.sh"
+    src: "{{ playbook_dir }}/../../../scripts/backup-control-plane.sh"
     dest: /usr/local/sbin/platform-control-plane-backup
     owner: root
     group: root

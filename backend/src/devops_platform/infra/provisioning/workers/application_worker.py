@@ -4,7 +4,7 @@ import argparse
 import asyncio
 
 from backend import BackendRuntime
-from devops_platform.infra.workers.application_host import (
+from devops_platform.infra.provisioning.workers.application_host import (
     ApplicationDeliveryHost,
     run_application_worker,
 )

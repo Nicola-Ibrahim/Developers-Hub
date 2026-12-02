@@ -16,7 +16,7 @@ from devops_platform.application.interfaces.software_delivery import (
 from devops_platform.application.software_delivery.shared.database_binding import (
     ApplicationDatabaseBinding,
 )
-from devops_platform.infra.providers.docker_application import DockerApplicationAdapter
+from devops_platform.infra.provisioning.adapters.docker_application import DockerApplicationAdapter
 
 #
 

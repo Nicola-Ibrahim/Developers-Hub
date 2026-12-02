@@ -7,7 +7,7 @@ on:
       - "frontend/**"
       - "compose.yaml"
       - ".dockerignore"
-      - "ops/**"
+      - "infrastructure/**"
       - "scripts/**"
       - ".github/workflows/**"
   push:
@@ -17,7 +17,7 @@ on:
       - "frontend/**"
       - "compose.yaml"
       - ".dockerignore"
-      - "ops/**"
+      - "infrastructure/**"
       - "scripts/**"
       - ".github/workflows/**"
 
@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           docker run --detach --rm --name platform-ci-opa \
             --publish 127.0.0.1:8181:8181 \
-            --volume "$GITHUB_WORKSPACE/ops/policies:/policies:ro" \
+            --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" \
             openpolicyagent/opa:1.0.1-static run --server --addr=0.0.0.0:8181 /policies
           trap 'docker stop platform-ci-opa >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 30); do
@@ -143,31 +143,31 @@ jobs:
           terraform_version: "1.10.5"
           terraform_wrapper: false
       - name: Check Terraform formatting
-        run: terraform fmt -check -recursive ops/hosting/terraform
+        run: terraform fmt -check -recursive infrastructure/terraform
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install Ansible and declared collections
         run: |
           python -m pip install --disable-pip-version-check 'ansible-core==2.18.2'
-          ansible-galaxy collection install -r ops/ansible-requirements.yml
+          ansible-galaxy collection install -r infrastructure/ansible/requirements.yml
       - name: Check playbook syntax
         env:
-          ANSIBLE_CONFIG: ${{ github.workspace }}/ops/hosting/ansible/ansible.cfg
+          ANSIBLE_CONFIG: ${{ github.workspace }}/infrastructure/ansible/hosting/ansible.cfg
         run: |
-          ANSIBLE_CONFIG="$GITHUB_WORKSPACE/ops/local/ansible/ansible.cfg" ansible-playbook -i ops/local/ansible/inventory/local.yml ops/local/ansible/playbooks/bootstrap-local.yml --syntax-check
-          ansible-playbook -i ops/hosting/ansible/inventory/staging.yml ops/hosting/ansible/playbooks/setup.yml --syntax-check
+          ANSIBLE_CONFIG="$GITHUB_WORKSPACE/infrastructure/ansible/local/ansible.cfg" ansible-playbook -i infrastructure/ansible/local/inventory/local.yml infrastructure/ansible/local/playbooks/bootstrap-local.yml --syntax-check
+          ansible-playbook -i infrastructure/ansible/hosting/inventory/staging.yml infrastructure/ansible/hosting/playbooks/setup.yml --syntax-check
       - name: Validate local Compose model
         run: docker compose config --quiet
       - name: Check developer and hosting scripts without live resources
         run: |
-          bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh ops/hosting/scripts/*.sh
+          bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh infrastructure/scripts/*.sh
           sh -n backend/docker-entrypoint.sh
           python -m unittest discover -s scripts/tests -v
       - name: Validate authorization policies
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE/ops/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
-          docker run --rm -v "$GITHUB_WORKSPACE/ops/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
+          docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
+          docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
 
   packaged-images:
     if: github.ref != 'refs/heads/main' || vars.AWS_PUBLISH_ROLE_ARN == ''

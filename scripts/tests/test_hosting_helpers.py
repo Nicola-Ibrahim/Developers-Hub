@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HELPERS = Path(__file__).resolve().parents[2] / "ops/hosting/scripts/helpers"
+HELPERS = Path(__file__).resolve().parents[2] / "infrastructure/scripts/helpers"
 
 
 def load(name):

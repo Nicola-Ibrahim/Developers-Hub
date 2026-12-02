@@ -173,7 +173,7 @@ def test_registered_operations_have_unique_ids_and_explicit_policy_coverage():
     protected = {
         operation_id(message) for message in operations if message.__name__ not in EXEMPT_OPERATIONS
     }
-    policy_dir = Path(__file__).resolve().parents[3] / "ops" / "policies"
+    policy_dir = Path(__file__).resolve().parents[3] / "infrastructure" / "policies"
     policy_ids = {
         match
         for policy in policy_dir.glob("*.rego")

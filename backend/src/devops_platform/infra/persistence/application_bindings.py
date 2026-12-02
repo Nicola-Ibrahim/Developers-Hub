@@ -16,7 +16,7 @@ from devops_platform.application.software_delivery.shared.database_binding impor
 )
 from devops_platform.infra.persistence.models.delivery import ApplicationRow
 from devops_platform.infra.persistence.models.resources import Resource, ResourceSecret
-from devops_platform.infra.providers.application_runtime import (
+from devops_platform.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher

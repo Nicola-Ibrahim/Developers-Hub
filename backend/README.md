@@ -42,7 +42,7 @@ or action scope. Container construction checks for missing message registrations
 the registry rejects duplicate bindings. Routes call `execute()` or `query()` on the modules.
 
 Identity and DeveloperPlatform dispatch protected operations through the policies in
-[`ops/policies/`](../ops/policies/). Rego evaluates current actor, project, and ownership
+[`infrastructure/policies/`](../infrastructure/policies/). Rego evaluates current actor, project, and ownership
 facts supplied by the backend.
 The API authenticates sessions and tokens through Identity, including CSRF validation
 for cookie-authenticated writes. Platform checks current membership and credential scope
@@ -91,7 +91,7 @@ The repository includes an optional Terraform target for a single Ubuntu EC2 Doc
 
 ![AWS backend server deployment](docs/diagrams/aws-backend.svg)
 
-[Editable draw.io source](docs/diagrams/aws-backend.drawio) · [Terraform hosting instructions](../ops/hosting/terraform/README.md)
+[Editable draw.io source](docs/diagrams/aws-backend.drawio) · [Terraform hosting instructions](../infrastructure/terraform/README.md)
 
 - One public backend entry point; Identity and DeveloperPlatform remain in the same FastAPI application.
 - PostgreSQL and OPA are private to the runtime network. There is no public database ingress.
@@ -134,8 +134,8 @@ Migrations are **explicit**, not part of API startup. Compose-only service names
 
 ```bash
 cd backend
-uv run python -m devops_platform.infra.workers.resource_worker
-uv run python -m devops_platform.infra.workers.application_worker
+uv run python -m devops_platform.infra.provisioning.workers.resource_worker
+uv run python -m devops_platform.infra.provisioning.workers.application_worker
 ```
 
 API documentation: `http://127.0.0.1:8000/docs` · Health: `/health/live`, `/health/ready`, `/health/authorization`.
@@ -149,7 +149,7 @@ API documentation: `http://127.0.0.1:8000/docs` · Health: `/health/live`, `/hea
 | Domain models | [`src/devops_platform/domain/`](src/devops_platform/domain/) |
 | Identity | [`src/identity/`](src/identity/) |
 | Backend runtime and DI | [`src/backend.py`](src/backend.py) |
-| Resource and delivery workers | [`src/devops_platform/infra/workers/`](src/devops_platform/infra/workers/) |
+| Resource and delivery workers | [`src/devops_platform/infra/provisioning/workers/`](src/devops_platform/infra/provisioning/workers/) |
 
 ## Quality checks
 
