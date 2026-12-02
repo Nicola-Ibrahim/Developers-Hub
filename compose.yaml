@@ -16,7 +16,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "PGPASSWORD=\"$${POSTGRES_PASSWORD}\" psql --no-password --host=127.0.0.1 --username=\"$${POSTGRES_USER}\" --dbname=\"$${POSTGRES_DB}\" --quiet --tuples-only --command='SELECT 1'",
+          "PGPASSWORD=\"$${POSTGRES_PASSWORD}\" psql --no-password --host=postgres --username=\"$${POSTGRES_USER}\" --dbname=\"$${POSTGRES_DB}\" --quiet --tuples-only --command='SELECT 1'",
         ]
       interval: 3s
       timeout: 3s
