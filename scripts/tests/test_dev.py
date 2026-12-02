@@ -81,11 +81,11 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertEqual(self.run_command("help").returncode, 0)
         self.assertEqual(self.run_command("up", "--unknown").returncode, 2)
         self.assertFalse(self.log.exists())
-        self.assertFalse((self.root / "backend/.env").exists())
+        self.assertFalse((self.root / ".env").exists())
 
     def test_unreachable_daemon_does_not_generate_credentials(self):
         self.assertNotEqual(self.run_command("up", DOCKER_TEST_INFO="1").returncode, 0)
-        self.assertFalse((self.root / "backend/.env").exists())
+        self.assertFalse((self.root / ".env").exists())
 
     def test_remote_daemon_is_refused_for_start_and_stop(self):
         for action in ("up", "down", "status"):
@@ -96,7 +96,7 @@ class DeveloperCommandTests(unittest.TestCase):
                 0,
             )
         self.assertFalse(self.log.exists())
-        self.assertFalse((self.root / "backend/.env").exists())
+        self.assertFalse((self.root / ".env").exists())
 
     def test_up_and_down_use_core_compose_and_preserve_volumes(self):
         result = self.run_command("up")
@@ -116,7 +116,7 @@ class DeveloperCommandTests(unittest.TestCase):
         for args in (("up", "--resources"), ("up", "--application-delivery")):
             self.assertEqual(self.run_command(*args).returncode, 2)
         self.assertFalse(self.log.exists())
-        self.assertFalse((self.root / "backend/.env").exists())
+        self.assertFalse((self.root / ".env").exists())
 
     def test_compose_contract_has_exact_five_services_without_profiles(self):
         compose = (self.root / "compose.yaml").read_text()

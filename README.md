@@ -1,110 +1,88 @@
 # Developers-Hub
 
-**A self-service internal developer platform for creating applications, provisioning temporary infrastructure, and managing local delivery.**
+Developers-Hub is a self-service internal developer platform and backend engineering project. It provides identity and access management, durable resource provisioning, and application delivery through a Python modular monolith.
 
-`Python 3.12` · `FastAPI` · `Next.js` · `PostgreSQL` · `SQLAlchemy` · `Dishka` · `Docker` · `OPA`
+**Stack:** Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy · Dishka · Docker · Open Policy Agent
 
-[Architecture](#architecture) · [Engineering decisions](#engineering-decisions) · [Run locally](#run-locally) · [Backend](backend/README.md) · [Frontend](frontend/README.md) · [Technical deep dive](docs/architecture.md)
+## Capabilities
 
-## Why I built it
-
-A developer should not need to repeat repository setup, database configuration, access management, and deployment steps for every new project.
-
-**Developers-Hub explores how those tasks can become one reusable developer experience**—while keeping infrastructure operations secure, recoverable, and independent of HTTP request lifetimes.
-
-## What you can do
-
-| Workflow | Capability |
-| --- | --- |
-| **Create** | Start applications from versioned FastAPI, Node.js, and ASP.NET Core templates; integrate with GitHub when configured. |
-| **Provision** | Request approved temporary PostgreSQL databases with quotas, leases, and controlled cleanup. |
-| **Deliver** | Manage local Docker application delivery, deployment steps, retries, and optional pull-request previews. |
-| **Control access** | Use project roles, browser sessions, API tokens, CSRF protection, and shared OPA authorization. |
-| **Track operations** | Review durable resource and delivery status, activity, failures, and retry outcomes in a Next.js workspace. |
+- **Identity:** accounts, browser sessions, API tokens, project roles, and authorization.
+- **DeveloperPlatform:** project membership, temporary PostgreSQL resources, leases, operations, and application delivery.
+- **Durable execution:** workers claim jobs from PostgreSQL, perform external effects outside database transactions, and persist outcomes for retries and recovery.
+- **Starter applications:** versioned FastAPI, Node.js, and ASP.NET Core templates, with optional GitHub integration.
 
 ## Architecture
 
-### C4 Level 1 — System context
+Identity and DeveloperPlatform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate worker processes execute long-running resource and delivery operations.
 
-Who uses the platform and which external systems it interacts with.
+![Developers-Hub system context](docs/c4/system-context.svg)
 
-![Developers-Hub system context: developers, operator, platform, GitHub and Docker](docs/c4/system-context.svg)
+[Editable system context](docs/c4/system-context.drawio) · [Container view](docs/c4/containers.svg) · [Editable container view](docs/c4/containers.drawio) · [Architecture details](docs/architecture.md) · [Diagram index](docs/README.md)
 
-[Editable draw.io source](docs/c4/system-context.drawio)
+The frontend is an external system that consumes the API. Its source and deployment are maintained outside this repository.
 
-### C4 Level 2 — Containers
+## Run the backend locally
 
-The independently running applications and data stores. The frontend and backend have distinct runtime boundaries, but the backend itself remains a modular monolith.
+Requires Docker Engine or Docker Desktop, Docker Compose v2, Python 3.12+, and `uv`.
 
-![Developers-Hub container architecture](docs/c4/containers.svg)
-
-[Editable draw.io source](docs/c4/containers.drawio)
-
-**Inside the API:** `Identity` owns users, credentials, API tokens and sessions; `DeveloperPlatform` owns project access, resources and delivery. They are bounded contexts within one application, not separate microservices. Background workers execute external operations separately and use durable PostgreSQL state.
-
-### Architecture guide
-
-| View | What it explains |
-| --- | --- |
-| [Backend documentation and diagrams](backend/docs/README.md) | C4 components, provisioning, delivery, and optional server deployment |
-| [Frontend documentation and diagrams](frontend/docs/README.md) | C4 components and frontend hosting alternatives |
-| [Backend operations](backend/README.md#aws-server-deployment) | Optional Terraform-defined EC2 host; illustrative runtime placement |
-| [Image publishing](backend/README.md#image-publishing) | CI, immutable ECR images and the reserved deployment path |
-| [Architecture deep dive](docs/architecture.md) | Transaction semantics, source entry points and recovery |
-
-### A provisioning request, end to end
-
-![Durable provisioning workflow](backend/docs/diagrams/provisioning.svg)
-
-[Editable draw.io source](backend/docs/diagrams/provisioning.drawio)
-
-**The principle:** accept work durably, perform external effects outside database transactions, and recover through explicit job state rather than holding an HTTP request open. Progress is exposed through authorized status reads; SSE is planned.
-
-## Engineering decisions
-
-| Design choice | Rationale |
-| --- | --- |
-| **DDD-inspired modular monolith** | Keep domain boundaries clear without paying the operational cost of microservices. |
-| **Typed commands, queries, and Dishka DI** | Keep use cases separate from HTTP and infrastructure wiring. |
-| **PostgreSQL-backed durable jobs** | Survive retries and worker restarts using claim tokens, leases, idempotency, and recorded outcomes. |
-| **Short transaction boundaries** | Commit the intent before provisioning; do not hold locks during Docker or GitHub operations. |
-| **Defense-in-depth access** | Project-scoped permissions, HttpOnly sessions, CSRF checks, policy evaluation, and audit events. |
-| **Independent frontend hosting** | Preserve the server-side API proxy and allow hosting decisions to evolve independently of the backend. |
-
-## Run locally
-
-**Requirements:** Docker Engine or Docker Desktop, Docker Compose v2, and Python 3.
-
-```bash
-git clone https://github.com/Nicola-Ibrahim/Developers-Hub.git
-cd Developers-Hub
-./scripts/dev.sh up
+```sh
+uv sync --frozen
+cp .env.example .env
+# Set the local database and OPA URLs in .env as documented there.
+docker compose up --build
 ```
 
-The script creates local development configuration and starts the **core services**: dashboard, API, policy service, PostgreSQL and migrations.
+Compose runs PostgreSQL, OPA, migrations, and the API for local backend development and testing. It does not start resource or delivery workers. See [local development](#development) for host-native commands.
 
-- **Dashboard:** <http://127.0.0.1:3000> (includes a synthetic guest preview)
-- **API docs:** <http://127.0.0.1:8000/docs>
-- **Readiness:** <http://127.0.0.1:8000/health/ready>
+- API documentation at <http://127.0.0.1:8000/docs>
+- Readiness at <http://127.0.0.1:8000/health/ready>
 
-> **Development status:** Active prototype, not a production deployment. Workers and real provisioning require operator configuration. The guest preview does not provision infrastructure. SSE progress streaming and cloud providers are planned. The reviewed README reports outstanding CI failures; see [CI](.github/workflows/platform-ci.yml) for checks. AWS hosting definitions are optional, not evidence of a running production environment.
+Stop local services with `docker compose down`. The PostgreSQL volume is named and retained by Compose. To remove it, use an explicit volume removal command after confirming its data is disposable.
 
-To inspect or stop local services:
+## Development
 
-```bash
-./scripts/dev.sh status
-./scripts/dev.sh down
+Run migrations explicitly and start the API from the repository root:
+
+```sh
+uv run alembic upgrade head
+uv run fastapi dev --host 127.0.0.1 --port 8000
 ```
 
-## Explore the code
+Workers run as separate processes and require a configured provider:
 
-| Interested in… | Start here |
+```sh
+uv run python -m devops_platform.infra.provisioning.workers.resource_worker
+uv run python -m devops_platform.infra.provisioning.workers.application_worker
+```
+
+Run checks with:
+
+```sh
+uv run ruff check src migrations tests
+uv run ruff format --check src migrations tests
+uv run mypy src
+uv run pytest -q tests/unit
+```
+
+Integration tests may require a disposable PostgreSQL database or Docker depending on the test. See [tests](tests/) and [CI](.github/workflows/platform-ci.yml).
+
+## Repository map
+
+| Path | Responsibility |
 | --- | --- |
-| Domain boundaries and transaction orchestration | [Architecture deep dive](docs/architecture.md) |
-| Authentication, sessions and authorization | [`backend/src/identity`](backend/src/identity/) |
-| Project resources, application delivery and workers | [`backend/src/devops_platform`](backend/src/devops_platform/) |
-| HTTP API and backend runtime | [`backend/src/api`](backend/src/api/) · [`backend/src/backend.py`](backend/src/backend.py) |
-| Developer dashboard | [`frontend/src/features`](frontend/src/features/) |
-| Infrastructure configuration | [`infrastructure`](infrastructure/) · [Terraform notes](infrastructure/terraform/README.md) |
+| `src/api/` | FastAPI routes and transport schemas |
+| `src/identity/` | Identity bounded context |
+| `src/devops_platform/` | DeveloperPlatform bounded context, including provisioning and delivery adapters |
+| `src/shared/` | Cross-context technical primitives |
+| `src/backend.py` | Backend runtime lifecycle and dependency assembly |
+| `tests/` | Unit, integration, and acceptance coverage |
+| `migrations/` | Alembic migration history |
+| `infrastructure/` | Hosting and operations, local AWS Emulator, Terraform, OPA, Ansible, and monitoring |
+| `scripts/` | Local developer tooling |
+| `docs/` | Architecture documentation and diagrams |
 
-Cross-system diagrams remain in [`docs/`](docs/README.md). Backend and frontend diagrams are maintained with their component documentation in [`backend/docs/`](backend/docs/README.md) and [`frontend/docs/`](frontend/docs/README.md).
+DeveloperPlatform workers use durable operation records and preserve resource identity through scoped ownership labels and reconciliation. Terraform state and production hosting configuration remain separate from local emulator state. The [infrastructure guide](infrastructure/README.md) documents operational boundaries.
+
+## Status
+
+This repository is an actively evolving backend and platform engineering project. Local Docker provisioning is implemented. Production cloud provisioning and SSE progress streaming are not part of the current application behavior. Hosting Terraform describes an optional target and does not indicate a live production deployment.

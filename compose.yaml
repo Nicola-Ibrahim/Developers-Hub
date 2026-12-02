@@ -5,7 +5,7 @@ services:
     image: postgres:16.6
     restart: unless-stopped
     env_file:
-      - path: backend/.env
+      - path: .env
         required: false
     volumes: [control_plane_data:/var/lib/postgresql/data]
     networks: [control]
@@ -19,10 +19,10 @@ services:
     image: devops-hub-api:local
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: Dockerfile
     command: ["alembic", "upgrade", "head"]
     env_file:
-      - path: backend/.env
+      - path: .env
         required: false
     networks: [control]
     depends_on:
@@ -33,9 +33,9 @@ services:
     image: devops-hub-api:local
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: Dockerfile
     env_file:
-      - path: backend/.env
+      - path: .env
         required: false
     ports: ["127.0.0.1:8000:8000"]
     networks: [control]
@@ -64,21 +64,6 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
-    restart: unless-stopped
-
-  frontend:
-    image: devops-hub-frontend:local
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
-    env_file:
-      - path: frontend/.env
-        required: false
-    ports: ["127.0.0.1:3000:3000"]
-    networks: [control]
-    depends_on:
-      api:
-        condition: service_healthy
     restart: unless-stopped
 
 networks:

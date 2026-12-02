@@ -85,10 +85,10 @@ def control_plane_volume_exists() -> bool:
 
 
 def initialize(root: Path) -> None:
-    for directory in (root / "backend", root / "frontend", root / ".local"):
+    for directory in (root, root / "frontend", root / ".local"):
         if directory.is_symlink():
             raise RuntimeError("Refusing symlink in local configuration directories")
-    backend = root / "backend/.env"
+    backend = root / ".env"
     frontend = root / "frontend/.env"
     legacy = root / ".local/secrets"
     if legacy.is_symlink():
@@ -100,7 +100,7 @@ def initialize(root: Path) -> None:
     ]
     if not backend.exists() and not present and control_plane_volume_exists():
         raise RuntimeError(
-            "Existing local database volume found; restore backend/.env instead of generating new credentials"
+            "Existing local database volume found; restore .env instead of generating new credentials"
         )
     if any((legacy / name).is_symlink() for name in present):
         raise RuntimeError("Refusing symlink in legacy local secrets")

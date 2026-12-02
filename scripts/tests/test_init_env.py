@@ -16,7 +16,7 @@ class InitEnvTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        (self.root / "backend").mkdir()
+        (self.root).mkdir()
         (self.root / "frontend").mkdir()
         self.volume_check = patch.object(
             init_env, "control_plane_volume_exists", return_value=False
@@ -29,14 +29,14 @@ class InitEnvTests(unittest.TestCase):
 
     def test_creates_private_files_without_printing_values(self):
         init_env.initialize(self.root)
-        backend = self.root / "backend/.env"
+        backend = self.root / ".env"
         frontend = self.root / "frontend/.env"
         self.assertEqual(backend.stat().st_mode & 0o777, 0o600)
         self.assertEqual(frontend.stat().st_mode & 0o777, 0o600)
         self.assertIn("PLATFORM_DATABASE_URL=", backend.read_text())
 
     def test_existing_complete_files_are_preserved_and_made_private(self):
-        backend = self.root / "backend/.env"
+        backend = self.root / ".env"
         frontend = self.root / "frontend/.env"
         backend.write_text(
             "POSTGRES_PASSWORD=old\nPLATFORM_DATABASE_URL=db\nPLATFORM_TOKEN_PEPPER=x\nPLATFORM_INSTALLATION_ID=id\nPLATFORM_RESOURCE_KEY=key\n"
@@ -48,7 +48,7 @@ class InitEnvTests(unittest.TestCase):
         self.assertEqual(backend.stat().st_mode & 0o777, 0o600)
 
     def test_incomplete_existing_file_is_not_overwritten(self):
-        backend = self.root / "backend/.env"
+        backend = self.root / ".env"
         backend.write_text("CUSTOM=value\n")
         with self.assertRaisesRegex(RuntimeError, "missing"):
             init_env.initialize(self.root)
@@ -57,7 +57,7 @@ class InitEnvTests(unittest.TestCase):
     def test_symlink_env_is_refused(self):
         outside = self.root / "outside"
         outside.write_text("untouched\n")
-        (self.root / "backend/.env").symlink_to(outside)
+        (self.root / ".env").symlink_to(outside)
         with self.assertRaisesRegex(RuntimeError, "symlink"):
             init_env.initialize(self.root)
         self.assertEqual(outside.read_text(), "untouched\n")
@@ -70,8 +70,8 @@ class InitEnvTests(unittest.TestCase):
             init_env.initialize(self.root)
 
     def test_symlink_component_directory_is_refused(self):
-        (self.root / "backend").rmdir()
-        (self.root / "backend").symlink_to(
+        (self.root).rmdir()
+        (self.root).symlink_to(
             self.root / "frontend", target_is_directory=True
         )
         with self.assertRaisesRegex(RuntimeError, "symlink"):

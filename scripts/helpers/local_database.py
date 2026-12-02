@@ -33,34 +33,34 @@ def _dotenv(path: Path) -> dict[str, str]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
-        raise InvalidConfiguration("backend/.env could not be read") from None
+        raise InvalidConfiguration(".env could not be read") from None
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
         if stripped.startswith("export "):
-            raise InvalidConfiguration("Unsupported backend/.env syntax")
+            raise InvalidConfiguration("Unsupported .env syntax")
         match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)", stripped)
         if not match:
-            raise InvalidConfiguration("Unsupported backend/.env syntax")
+            raise InvalidConfiguration("Unsupported .env syntax")
         key, raw = match.groups()
         if "${" in raw or re.search(r"\$[A-Za-z_]", raw):
             raise InvalidConfiguration(
-                "Interpolated backend/.env values are unsupported"
+                "Interpolated .env values are unsupported"
             )
         if raw.startswith(("'", '"')):
             quote = raw[0]
             if len(raw) < 2 or raw[-1] != quote:
-                raise InvalidConfiguration("Unsupported backend/.env quoting")
+                raise InvalidConfiguration("Unsupported .env quoting")
             value = raw[1:-1]
             if quote == '"' and "\\" in value:
                 raise InvalidConfiguration(
-                    "Escaped backend/.env values are unsupported"
+                    "Escaped .env values are unsupported"
                 )
         else:
             value = raw.split(" #", 1)[0].rstrip()
             if any(char in value for char in ("'", '"', "`", "\\")):
-                raise InvalidConfiguration("Unsupported backend/.env value syntax")
+                raise InvalidConfiguration("Unsupported .env value syntax")
         values[key.upper()] = value
     return values
 
@@ -123,7 +123,7 @@ def _configured_url(values: dict[str, str], target: str) -> str:
         )
     value = values.get("PLATFORM_DATABASE_URL") or values.get("DATABASE_URL")
     if not value:
-        raise InvalidConfiguration("backend/.env must configure PLATFORM_DATABASE_URL")
+        raise InvalidConfiguration(".env must configure PLATFORM_DATABASE_URL")
     return value
 
 
@@ -196,7 +196,7 @@ def main() -> int:
                     "Local commands require uppercase configuration names"
                 )
         values = (
-            _dotenv(args.root / "backend" / ".env") if args.target == "compose" else {}
+            _dotenv(args.root / ".env") if args.target == "compose" else {}
         )
         environment = (
             os.environ.get("PLATFORM_ENVIRONMENT", "local")

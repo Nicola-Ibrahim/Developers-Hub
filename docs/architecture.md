@@ -48,10 +48,10 @@ Platform HTTP operations use Dishka `ACTION` scopes. Identity workflows such as 
 
 | Context | Owns | In the code |
 | --- | --- | --- |
-| **Identity** | Users, credentials, API tokens, browser sessions, authentication and session security | [`backend/src/identity/`](../backend/src/identity/) |
-| **DeveloperPlatform** | Projects, project membership and authorization, resource admission/leases, operations, application delivery | [`backend/src/devops_platform/`](../backend/src/devops_platform/) |
-| **HTTP API** | Request and response mapping, calls to Identity and DeveloperPlatform | [`backend/src/api/`](../backend/src/api/) |
-| **Backend runtime** | Process lifecycle and assembly of context-owned Dishka providers | [`backend/src/backend.py`](../backend/src/backend.py) |
+| **Identity** | Users, credentials, API tokens, browser sessions, authentication and session security | [`src/identity/`](../src/identity/) |
+| **DeveloperPlatform** | Projects, project membership and authorization, resource admission/leases, operations, application delivery | [`src/devops_platform/`](../src/devops_platform/) |
+| **HTTP API** | Request and response mapping, calls to Identity and DeveloperPlatform | [`src/api/`](../src/api/) |
+| **Backend runtime** | Process lifecycle and assembly of context-owned Dishka providers | [`src/backend.py`](../src/backend.py) |
 
 The two contexts share a PostgreSQL control-plane database. Their separation is primarily **code, ownership, and domain behavior**, not separate databases or deployments.
 
@@ -105,7 +105,7 @@ flowchart LR
 
 ## Runtime and operational boundaries
 
-- **API and dashboard:** core Compose services for local development.
+- **API:** core Compose services for local development.
 - **Workers:** independent processes, not automatically started by the core Compose stack.
 - **PostgreSQL:** source of truth for control-plane resources, identities, and operation state; schema managed explicitly by Alembic.
 - **OPA:** policy decisions for identity authorization; project-specific authorization also lives in the platform application.
@@ -116,13 +116,13 @@ flowchart LR
 
 | Concern | Source |
 | --- | --- |
-| API assembly and routes | [`backend/src/api/`](../backend/src/api/) |
-| Typed dispatch registry | [`backend/src/shared/dispatch.py`](../backend/src/shared/dispatch.py) |
-| Platform HTTP transaction boundary | [`backend/src/devops_platform/infra/module.py`](../backend/src/devops_platform/infra/module.py) |
-| Backend startup and dependency bindings | [`backend/src/backend.py`](../backend/src/backend.py) |
-| Identity module dispatch | [`backend/src/identity/infra/module.py`](../backend/src/identity/infra/module.py) |
-| Platform per-operation DI | [`backend/src/devops_platform/infra/di/providers_action.py`](../backend/src/devops_platform/infra/di/providers_action.py) |
-| Resource worker | [`backend/src/devops_platform/infra/provisioning/workers/resource_worker.py`](../backend/src/devops_platform/infra/provisioning/workers/resource_worker.py) |
-| Application delivery worker | [`backend/src/devops_platform/infra/provisioning/workers/application_host.py`](../backend/src/devops_platform/infra/provisioning/workers/application_host.py) |
+| API assembly and routes | [`src/api/`](../src/api/) |
+| Typed dispatch registry | [`src/shared/dispatch.py`](../src/shared/dispatch.py) |
+| Platform HTTP transaction boundary | [`src/devops_platform/infra/module.py`](../src/devops_platform/infra/module.py) |
+| Backend startup and dependency bindings | [`src/backend.py`](../src/backend.py) |
+| Identity module dispatch | [`src/identity/infra/module.py`](../src/identity/infra/module.py) |
+| Platform per-operation DI | [`src/devops_platform/infra/di/providers_action.py`](../src/devops_platform/infra/di/providers_action.py) |
+| Resource worker | [`src/devops_platform/infra/provisioning/workers/resource_worker.py`](../src/devops_platform/infra/provisioning/workers/resource_worker.py) |
+| Application delivery worker | [`src/devops_platform/infra/provisioning/workers/application_host.py`](../src/devops_platform/infra/provisioning/workers/application_host.py) |
 
 *Diagrams document the architecture visible in the current repository; they do not constitute integration or production-readiness certification.*

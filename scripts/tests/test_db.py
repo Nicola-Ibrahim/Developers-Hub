@@ -16,7 +16,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        (self.root / "backend").mkdir()
+        (self.root).mkdir()
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -28,7 +28,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         env: dict[str, str] | None = None,
         native: bool = False,
     ):
-        (self.root / "backend" / ".env").write_text(content, encoding="utf-8")
+        (self.root / ".env").write_text(content, encoding="utf-8")
         command = ["python3", str(HELPER), "--target", target, "--root", str(self.root)]
         if native:
             command.append("--native")
@@ -173,13 +173,13 @@ class DatabaseCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
-        (self.root / "backend").mkdir(parents=True)
+        (self.root).mkdir(parents=True)
         (self.root / "scripts/helpers").mkdir(parents=True)
         shutil.copytree(ROOT / "scripts/shell", self.root / "scripts/shell")
         shutil.copy(ENTRYPOINT, self.root / "scripts/db.sh")
         shutil.copy(HELPER, self.root / "scripts/helpers/local_database.py")
         self.entrypoint = self.root / "scripts/db.sh"
-        (self.root / "backend/.env").write_text(
+        (self.root / ".env").write_text(
             "PLATFORM_ENVIRONMENT=local\nPLATFORM_DATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
         )
         self.bin = Path(self.temp.name) / "bin"

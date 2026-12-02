@@ -3,11 +3,11 @@ FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.8.6 /uv /uvx /bin/
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
-COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
+COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
-COPY backend/src ./src
-COPY backend/migrations ./migrations
-COPY backend/alembic.ini ./alembic.ini
+COPY src ./src
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
 RUN uv build --wheel --out-dir /wheels \
     && uv pip install --python /app/.venv/bin/python --no-deps /wheels/*.whl
 
@@ -22,7 +22,7 @@ WORKDIR /app
 COPY --from=build --chown=10001:10001 /app/.venv /app/.venv
 COPY --from=build --chown=10001:10001 /app/alembic.ini /app/alembic.ini
 COPY --from=build --chown=10001:10001 /app/migrations /app/migrations
-COPY --chmod=0755 backend/docker-entrypoint.sh /usr/local/bin/platform-entrypoint
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/platform-entrypoint
 USER root
 ENTRYPOINT ["/usr/local/bin/platform-entrypoint"]
 EXPOSE 8000
