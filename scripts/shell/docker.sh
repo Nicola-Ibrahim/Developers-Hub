@@ -17,5 +17,9 @@ require_local_docker() {
 
 local_compose() (
   unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES
-  docker compose --env-file /dev/null --file "$REPO_ROOT/compose.yaml" --project-directory "$REPO_ROOT" --project-name devops-hub "$@"
+  # The database commands validate .env, so shell exports must not override its connection settings.
+  unset PLATFORM_DATABASE_URL PLATFORM_ENVIRONMENT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
+  local env_file=/dev/null
+  if [[ -f "$REPO_ROOT/.env" ]]; then env_file="$REPO_ROOT/.env"; fi
+  docker compose --env-file "$env_file" --file "$REPO_ROOT/compose.yaml" --project-directory "$REPO_ROOT" --project-name "${DEVOPS_HUB_PROJECT:-devops-hub}" "$@"
 )

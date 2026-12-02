@@ -35,16 +35,21 @@ def private_file(path: Path, values: dict[str, str], required: tuple[str, ...]) 
     if path.exists():
         if not path.is_file() or not path.stat().st_size:
             raise RuntimeError(f"Incomplete local env file at {path}")
+        path.chmod(0o600)
         configured = {}
         for line in path.read_text(encoding="utf-8").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 key, value = line.split("=", 1)
                 configured[key.strip()] = value.strip().strip("\"'")
-        if any(not configured.get(key, "").strip() for key in required):
+        missing = [key for key in required if not configured.get(key, "").strip()]
+        if missing:
             raise RuntimeError(
-                f"Required configuration is missing in {path}; refusing to overwrite it"
+                f"Required settings are empty in {path}: {', '.join(missing)}. "
+                "The file was not overwritten. Restore the original credentials "
+                "from backup. If the database volume already exists, do not generate "
+                "replacement credentials or remove the volume. The file permissions "
+                "are set to 0600."
             )
-        path.chmod(0o600)
         return
     if any("\n" in value or "\r" in value for value in values.values()):
         raise RuntimeError("Local configuration must contain single-line values")
