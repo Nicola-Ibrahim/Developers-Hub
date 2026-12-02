@@ -44,7 +44,7 @@ class InitEnvTests(unittest.TestCase):
     def test_incomplete_existing_file_is_not_overwritten(self):
         backend = self.root / ".env"
         backend.write_text("CUSTOM=value\n")
-        with self.assertRaisesRegex(RuntimeError, "missing"):
+        with self.assertRaisesRegex(RuntimeError, "empty|missing"):
             init_env.initialize(self.root)
         self.assertEqual(backend.read_text(), "CUSTOM=value\n")
 

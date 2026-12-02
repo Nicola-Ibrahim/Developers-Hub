@@ -13,12 +13,28 @@ services:
       - control_plane_data:/var/lib/postgresql/data
     networks: [control]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
-      interval: 5s
+      test:
+        [
+          "CMD-SHELL",
+          "PGPASSWORD=\"$${POSTGRES_PASSWORD}\" psql --no-password --host=127.0.0.1 --username=\"$${POSTGRES_USER}\" --dbname=\"$${POSTGRES_DB}\" --quiet --tuples-only --command='SELECT 1'",
+        ]
+      interval: 3s
       timeout: 3s
-      retries: 20
+      retries: 10
 
   migrate:
+    image: ${API_IMAGE:-devops-hub-api:local}
+    pull_policy: missing
+    environment:
+      PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:-}
+    command: ["alembic", "upgrade", "head"]
+    networks: [control]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
     image: ${API_IMAGE:-devops-hub-api:local}
     pull_policy: missing
     environment: &backend_environment
@@ -36,17 +52,6 @@ services:
       PLATFORM_APPROVED_LOCAL_IMAGES: ${PLATFORM_APPROVED_LOCAL_IMAGES:-}
       PLATFORM_DOCKER_URL: ${PLATFORM_DOCKER_URL:-unix:///var/run/docker.sock}
       PLATFORM_BROWSER_ALLOWED_ORIGINS: ${PLATFORM_BROWSER_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-    command: ["alembic", "upgrade", "head"]
-    networks: [control]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-
-  api:
-    image: ${API_IMAGE:-devops-hub-api:local}
-    pull_policy: missing
-    environment: *backend_environment
     ports:
       - target: 8000
         published: "${API_PORT:-8000}"

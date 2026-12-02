@@ -6,7 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 class InvalidConfiguration(Exception):
@@ -89,6 +89,31 @@ def _local_postgres(value: str, target: str) -> None:
             )
     elif hostname != "postgres" or port != 5432:
         raise InvalidConfiguration("Compose migrations require postgres:5432")
+
+
+def _validate_compose_database(values: dict[str, str], value: str) -> None:
+    """Ensure Compose's postgres and application credentials describe one DB."""
+    try:
+        parsed = urlsplit(value)
+        username = unquote(parsed.username or "")
+        password = unquote(parsed.password or "")
+        database = unquote(parsed.path.lstrip("/"))
+    except (ValueError, UnicodeError):
+        raise InvalidConfiguration("The configured database URL is invalid") from None
+
+    postgres_user = values.get("POSTGRES_USER", "platform")
+    postgres_password = values.get("POSTGRES_PASSWORD", "")
+    postgres_database = values.get("POSTGRES_DB", "platform")
+    if not postgres_password:
+        raise InvalidConfiguration(".env must configure POSTGRES_PASSWORD")
+    if username != postgres_user or database != postgres_database:
+        raise InvalidConfiguration(
+            "PLATFORM_DATABASE_URL user/database must match POSTGRES_USER and POSTGRES_DB"
+        )
+    if password != postgres_password:
+        raise InvalidConfiguration(
+            "PLATFORM_DATABASE_URL password must match POSTGRES_PASSWORD"
+        )
 
 
 def _configured_url(values: dict[str, str], target: str) -> str:
@@ -209,6 +234,8 @@ def main() -> int:
             )
         url = _configured_url(values, args.target)
         _local_postgres(url, args.target)
+        if args.target == "compose":
+            _validate_compose_database(values, url)
         if args.native:
             _native(values, args.target)
     except InvalidConfiguration as error:

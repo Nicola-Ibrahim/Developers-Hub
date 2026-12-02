@@ -44,10 +44,25 @@ class LocalDatabaseHelperTests(unittest.TestCase):
 
     def test_compose_accepts_local_service_without_disclosing_url(self) -> None:
         secret = "postgresql+psycopg://tester:do-not-print@postgres:5432/app"
-        result = self.run_helper("compose", f"PLATFORM_DATABASE_URL={secret}\n")
+        result = self.run_helper(
+            "compose",
+            "POSTGRES_USER=tester\nPOSTGRES_PASSWORD=do-not-print\nPOSTGRES_DB=app\n"
+            f"PLATFORM_DATABASE_URL={secret}\n",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_compose_rejects_split_database_credentials_without_echoing_them(self) -> None:
+        result = self.run_helper(
+            "compose",
+            "POSTGRES_USER=platform\nPOSTGRES_PASSWORD=expected-secret\nPOSTGRES_DB=platform\n"
+            "PLATFORM_DATABASE_URL=postgresql+psycopg://platform:other-secret@postgres:5432/platform\n",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must match POSTGRES_PASSWORD", result.stderr)
+        self.assertNotIn("expected-secret", result.stderr)
+        self.assertNotIn("other-secret", result.stderr)
 
     def test_compose_rejects_interpolation_and_file_configuration(self) -> None:
         for value in (
@@ -180,7 +195,7 @@ class DatabaseCommandTests(unittest.TestCase):
         shutil.copy(HELPER, self.root / "scripts/helpers/local_database.py")
         self.entrypoint = self.root / "scripts/db.sh"
         (self.root / ".env").write_text(
-            "PLATFORM_ENVIRONMENT=local\nPLATFORM_DATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
+            "PLATFORM_ENVIRONMENT=local\nPOSTGRES_USER=fake\nPOSTGRES_PASSWORD=synthetic\nPOSTGRES_DB=local\nPLATFORM_DATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
         )
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()

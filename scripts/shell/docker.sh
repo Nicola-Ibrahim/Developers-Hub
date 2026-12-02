@@ -17,9 +17,13 @@ require_local_docker() {
 
 local_compose() (
   unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES
-  # The database commands validate .env, so shell exports must not override its connection settings.
-  unset PLATFORM_DATABASE_URL PLATFORM_ENVIRONMENT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
-  local env_file=/dev/null
-  if [[ -f "$REPO_ROOT/.env" ]]; then env_file="$REPO_ROOT/.env"; fi
-  docker compose --env-file "$env_file" --file "$REPO_ROOT/compose.yaml" --project-directory "$REPO_ROOT" --project-name "${DEVOPS_HUB_PROJECT:-devops-hub}" "$@"
+  # Compose must read local runtime values only from the repository .env file.
+  unset API_IMAGE OPA_IMAGE API_PORT POSTGRES_IMAGE POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
+  unset PLATFORM_DATABASE_URL PLATFORM_TOKEN_PEPPER PLATFORM_INSTALLATION_ID PLATFORM_RESOURCE_KEY
+  unset PLATFORM_RESOURCE_KEY_ID PLATFORM_METRICS_TOKEN PLATFORM_ENVIRONMENT PLATFORM_OPA_URL
+  unset PLATFORM_LOCAL_PROVIDER_ENABLED PLATFORM_COOKIE_SECURE PLATFORM_ADVERTISED_HOST
+  unset PLATFORM_APPROVED_LOCAL_IMAGES PLATFORM_DOCKER_URL PLATFORM_BROWSER_ALLOWED_ORIGINS
+  API_IMAGE=devops-hub-api:local OPA_IMAGE=devops-hub-opa:local \
+    docker compose --env-file "$REPO_ROOT/.env" --file "$REPO_ROOT/compose.yaml" \
+      --project-directory "$REPO_ROOT" --project-name "${DEVOPS_HUB_PROJECT:-devops-hub}" "$@"
 )
