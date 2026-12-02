@@ -102,8 +102,10 @@ See [Docker's Compose OCI guide](https://docs.docker.com/compose/how-tos/oci-art
 
 ## Releases
 
-Platform CI runs on branch pushes and pull requests without publishing
-artifacts. A release uses a stable
+Application CI runs on branch pushes and pull requests. It checks backend
+code, database and Docker integration, authorization policies, local
+development commands, and a packaged Compose startup. Terraform and Ansible
+validation are outside this application workflow. A release uses a stable
 `vMAJOR.MINOR.PATCH` tag on a commit already reviewed and merged into
 protected `main`. Configure a repository tag ruleset to restrict creation,
 updates and deletion of release tags to authorized maintainers. Configure

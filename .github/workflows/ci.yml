@@ -54,6 +54,11 @@ jobs:
           uv run --frozen ruff check src migrations tests
           uv run --frozen ruff format --check src migrations tests
           uv run --frozen mypy src
+      - name: Check local development commands
+        run: |
+          bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh
+          sh -n docker-entrypoint.sh
+          uv run --frozen python -m unittest discover -s scripts/tests -v
       - name: Render approved FastAPI acceptance application
         run: |
           uv run --frozen python - <<'PYTHON'
@@ -100,42 +105,9 @@ jobs:
           docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
           docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
 
-  infrastructure:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.10.5"
-          terraform_wrapper: false
-      - name: Check Terraform formatting
-        run: terraform fmt -check -recursive infrastructure/terraform
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: docker/setup-compose-action@v2
-        with:
-          version: v2.34.0
-      - name: Install Ansible and declared collections
-        run: |
-          python -m pip install --disable-pip-version-check 'ansible-core==2.18.2'
-          ansible-galaxy collection install -r infrastructure/ansible/requirements.yml
-      - name: Check playbook syntax
-        run: |
-          ANSIBLE_CONFIG="$GITHUB_WORKSPACE/infrastructure/ansible/local/ansible.cfg" ansible-playbook -i infrastructure/ansible/local/inventory/local.yml infrastructure/ansible/local/playbooks/bootstrap-local.yml --syntax-check
-          ANSIBLE_CONFIG="$GITHUB_WORKSPACE/infrastructure/ansible/hosting/ansible.cfg" ansible-playbook -i infrastructure/ansible/hosting/inventory/staging.yml infrastructure/ansible/hosting/playbooks/setup.yml --syntax-check
-      - name: Check local configuration and scripts
-        run: |
-          docker compose --env-file /dev/null config --quiet
-          bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh infrastructure/scripts/*.sh
-          sh -n docker-entrypoint.sh
-          python -m unittest discover -s scripts/tests -v
   packaged-stack:
     if: ${{ !inputs.skip_packaged_stack }}
-    needs: [backend, infrastructure]
+    needs: backend
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -145,6 +117,8 @@ jobs:
       - uses: docker/setup-compose-action@v2
         with:
           version: v2.34.0
+      - name: Check Compose configuration
+        run: docker compose --env-file /dev/null config --quiet
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.8.6"
