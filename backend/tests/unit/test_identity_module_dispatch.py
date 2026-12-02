@@ -115,7 +115,8 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
     async def run() -> None:
         dispatcher = IdentityModule(Container(), RequestCredentials())
         command = LoginCommand(user_name="alice", password="secret", project_id=None)
-        assert await dispatcher.execute(command) == "alice"
+        result = await dispatcher.execute(command)
+        assert result.is_ok and result.value == "alice"
         assert resolved == [LoginHandler]
         with pytest.raises(UnsupportedMessage, match="Unsupported query"):
             await dispatcher.query(UnknownQuery())
@@ -190,7 +191,8 @@ def test_logout_dispatch_resolves_from_fresh_identity_action_scope() -> None:
     async def run() -> None:
         dispatcher = IdentityModule(Container(), credentials)
         for _ in range(2):
-            assert await dispatcher.execute(LogoutCommand(session_token="token")) is None
+            result = await dispatcher.execute(LogoutCommand(session_token="token"))
+            assert result.is_ok and result.value is None
 
     asyncio.run(run())
     assert scopes == [Scope.ACTION, Scope.ACTION]
@@ -275,8 +277,11 @@ def test_dispatch_denies_before_handler_and_evaluates_policy_once(unavailable: b
             return ActionContainer()
 
     dispatcher = IdentityModule(Container(), credentials)
-    with pytest.raises(AuthorizationUnavailable if unavailable else AuthorizationDenied):
-        asyncio.run(dispatcher.execute(LogoutCommand(session_token="token")))
+    result = asyncio.run(dispatcher.execute(LogoutCommand(session_token="token")))
+    assert result.is_fail
+    assert isinstance(
+        result.failure.error, AuthorizationUnavailable if unavailable else AuthorizationDenied
+    )
     assert len(policy_calls) == 1
     assert policy_calls[0].action == (
         "identity.application.authentication.logout.command.LogoutCommand"

@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from devops_platform.application.interfaces.software_delivery import (
+    ApplicationDeliveryFailure,
     ApprovedImageCatalog,
     PreviewWebhookRepository,
     WebhookSignatureVerifier,
@@ -40,7 +41,16 @@ class ProcessGithubPreviewWebhookHandler:
                 "webhooks_disabled", "GitHub preview events are not configured", 503
             )
         command.validate_envelope(delivery_id)
-        return self.webhook_verifier.verify(command.raw_body, command.signature)
+        try:
+            return self.webhook_verifier.verify(command.raw_body, command.signature)
+        except ApplicationDeliveryFailure as error:
+            if error.code == "webhook_signature_invalid":
+                raise PlatformRequestError(
+                    error.code, "GitHub signature is invalid", 401
+                ) from error
+            if error.code == "webhook_payload_invalid":
+                raise PlatformRequestError(error.code, "GitHub payload is invalid", 400) from error
+            raise
 
     async def execute(self, command: ProcessGithubPreviewWebhook) -> WebhookResult:
         return await self.execute_verified(command, self.verify_signature(command))

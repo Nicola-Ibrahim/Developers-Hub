@@ -55,6 +55,7 @@ from identity.domain.records import MembershipDetails, SessionPrincipal
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
+from shared.result import Result
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 ENVIRONMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
@@ -167,19 +168,21 @@ class FakePlatformQueries:
         )
         from devops_platform.domain.entities.operation import AcceptedResourceRequest
 
-        return AcceptedResourceRequest(result.resource_id, result.operation_id)
+        return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 
     async def query(self, query):
         if isinstance(query, ReadProjects):
-            return await self.projects(query.accesses)
+            return Result.ok(await self.projects(query.accesses))
         if isinstance(query, ReadProject):
-            return await self.project(query.access, query.project_id)
+            return Result.ok(await self.project(query.access, query.project_id))
         if isinstance(query, ReadResources):
-            return await self.resources(query.access, query.project_id, query.after, query.limit)
+            return Result.ok(
+                await self.resources(query.access, query.project_id, query.after, query.limit)
+            )
         if isinstance(query, ReadResource):
-            return await self.resource(query.access, query.resource_id)
+            return Result.ok(await self.resource(query.access, query.resource_id))
         if isinstance(query, ReadOperation):
-            return await self.operation(query.access, query.operation_id)
+            return Result.ok(await self.operation(query.access, query.operation_id))
         raise AssertionError(type(query))
 
 
@@ -187,33 +190,39 @@ class FakeIdentityModule:
     async def query(self, query):
         if isinstance(query, AuthenticateSessionQuery):
             if query.project_id is not None:
-                return await AuthenticateSessionHandler(
-                    ProvisioningSessionRepository(), PassthroughHasher()
-                ).execute(query)
+                return Result.ok(
+                    await AuthenticateSessionHandler(
+                        ProvisioningSessionRepository(), PassthroughHasher()
+                    ).execute(query)
+                )
             assert query.csrf_token is None
-            return SessionPrincipal(
-                OWNER_ID,
-                "demo-user",
-                uuid4(),
-                None,
-                None,
-                None,
-                (),
-                (
-                    MembershipDetails(PROJECT_ID, "first", "developer"),
-                    MembershipDetails(ENVIRONMENT_ID, "second", "admin"),
-                ),
-                "csrf",
+            return Result.ok(
+                SessionPrincipal(
+                    OWNER_ID,
+                    "demo-user",
+                    uuid4(),
+                    None,
+                    None,
+                    None,
+                    (),
+                    (
+                        MembershipDetails(PROJECT_ID, "first", "developer"),
+                        MembershipDetails(ENVIRONMENT_ID, "second", "admin"),
+                    ),
+                    "csrf",
+                )
             )
         assert isinstance(query, AuthenticateApiTokenQuery)
         if query.token != TOKEN:
-            raise AuthenticationRejected()
-        return AuthenticatedPrincipal(
-            OWNER_ID,
-            PROJECT_ID,
-            uuid4(),
-            "developer",
-            frozenset(("catalog:read", "resources:read", "resources:write")),
+            return Result.fail(AuthenticationRejected())
+        return Result.ok(
+            AuthenticatedPrincipal(
+                OWNER_ID,
+                PROJECT_ID,
+                uuid4(),
+                "developer",
+                frozenset(("catalog:read", "resources:read", "resources:write")),
+            )
         )
 
 

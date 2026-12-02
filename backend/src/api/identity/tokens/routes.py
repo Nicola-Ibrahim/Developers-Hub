@@ -5,12 +5,12 @@ from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Query, Request, Response
-from pydantic import BaseModel, Field
 
-from api.core.errors import APIError
+from api.core.errors import APIError, error_responses, raise_application_error
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
 )
+from api.identity.tokens.schemas import CreateTokenBody, PersonalTokenSecretView, PersonalTokenView
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
@@ -21,40 +21,36 @@ from identity.domain.records import PersonalApiToken
 router = APIRouter()
 
 
-class CreateTokenBody(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    scopes: list[str]
-    hours: int = Field(ge=1, le=720)
+def _view(item: PersonalApiToken) -> PersonalTokenView:
+    return PersonalTokenView(
+        id=item.token_id,
+        name=item.name,
+        projectId=item.project_id,
+        scopes=list(item.scopes),
+        expiresAt=item.expires_at.isoformat(),
+        revokedAt=item.revoked_at.isoformat() if item.revoked_at else None,
+    )
 
 
-def _view(item: PersonalApiToken) -> dict[str, object]:
-    return {
-        "id": str(item.token_id),
-        "name": item.name,
-        "projectId": str(item.project_id),
-        "scopes": list(item.scopes),
-        "expiresAt": item.expires_at.isoformat(),
-        "revokedAt": item.revoked_at.isoformat() if item.revoked_at else None,
-    }
-
-
-@router.get("/me/tokens", tags=["identity"])
+@router.get("/me/tokens", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503))
 @inject
 async def list_tokens(
     request: Request,
     response: Response,
     module: FromDishka[IdentityModule],
     project_id: Annotated[UUID | None, Query(alias="projectId")] = None,
-) -> list[dict[str, object]]:
+) -> list[PersonalTokenView]:
     query = ListPersonalTokensQuery(
         actor_id=request.state.identity_principal.user_id, project_id=project_id
     )
-    items = await module.query(query)
+    result = await module.query(query)
+
+    views = result.on_match(lambda items: [_view(item) for item in items], raise_application_error)
     response.headers["Cache-Control"] = "no-store"
-    return [_view(item) for item in items]
+    return views
 
 
-@router.post("/me/tokens", tags=["identity"])
+@router.post("/me/tokens", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503))
 @inject
 async def create_token(
     body: CreateTokenBody,
@@ -62,7 +58,7 @@ async def create_token(
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     module: FromDishka[IdentityModule],
-) -> dict[str, object]:
+) -> PersonalTokenSecretView:
     actor = request.state.identity_principal
     command = CreatePersonalTokenCommand(
         actor_id=actor.user_id,
@@ -72,12 +68,20 @@ async def create_token(
         hours=body.hours,
     )
     result = await module.execute(command)
-    item, secret = result
+
+    view = result.on_match(
+        lambda value: PersonalTokenSecretView(**_view(value[0]).model_dump(), secret=value[1]),
+        raise_application_error,
+    )
     response.headers["Cache-Control"] = "no-store"
-    return {**_view(item), "secret": secret}
+    return view
 
 
-@router.post("/me/tokens/{token_id}/rotate", tags=["identity"])
+@router.post(
+    "/me/tokens/{token_id}/rotate",
+    tags=["identity"],
+    responses=error_responses(400, 401, 403, 404, 422, 503),
+)
 @inject
 async def rotate_token(
     token_id: UUID,
@@ -85,18 +89,24 @@ async def rotate_token(
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     module: FromDishka[IdentityModule],
-) -> dict[str, object]:
+) -> PersonalTokenSecretView:
     actor_id = request.state.identity_principal.user_id
     command = RotatePersonalTokenCommand(actor_id=actor_id, token_id=token_id)
     result = await module.execute(command)
-    if result is None:
+
+    issued_token = result.on_match(lambda value: value, raise_application_error)
+    if issued_token is None:
         raise APIError(404, "not_found", "Token not found")
-    item, secret = result
     response.headers["Cache-Control"] = "no-store"
-    return {**_view(item), "secret": secret}
+    return PersonalTokenSecretView(**_view(issued_token[0]).model_dump(), secret=issued_token[1])
 
 
-@router.delete("/me/tokens/{token_id}", status_code=204, tags=["identity"])
+@router.delete(
+    "/me/tokens/{token_id}",
+    status_code=204,
+    tags=["identity"],
+    responses=error_responses(400, 401, 403, 404, 422, 503),
+)
 @inject
 async def revoke_token(
     token_id: UUID,
@@ -107,7 +117,9 @@ async def revoke_token(
 ) -> Response:
     actor_id = request.state.identity_principal.user_id
     command = RevokePersonalTokenCommand(actor_id=actor_id, token_id=token_id)
-    revoked = await module.execute(command)
+    result = await module.execute(command)
+
+    revoked = result.on_match(lambda value: value, raise_application_error)
     if not revoked:
         raise APIError(404, "not_found", "Token not found")
     response.headers["Cache-Control"] = "no-store"

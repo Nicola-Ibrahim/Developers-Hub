@@ -85,6 +85,11 @@ Do not force folder layouts or patterns merely for consistency.
 
 ## Application Use Cases
 
+Context modules expose `Result[T]` from commands and queries. They return
+`Result.ok(value)` for success and `Result.fail(error)` for expected application errors
+after the unit of work exits. HTTP endpoints use `on_match` to map the result
+to a response model or an HTTP error and declare their expected error statuses.
+
 - Organize operations around meaningful business capabilities.
 - Give each workflow clear responsibility and ownership.
 - Prefer cohesive orchestration over unnecessary delegation.

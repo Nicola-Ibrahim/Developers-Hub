@@ -3,7 +3,6 @@
 import asyncio
 from uuid import uuid4
 
-import pytest
 from dishka import Scope
 
 from devops_platform.application.resource_management.get_resource.handler import (
@@ -87,8 +86,9 @@ def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) ->
     monkeypatch.setattr("devops_platform.infra.module.project_roles_for_operation", project_roles)
     host = DeveloperPlatformModule(Container(), Authorizer(False))
 
-    with pytest.raises(CatalogForbidden):
-        asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4())))
+    result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4())))
+    assert result.is_fail
+    assert isinstance(result.failure.error, CatalogForbidden)
     assert events == ["membership", "rollback"]
 
 
@@ -147,7 +147,8 @@ def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(monk
     authorizer = Authorizer(True)
     host = DeveloperPlatformModule(Container(), authorizer)
 
-    assert asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4()))) == trusted
+    result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4())))
+    assert result.is_ok and result.value == trusted
     assert authorizer.requests[0].subject_id == trusted.user_id
     assert authorizer.requests[0].scopes == ("resources:read",)
     assert events == ["membership", "dispatch", "commit"]

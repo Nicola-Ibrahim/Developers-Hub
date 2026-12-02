@@ -109,6 +109,8 @@ def violation(module, target):
             return False
         if target == "shared.dispatch" or target.startswith("shared.dispatch."):
             return False  # Pure cross-context message/handler contract.
+        if target == "shared.result" or target.startswith("shared.result."):
+            return layer_parts == ["domain"]
         if (target_context is not None and target_context != module_context) or other in {
             "api",
             "backend",
@@ -149,6 +151,8 @@ def violation(module, target):
         }:
             return False
         if target == "shared.dispatch" or target.startswith("shared.dispatch."):
+            return False
+        if target == "shared.result" or target.startswith("shared.result."):
             return False
         api_adapters = {
             "api.app",

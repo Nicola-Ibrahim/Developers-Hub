@@ -8,6 +8,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, Request
 
 from api.core.dependencies import platform_access
+from api.core.errors import error_responses, raise_application_error
 from api.platform.application_delivery.schemas import (
     ApplicationAccepted,
     ApplicationCreate,
@@ -78,10 +79,15 @@ def _deployment(row: DeploymentDetails) -> DeploymentView:
     return DeploymentView.model_validate(row.__dict__)
 
 
-@router.get("/templates", response_model=list[TemplateView], tags=["templates"])
+@router.get(
+    "/templates",
+    response_model=list[TemplateView],
+    tags=["templates"],
+)
 @inject
 async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[TemplateView]:
     message = ReadTemplates()
+    result = await module.query(message)
     return [
         TemplateView(
             id=item.template_id,
@@ -90,7 +96,7 @@ async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[Templat
             name=item.display_name,
             description=item.description,
         )
-        for item in await module.query(message)
+        for item in result.on_match(lambda items: items, raise_application_error)
     ]
 
 
@@ -98,6 +104,7 @@ async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[Templat
     "/applications",
     response_model=ApplicationAccepted,
     status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
 @inject
@@ -113,14 +120,18 @@ async def create_application(
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
     )
-    application, replayed = await module.execute(message)
-    return ApplicationAccepted(application=_application(application), replayed=replayed)
+    result = await module.execute(message)
+    return result.on_match(
+        lambda value: ApplicationAccepted(application=_application(value[0]), replayed=value[1]),
+        raise_application_error,
+    )
 
 
 @router.post(
     "/applications/local-preview",
     response_model=ApplicationAccepted,
     status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
 @inject
@@ -136,23 +147,35 @@ async def create_local_preview(
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
     )
-    application, replayed = await module.execute(message)
-    return ApplicationAccepted(application=_application(application), replayed=replayed)
+    result = await module.execute(message)
+    return result.on_match(
+        lambda value: ApplicationAccepted(application=_application(value[0]), replayed=value[1]),
+        raise_application_error,
+    )
 
 
-@router.get("/applications", response_model=list[ApplicationView], tags=["applications"])
+@router.get(
+    "/applications",
+    response_model=list[ApplicationView],
+    responses=error_responses(400, 401, 403, 409, 503),
+    tags=["applications"],
+)
 @inject
 async def applications(
     access: PlatformAccess,
     module: FromDishka[DeveloperPlatformModule],
 ) -> list[ApplicationView]:
     message = ReadApplications(access=access)
-    return [_application(item) for item in await module.query(message)]
+    result = await module.query(message)
+    return [
+        _application(item) for item in result.on_match(lambda items: items, raise_application_error)
+    ]
 
 
 @router.get(
     "/applications/{application_id}",
     response_model=ApplicationDetail,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
 @inject
@@ -162,14 +185,20 @@ async def application(
     module: FromDishka[DeveloperPlatformModule],
 ) -> ApplicationDetail:
     message = ReadApplication(access=access, application_id=application_id)
-    app, steps = await module.query(message)
-    return ApplicationDetail(application=_application(app), steps=[_step(item) for item in steps])
+    result = await module.query(message)
+    return result.on_match(
+        lambda value: ApplicationDetail(
+            application=_application(value[0]), steps=[_step(item) for item in value[1]]
+        ),
+        raise_application_error,
+    )
 
 
 @router.post(
     "/applications/{application_id}/resources",
     response_model=DeliveryStepView,
     status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
 @inject
@@ -187,14 +216,15 @@ async def attach_resource(
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
     )
-    step = await module.execute(message)
-    return _step(step)
+    result = await module.execute(message)
+    return result.on_match(lambda value: _step(value), raise_application_error)
 
 
 @router.post(
     "/applications/{application_id}/deployments",
     response_model=DeploymentView,
     status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["deployments"],
 )
 @inject
@@ -212,13 +242,14 @@ async def deploy(
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
     )
-    deployment = await module.execute(message)
-    return _deployment(deployment)
+    result = await module.execute(message)
+    return result.on_match(lambda value: _deployment(value), raise_application_error)
 
 
 @router.get(
     "/applications/{application_id}/deployments",
     response_model=list[DeploymentView],
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["deployments"],
 )
 @inject
@@ -228,12 +259,16 @@ async def deployment_history(
     module: FromDishka[DeveloperPlatformModule],
 ) -> list[DeploymentView]:
     message = ReadDeploymentHistory(access=access, application_id=application_id)
-    return [_deployment(item) for item in await module.query(message)]
+    result = await module.query(message)
+    return [
+        _deployment(item) for item in result.on_match(lambda items: items, raise_application_error)
+    ]
 
 
 @router.post(
     "/applications/{application_id}/steps/{step_id}/retry",
     response_model=DeliveryStepView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
 @inject
@@ -246,12 +281,14 @@ async def retry_step(
     message = RetryDeliveryStep(
         access=access, application_id=application_id, step_id=step_id, now=datetime.now(UTC)
     )
-    return _step(await module.execute(message))
+    result = await module.execute(message)
+    return result.on_match(lambda value: _step(value), raise_application_error)
 
 
 @router.post(
     "/webhooks/github",
     response_model=WebhookResponse,
+    responses=error_responses(400, 401, 403, 409, 503),
     tags=["integrations"],
 )
 @inject
@@ -267,10 +304,13 @@ async def github_webhook(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    return WebhookResponse(
-        accepted=result.accepted,
-        duplicate=result.duplicate,
-        application_id=result.application_id,
-        cleanup_count=result.cleanup_count,
-        reason=result.reason,
+    return result.on_match(
+        lambda value: WebhookResponse(
+            accepted=value.accepted,
+            duplicate=value.duplicate,
+            application_id=value.application_id,
+            cleanup_count=value.cleanup_count,
+            reason=value.reason,
+        ),
+        raise_application_error,
     )

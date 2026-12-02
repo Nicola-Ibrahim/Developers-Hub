@@ -6,6 +6,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from api.core.errors import raise_application_error
 from api.identity.authentication.credentials import (
     BrowserCredentials,
     browser_credentials,
@@ -67,9 +68,9 @@ async def authenticated_identity(
     module: FromDishka[IdentityModule],
     credentials: Annotated[BrowserCredentials, Depends(browser_request_identity)],
 ) -> None:
-    principal = await module.query(
+    result = await module.query(
         AuthenticateSessionQuery(
             session_token=require_cookie_session(credentials), project_id=credentials.project_id
         )
     )
-    request.state.identity_principal = principal
+    request.state.identity_principal = result.on_match(lambda value: value, raise_application_error)

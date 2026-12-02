@@ -158,7 +158,9 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
         try:
             async with container() as request_container:
                 host = await request_container.get(DeveloperPlatformModule)
-                return await host.query(ReadResource(access=trusted, resource_id=uuid4()))
+                result = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
+                assert result.is_ok
+                return result.value
         finally:
             await container.close()
 
@@ -195,7 +197,9 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
                 host = await request_container.get(DeveloperPlatformModule)
                 first = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
                 second = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
-                return first, second
+                assert first.is_ok
+                assert second.is_ok
+                return first.value, second.value
         finally:
             await container.close()
 

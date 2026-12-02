@@ -6,10 +6,10 @@ from uuid import uuid4
 import pytest
 from dishka import Scope
 
+from api.core.errors import APIError
 from api.platform.application_delivery.routes import applications
 from api.platform.catalog.routes import catalog
 from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import CatalogForbidden, PlatformRequestError
 from devops_platform.infra.module import DeveloperPlatformModule
 from shared.authorization.models import AuthorizationDecision
 from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
@@ -76,8 +76,9 @@ def test_denied_platform_action_does_not_dispatch(route, monkeypatch) -> None:
     host = DeveloperPlatformModule(Container(), DenyAuthorization())
 
     async def invoke() -> None:
-        with pytest.raises((CatalogForbidden, PlatformRequestError)):
+        with pytest.raises(APIError) as error:
             await handler(access, host)
+        assert error.value.status == 403
 
     asyncio.run(invoke())
     assert host._container.handler_resolutions == []

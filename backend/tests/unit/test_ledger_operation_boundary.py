@@ -26,6 +26,7 @@ from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
 from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
+from shared.result import Result
 
 
 def test_platform_di_binds_both_context_repositories_to_one_operation_session():
@@ -82,8 +83,10 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
             )
             assert session.events == []
             events.append("authenticate")
-            return AuthenticatedPrincipal(
-                user, project, token_id, "admin", frozenset({"resources:write"})
+            return Result.ok(
+                AuthenticatedPrincipal(
+                    user, project, token_id, "admin", frozenset({"resources:write"})
+                )
             )
 
     async def current_roles(active_session, actor_id, project_ids, *, membership_target_id):

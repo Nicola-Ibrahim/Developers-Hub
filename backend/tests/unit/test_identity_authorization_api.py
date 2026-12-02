@@ -29,6 +29,7 @@ from identity.infra.security.jwt import JwtSessionTokens
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision
+from shared.result import Result
 
 USER, PROJECT, SESSION = uuid4(), uuid4(), uuid4()
 
@@ -48,28 +49,30 @@ class Identity:
     async def query(self, query):
         if isinstance(query, AuthenticateSessionQuery):
             self.normal_calls.append(query)
-            return self.principal
+            return Result.ok(self.principal)
         self.guarded_calls.append(query)
         self.queries.append(query)
         self.executed.append(query)
         if isinstance(query, ProfileQuery):
-            return AccountProfile(USER, "alice", None)
-        return ()
+            return Result.ok(AccountProfile(USER, "alice", None))
+        return Result.ok(())
 
     async def execute(self, command):
         if not isinstance(command, LoginCommand):
             self.guarded_calls.append(command)
             if not self.csrf_valid:
-                raise SessionAuthenticationRejected()
+                return Result.fail(SessionAuthenticationRejected())
             self.executed.append(command)
-            return self._result(command)
+            return Result.ok(self._result(command))
         self.normal_calls.append(command)
         self.commands.append(command)
-        return LoginResult(
-            "private-session",
-            "csrf",
-            self.principal,
-            datetime.now(UTC) + timedelta(hours=8),
+        return Result.ok(
+            LoginResult(
+                "private-session",
+                "csrf",
+                self.principal,
+                datetime.now(UTC) + timedelta(hours=8),
+            )
         )
 
     def _result(self, message):

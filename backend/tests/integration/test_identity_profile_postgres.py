@@ -44,12 +44,16 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
             async with container() as scope:
                 identity = await scope.get(IdentityModule)
                 credentials = await scope.get(RequestCredentials)
-                first_login = await identity.execute(
+                first_login_result = await identity.execute(
                     LoginCommand(user_name=first_user_name, password=PASSWORD, project_id=None)
                 )
-                second_login = await identity.execute(
+                assert first_login_result.is_ok
+                first_login = first_login_result.value
+                second_login_result = await identity.execute(
                     LoginCommand(user_name=second_user_name, password=PASSWORD, project_id=None)
                 )
+                assert second_login_result.is_ok
+                second_login = second_login_result.value
 
                 first_profile = await dispatch_browser(
                     identity.query,
@@ -135,9 +139,11 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
                         ),
                     )
 
-                fresh_login = await identity.execute(
+                fresh_login_result = await identity.execute(
                     LoginCommand(user_name=first_user_name, password=PASSWORD, project_id=None)
                 )
+                assert fresh_login_result.is_ok
+                fresh_login = fresh_login_result.value
                 persisted = await dispatch_browser(
                     identity.query,
                     credentials,

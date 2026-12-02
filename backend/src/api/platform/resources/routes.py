@@ -9,6 +9,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, Query, Response
 
 from api.core.dependencies import platform_access
+from api.core.errors import error_responses, raise_application_error
 from api.platform.resources.schemas import (
     AcceptedOperation,
     ActivityPage,
@@ -48,7 +49,13 @@ router = APIRouter()
 Access = Annotated[AccessContext, Depends(platform_access)]
 
 
-@router.post("/resources", response_model=AcceptedOperation, status_code=202, tags=["resources"])
+@router.post(
+    "/resources",
+    response_model=AcceptedOperation,
+    status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
+)
 @inject
 async def request_database(
     command: ResourceRequest,
@@ -66,11 +73,18 @@ async def request_database(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    response.headers["Location"] = f"/api/v1/operations/{result.operation_id}"
-    return AcceptedOperation(**asdict(result))
+
+    operation = result.on_match(lambda value: value, raise_application_error)
+    response.headers["Location"] = f"/api/v1/operations/{operation.operation_id}"
+    return AcceptedOperation(**asdict(operation))
 
 
-@router.get("/projects/{project_id}/resources", response_model=ResourcePage, tags=["resources"])
+@router.get(
+    "/projects/{project_id}/resources",
+    response_model=ResourcePage,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
+)
 @inject
 async def resources(
     project_id: UUID,
@@ -80,24 +94,39 @@ async def resources(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ResourcePage:
     message = ReadResources(access=access, project_id=project_id, after=after, limit=limit)
-    results = await module.query(message)
-    return ResourcePage(
-        items=[ResourceView.model_validate(asdict(item)) for item in results],
-        next_after=results[-1].id if len(results) == limit else None,
+    result = await module.query(message)
+    return result.on_match(
+        lambda rows: ResourcePage(
+            items=[ResourceView.model_validate(asdict(row)) for row in rows],
+            next_after=rows[-1].id if len(rows) == limit else None,
+        ),
+        raise_application_error,
     )
 
 
-@router.get("/resources/{resource_id}", response_model=ResourceView, tags=["resources"])
+@router.get(
+    "/resources/{resource_id}",
+    response_model=ResourceView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
+)
 @inject
 async def resource(
     resource_id: UUID, access: Access, module: FromDishka[DeveloperPlatformModule]
 ) -> ResourceView:
     message = ReadResource(access=access, resource_id=resource_id)
     result = await module.query(message)
-    return ResourceView.model_validate(asdict(result))
+    return result.on_match(
+        lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
+    )
 
 
-@router.post("/resources/{resource_id}/renew", response_model=ResourceView, tags=["resources"])
+@router.post(
+    "/resources/{resource_id}/renew",
+    response_model=ResourceView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
+)
 @inject
 async def renew(
     resource_id: UUID,
@@ -111,14 +140,17 @@ async def renew(
         expected_revision=command.expected_revision,
         expires_at=command.expires_at,
     )
-    row = await module.execute(message)
-    return ResourceView.model_validate(asdict(row))
+    result = await module.execute(message)
+    return result.on_match(
+        lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
+    )
 
 
 @router.delete(
     "/resources/{resource_id}",
     response_model=AcceptedOperation,
     status_code=202,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["resources"],
 )
 @inject
@@ -126,12 +158,18 @@ async def delete_resource(
     resource_id: UUID, access: Access, module: FromDishka[DeveloperPlatformModule]
 ) -> AcceptedOperation:
     message = DeleteDatabase(access=access, resource_id=resource_id)
-    operation_id = await module.execute(message)
-    return AcceptedOperation(resource_id=resource_id, operation_id=operation_id)
+    result = await module.execute(message)
+    return result.on_match(
+        lambda operation_id: AcceptedOperation(resource_id=resource_id, operation_id=operation_id),
+        raise_application_error,
+    )
 
 
 @router.post(
-    "/resources/{resource_id}/connection", response_model=ConnectionView, tags=["resources"]
+    "/resources/{resource_id}/connection",
+    response_model=ConnectionView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
 )
 @inject
 async def connection(
@@ -139,14 +177,24 @@ async def connection(
 ) -> ConnectionView:
     message = ReadDatabaseConnection(access=access, resource_id=resource_id)
     result = await module.query(message)
-    return ConnectionView.model_validate(asdict(result))
+    return result.on_match(
+        lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
+    )
 
 
-@router.get("/projects/{project_id}/activity", response_model=ActivityPage, tags=["resources"])
+@router.get(
+    "/projects/{project_id}/activity",
+    response_model=ActivityPage,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["resources"],
+)
 @inject
 async def activity(
     project_id: UUID, access: Access, module: FromDishka[DeveloperPlatformModule]
 ) -> ActivityPage:
     message = ReadResourceActivity(access=access, project_id=project_id)
-    rows = await module.query(message)
-    return ActivityPage(items=[ActivityView.model_validate(asdict(row)) for row in rows])
+    result = await module.query(message)
+    return result.on_match(
+        lambda rows: ActivityPage(items=[ActivityView.model_validate(asdict(row)) for row in rows]),
+        raise_application_error,
+    )

@@ -1,4 +1,4 @@
-"""HTTP request models for browser authentication."""
+"""HTTP models for browser authentication."""
 
 from uuid import UUID
 
@@ -15,3 +15,34 @@ class LoginBody(BaseModel):
 class ProjectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_id: UUID = Field(alias="projectId")
+
+
+class BrowserMembershipView(BaseModel):
+    projectId: UUID
+    projectName: str
+    role: str
+
+
+class BrowserPrincipalView(BaseModel):
+    userId: UUID
+    userName: str
+    sessionId: UUID
+    projectId: UUID | None
+    projectName: str | None
+    role: str | None
+    scopes: list[str]
+    csrfToken: str = Field(repr=False)
+    memberships: list[BrowserMembershipView]
+
+
+class BrowserSessionView(BaseModel):
+    csrfToken: str = Field(repr=False)
+    principal: BrowserPrincipalView
+
+
+class LoginView(BrowserSessionView):
+    absoluteExpiresAt: str
+
+
+class LogoutAllView(BaseModel):
+    revoked: int

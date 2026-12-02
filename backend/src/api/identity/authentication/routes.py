@@ -5,7 +5,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Request, Response
 
-from api.core.errors import APIError
+from api.core.errors import APIError, error_responses, raise_application_error
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
     SESSION_COOKIE,
@@ -14,7 +14,13 @@ from api.identity.authentication.credentials import (
     require_cookie_session,
 )
 from api.identity.authentication.login_rate_limit import login_request_rate_limiter
-from api.identity.authentication.schemas import LoginBody, ProjectBody
+from api.identity.authentication.schemas import (
+    BrowserSessionView,
+    LoginBody,
+    LoginView,
+    LogoutAllView,
+    ProjectBody,
+)
 from api.identity.sessions.mapping import _principal
 from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.login.command import LoginCommand
@@ -29,7 +35,9 @@ standalone_router = APIRouter()
 router = APIRouter()
 
 
-@standalone_router.post("/auth/login", tags=["identity"])
+@standalone_router.post(
+    "/auth/login", tags=["identity"], responses=error_responses(401, 422, 429, 503)
+)
 @inject
 async def login(
     body: LoginBody,
@@ -37,7 +45,7 @@ async def login(
     response: Response,
     module: FromDishka[IdentityModule],
     cookie_policy: FromDishka[BrowserCookiePolicy],
-) -> dict[str, object]:
+) -> LoginView:
     require_browser_origin(request, cookie_policy.allowed_origins)
     peer = request.client.host if request.client is not None else None
     with login_request_rate_limiter.admit(peer) as allowed:
@@ -48,9 +56,21 @@ async def login(
                 user_name=body.user_name, password=body.password, project_id=body.project_id
             )
         )
+
+    view, session = result.on_match(
+        lambda value: (
+            LoginView(
+                csrfToken=value.csrf_token,
+                principal=_principal(value.principal),
+                absoluteExpiresAt=value.absolute_expires_at.isoformat(),
+            ),
+            value,
+        ),
+        raise_application_error,
+    )
     response.set_cookie(
         SESSION_COOKIE,
-        result.session_token,
+        session.session_token,
         httponly=True,
         secure=cookie_policy.secure,
         samesite="lax",
@@ -58,30 +78,37 @@ async def login(
         max_age=8 * 60 * 60,
     )
     response.headers["Cache-Control"] = "no-store"
-    return {
-        "csrfToken": result.csrf_token,
-        "principal": _principal(result.principal),
-        "absoluteExpiresAt": result.absolute_expires_at.isoformat(),
-    }
+    return view
 
 
-@router.post("/auth/project", tags=["identity"])
+@router.post("/auth/project", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503))
 @inject
 async def select_project(
     body: ProjectBody,
     request: Request,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     module: FromDishka[IdentityModule],
-) -> dict[str, object]:
+) -> BrowserSessionView:
     command = SelectActiveProjectCommand(
         session_token=require_cookie_session(browser_credentials(request)),
         project_id=body.project_id,
     )
-    principal = await module.execute(command)
-    return {"csrfToken": principal.csrf_token, "principal": _principal(principal)}
+    result = await module.execute(command)
+
+    return result.on_match(
+        lambda principal: BrowserSessionView(
+            csrfToken=principal.csrf_token, principal=_principal(principal)
+        ),
+        raise_application_error,
+    )
 
 
-@router.post("/auth/logout", status_code=204, tags=["identity"])
+@router.post(
+    "/auth/logout",
+    status_code=204,
+    tags=["identity"],
+    responses=error_responses(400, 401, 403, 422, 503),
+)
 @inject
 async def logout(
     request: Request,
@@ -93,7 +120,9 @@ async def logout(
     command = LogoutCommand(
         session_token=require_cookie_session(browser_credentials(request)),
     )
-    await module.execute(command)
+    result = await module.execute(command)
+
+    result.on_match(lambda _: None, raise_application_error)
     response.delete_cookie(
         SESSION_COOKIE,
         path="/api/v1",
@@ -105,7 +134,9 @@ async def logout(
     return response
 
 
-@router.post("/auth/logout-all", tags=["identity"])
+@router.post(
+    "/auth/logout-all", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503)
+)
 @inject
 async def logout_all(
     request: Request,
@@ -113,9 +144,11 @@ async def logout_all(
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
     module: FromDishka[IdentityModule],
-) -> dict[str, int]:
+) -> LogoutAllView:
     command = RevokeAllSessionsCommand(actor_id=request.state.identity_principal.user_id)
-    count = await module.execute(command)
+    result = await module.execute(command)
+
+    view = result.on_match(lambda count: LogoutAllView(revoked=count), raise_application_error)
     response.delete_cookie(
         SESSION_COOKIE,
         path="/api/v1",
@@ -123,4 +156,4 @@ async def logout_all(
         httponly=True,
         samesite="lax",
     )
-    return {"revoked": count}
+    return view

@@ -28,6 +28,7 @@ from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
 from shared.infra.settings import Settings
+from shared.result import Result
 
 
 class RejectBrowserSessionTokens:
@@ -264,14 +265,16 @@ def test_http_transport_works_with_fake_application_ports():
     class FakeIdentityQuery:
         async def query(self, message):
             assert isinstance(message, AuthenticateApiTokenQuery)
-            return await AuthenticateApiTokenHandler(Transaction(), Hasher()).execute(
-                AuthenticateApiTokenQuery(token=message.token)
+            return Result.ok(
+                await AuthenticateApiTokenHandler(Transaction(), Hasher()).execute(
+                    AuthenticateApiTokenQuery(token=message.token)
+                )
             )
 
     class FakePlatformModule:
         async def query(self, message):
             assert isinstance(message, ReadCatalog)
-            return await ReadCatalogQueryHandler().execute(message)
+            return Result.ok(await ReadCatalogQueryHandler().execute(message))
 
     class FakeCapabilities(Provider):
         @provide(scope=Scope.REQUEST)

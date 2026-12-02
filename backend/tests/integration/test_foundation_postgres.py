@@ -76,7 +76,10 @@ def client_for(sync_engine, config=None):
 
 async def dispatch_browser(dispatch, credentials, session, message):
     credentials.identity = session
-    return await dispatch(message)
+    result = await dispatch(message)
+    if result.is_fail:
+        raise result.failure.error
+    return result.value
 
 
 async def issue_with_container(

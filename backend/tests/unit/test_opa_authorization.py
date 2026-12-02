@@ -349,8 +349,11 @@ def test_all_protected_operations_stop_at_the_policy_boundary(
         dispatch = host.execute if isinstance(message, Command) else host.query
         operation = dispatch(message)
 
-    with pytest.raises(denied if outcome == "deny" else AuthorizationUnavailable):
-        asyncio.run(operation)
+    result = asyncio.run(operation)
+    assert result.is_fail
+    assert isinstance(
+        result.failure.error, denied if outcome == "deny" else AuthorizationUnavailable
+    )
     assert calls == [operation_id(message)]
 
 

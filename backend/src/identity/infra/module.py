@@ -55,19 +55,32 @@ from identity.application.sessions.select_active_project.handler import (
     SelectActiveProjectHandler,
 )
 from identity.application.shared.errors import IdentityUnavailable
-from identity.domain.errors import AuthenticationRejected
+from identity.domain.errors import AuthenticationRejected, IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
-from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationDenied
+from shared.authorization.interfaces import (
+    AuthorizationDecisionPort,
+    AuthorizationDenied,
+    AuthorizationUnavailable,
+)
 from shared.authorization.models import AuthorizationRequest
 from shared.dispatch import Command, HandlerRegistry, Mediator, Query
 from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.result import Result
 
 ResultT = TypeVar("ResultT")
+
+_EXPECTED_ERRORS = (
+    AuthenticationRejected,
+    IdentityValidationError,
+    IdentityUnavailable,
+    AuthorizationDenied,
+    AuthorizationUnavailable,
+)
 
 IDENTITY_HANDLER_REGISTRY = HandlerRegistry(
     commands=(
@@ -105,7 +118,13 @@ class IdentityModule(IdentityModuleContract):
         self._credentials = credentials
         self._mediator = Mediator(IDENTITY_HANDLER_REGISTRY, container.get)
 
-    async def execute(self, command: Command[ResultT]) -> ResultT:
+    async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
+        try:
+            return Result.ok(await self._execute(command))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    async def _execute(self, command: Command[ResultT]) -> ResultT:
         if type(command) not in IDENTITY_HANDLER_REGISTRY.commands:
             return await self._mediator.execute(command)
         if isinstance(command, LoginCommand):
@@ -117,7 +136,13 @@ class IdentityModule(IdentityModuleContract):
             return cast(ResultT, None)
         return await self._dispatch_action(lambda mediator: mediator.execute(command), precondition)
 
-    async def query(self, query: Query[ResultT]) -> ResultT:
+    async def query(self, query: Query[ResultT]) -> Result[ResultT]:
+        try:
+            return Result.ok(await self._query(query))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    async def _query(self, query: Query[ResultT]) -> ResultT:
         if type(query) not in IDENTITY_HANDLER_REGISTRY.queries:
             return await self._mediator.query(query)
         if isinstance(query, AuthenticateApiTokenQuery):

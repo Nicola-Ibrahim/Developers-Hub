@@ -51,16 +51,30 @@ from devops_platform.application.software_delivery.retry_delivery_step.command i
 )
 from devops_platform.application.software_delivery.shared.models import WebhookResult
 from devops_platform.authorization import authorization_facts
+from devops_platform.domain.errors import DomainError
 from devops_platform.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from devops_platform.infra.persistence.authorization import trusted_ownership_facts
 from devops_platform.infra.persistence.resource_request_authority import project_roles_for_operation
 from shared.authorization.dispatch import require_authorized
-from shared.authorization.interfaces import AuthorizationDecisionPort
+from shared.authorization.interfaces import (
+    AuthorizationDecisionPort,
+    AuthorizationDenied,
+    AuthorizationUnavailable,
+)
 from shared.authorization.models import AuthorizationRequest
 from shared.dispatch import Command, Mediator, Query, UnsupportedMessage
 from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.result import Result
 
 ResultT = TypeVar("ResultT")
+
+_EXPECTED_ERRORS = (
+    CatalogForbidden,
+    PlatformRequestError,
+    DomainError,
+    AuthorizationDenied,
+    AuthorizationUnavailable,
+)
 
 _DELIVERY_MESSAGES = (
     CreateApplication,
@@ -86,14 +100,26 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
         self._container = container
         self._authorizer = authorizer
 
-    async def execute(self, command: Command[ResultT]) -> ResultT:
+    async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
+        try:
+            return Result.ok(await self._execute(command))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    async def _execute(self, command: Command[ResultT]) -> ResultT:
         if type(command) not in PLATFORM_HANDLER_REGISTRY.commands:
             raise UnsupportedMessage("Unsupported command")
         if isinstance(command, ProcessGithubPreviewWebhook):
             return cast(ResultT, await self._run_signed_webhook(command))
         return await self._run_authorized(command)
 
-    async def query(self, query: Query[ResultT]) -> ResultT:
+    async def query(self, query: Query[ResultT]) -> Result[ResultT]:
+        try:
+            return Result.ok(await self._query(query))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    async def _query(self, query: Query[ResultT]) -> ResultT:
         if type(query) not in PLATFORM_HANDLER_REGISTRY.queries:
             raise UnsupportedMessage("Unsupported query")
         if isinstance(query, ReadTemplates):

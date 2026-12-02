@@ -8,6 +8,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends
 
 from api.core.dependencies import platform_access
+from api.core.errors import error_responses, raise_application_error
 from api.core.security.request_identity import (
     RequestIdentity,
     request_identity,
@@ -33,17 +34,29 @@ Access = Annotated[AccessContext, Depends(platform_access)]
 Bearer = Annotated[RequestIdentity, Depends(request_identity)]
 
 
-@router.get("/projects/{project_id}", response_model=ProjectRegistrationView, tags=["projects"])
+@router.get(
+    "/projects/{project_id}",
+    response_model=ProjectRegistrationView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["projects"],
+)
 @inject
 async def project(
     project_id: UUID, access: Access, module: FromDishka[DeveloperPlatformModule]
 ) -> ProjectRegistrationView:
     message = ReadProject(access=access, project_id=project_id)
     result = await module.query(message)
-    return ProjectRegistrationView.model_validate(asdict(result))
+    return result.on_match(
+        lambda value: ProjectRegistrationView.model_validate(asdict(value)), raise_application_error
+    )
 
 
-@router.get("/projects", response_model=list[ProjectRegistrationView], tags=["projects"])
+@router.get(
+    "/projects",
+    response_model=list[ProjectRegistrationView],
+    responses=error_responses(400, 401, 403, 503),
+    tags=["projects"],
+)
 @inject
 async def projects(
     credentials: Bearer,
@@ -51,9 +64,10 @@ async def projects(
     module: FromDishka[DeveloperPlatformModule],
 ) -> list[ProjectRegistrationView]:
     if isinstance(credentials, BrowserCredentials):
-        principal = await identity.query(
+        session_result = await identity.query(
             AuthenticateSessionQuery(session_token=require_cookie_session(credentials))
         )
+        principal = session_result.on_match(lambda value: value, raise_application_error)
         user_id = principal.user_id
         accesses = tuple(
             AccessContext(
@@ -66,7 +80,8 @@ async def projects(
             if member.role in {"developer", "admin"}
         )
     else:
-        token_principal = await identity.query(AuthenticateApiTokenQuery(token=credentials))
+        token_result = await identity.query(AuthenticateApiTokenQuery(token=credentials))
+        token_principal = token_result.on_match(lambda value: value, raise_application_error)
         user_id = token_principal.user_id
         accesses = (
             AccessContext(
@@ -77,8 +92,11 @@ async def projects(
             ),
         )
     message = ReadProjects(user_id=user_id, accesses=accesses)
-    rows = await module.query(message)
-    return [ProjectRegistrationView.model_validate(asdict(row)) for row in rows]
+    result = await module.query(message)
+    return result.on_match(
+        lambda rows: [ProjectRegistrationView.model_validate(asdict(row)) for row in rows],
+        raise_application_error,
+    )
 
 
 router.include_router(memberships_router)

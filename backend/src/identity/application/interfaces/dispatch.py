@@ -8,6 +8,7 @@ from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from shared.dispatch import Command, Query
+from shared.result import Result
 
 ResultT = TypeVar("ResultT")
 ActionPrecondition = Callable[
@@ -17,7 +18,7 @@ ActionPrecondition = Callable[
 
 class IdentityModule(ABC):
     @abstractmethod
-    async def execute(self, command: Command[ResultT]) -> ResultT: ...
+    async def execute(self, command: Command[ResultT]) -> Result[ResultT]: ...
 
     @abstractmethod
-    async def query(self, query: Query[ResultT]) -> ResultT: ...
+    async def query(self, query: Query[ResultT]) -> Result[ResultT]: ...

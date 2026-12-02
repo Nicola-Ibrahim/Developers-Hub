@@ -7,13 +7,14 @@ from uuid import UUID
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, Response
 
+from api.core.errors import error_responses, raise_application_error
 from api.core.security.request_identity import browser_request_identity
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
     BrowserCredentials,
     require_cookie_session,
 )
-from api.platform.projects.schemas import MembershipBody
+from api.platform.projects.schemas import MembershipBody, ProjectMemberView
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
 from devops_platform.application.project_access.list_project_members.query import ListProjectMembers
 from devops_platform.application.project_access.manage_project_membership.command import (
@@ -36,13 +37,14 @@ async def _member_access(
     project_id: UUID,
     csrf_token: str | None = None,
 ) -> AccessContext:
-    principal = await identity.query(
+    result = await identity.query(
         AuthenticateSessionQuery(
             session_token=require_cookie_session(credentials),
             project_id=project_id,
             csrf_token=csrf_token,
         )
     )
+    principal = result.on_match(lambda value: value, raise_application_error)
     if principal.project_id != project_id or principal.role not in {"developer", "admin"}:
         raise SessionAuthenticationRejected()
     return AccessContext(
@@ -72,23 +74,34 @@ async def member_write_access(
     return await _member_access(credentials, identity, project_id, csrf_token)
 
 
-@router.get("/projects/{project_id}/members", tags=["identity"])
+@router.get(
+    "/projects/{project_id}/members",
+    response_model=list[ProjectMemberView],
+    responses=error_responses(400, 401, 403, 404, 422, 503),
+    tags=["identity"],
+)
 @inject
 async def list_project_members(
     project_id: UUID,
     response: Response,
     access: Annotated[AccessContext, Depends(member_access)],
     module: FromDishka[DeveloperPlatformModule],
-) -> list[dict[str, object]]:
+) -> list[ProjectMemberView]:
     response.headers["Cache-Control"] = "no-store"
-    members = await module.query(ListProjectMembers(access=access, project_id=project_id))
+    result = await module.query(ListProjectMembers(access=access, project_id=project_id))
+    members = result.on_match(lambda value: value, raise_application_error)
     return [
-        {"userId": str(user_id), "userName": name, "role": role, "active": active}
+        ProjectMemberView(userId=user_id, userName=name, role=role, active=active)
         for user_id, name, role, active in members
     ]
 
 
-@router.put("/projects/{project_id}/members/{user_id}", status_code=204, tags=["identity"])
+@router.put(
+    "/projects/{project_id}/members/{user_id}",
+    status_code=204,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["identity"],
+)
 @inject
 async def set_project_member(
     project_id: UUID,
@@ -97,7 +110,7 @@ async def set_project_member(
     access: Annotated[AccessContext, Depends(member_write_access)],
     module: FromDishka[DeveloperPlatformModule],
 ) -> Response:
-    await module.execute(
+    result = await module.execute(
         ManageProjectMembership(
             access=access,
             project_id=project_id,
@@ -106,10 +119,16 @@ async def set_project_member(
             now=datetime.now(UTC),
         )
     )
+    result.on_match(lambda value: value, raise_application_error)
     return Response(status_code=204)
 
 
-@router.delete("/projects/{project_id}/members/{user_id}", status_code=204, tags=["identity"])
+@router.delete(
+    "/projects/{project_id}/members/{user_id}",
+    status_code=204,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["identity"],
+)
 @inject
 async def remove_project_member(
     project_id: UUID,
@@ -117,9 +136,14 @@ async def remove_project_member(
     access: Annotated[AccessContext, Depends(member_write_access)],
     module: FromDishka[DeveloperPlatformModule],
 ) -> Response:
-    await module.execute(
+    result = await module.execute(
         ManageProjectMembership(
-            access=access, project_id=project_id, user_id=user_id, role=None, now=datetime.now(UTC)
+            access=access,
+            project_id=project_id,
+            user_id=user_id,
+            role=None,
+            now=datetime.now(UTC),
         )
     )
+    result.on_match(lambda value: value, raise_application_error)
     return Response(status_code=204)
