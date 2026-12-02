@@ -7,7 +7,8 @@ services:
     env_file:
       - path: .env
         required: false
-    volumes: [control_plane_data:/var/lib/postgresql/data]
+    volumes:
+      - control_plane_data:/var/lib/postgresql/data
     networks: [control]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
@@ -16,21 +17,22 @@ services:
       retries: 20
 
   migrate:
-    image: devops-hub-api:local
+    image: ${API_IMAGE:-devops-hub-api:local}
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["alembic", "upgrade", "head"]
     env_file:
       - path: .env
         required: false
+    command: ["alembic", "upgrade", "head"]
     networks: [control]
     depends_on:
       postgres:
         condition: service_healthy
     restart: "no"
+
   api:
-    image: devops-hub-api:local
+    image: ${API_IMAGE:-devops-hub-api:local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -55,9 +57,10 @@ services:
     restart: unless-stopped
 
   opa:
-    image: openpolicyagent/opa:1.0.1-static
-    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
-    volumes: [./infrastructure/policies:/policies:ro]
+    image: ${OPA_IMAGE:-devops-hub-opa:local}
+    build:
+      context: infrastructure/policies
+      dockerfile: Dockerfile
     networks: [control]
     healthcheck:
       test: ["CMD", "/opa", "eval", "--fail", "--data", "/policies", "data.devops.authorization.decision.policy_revision == \"authorization-v1\""]
@@ -65,6 +68,44 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+
+  resource-worker:
+    image: ${API_IMAGE:-devops-hub-api:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    command: ["python", "-m", "devops_platform.infra.provisioning.workers.resource_worker"]
+    profiles: [workers]
+    networks: [control]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opa:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  application-worker:
+    image: ${API_IMAGE:-devops-hub-api:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    command: ["python", "-m", "devops_platform.infra.provisioning.workers.application_worker"]
+    profiles: [workers]
+    networks: [control]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opa:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 networks:
   control:

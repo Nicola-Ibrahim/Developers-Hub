@@ -16,8 +16,6 @@ class InitEnvTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        (self.root).mkdir()
-        (self.root / "frontend").mkdir()
         self.volume_check = patch.object(
             init_env, "control_plane_volume_exists", return_value=False
         )
@@ -30,18 +28,14 @@ class InitEnvTests(unittest.TestCase):
     def test_creates_private_files_without_printing_values(self):
         init_env.initialize(self.root)
         backend = self.root / ".env"
-        frontend = self.root / "frontend/.env"
         self.assertEqual(backend.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(frontend.stat().st_mode & 0o777, 0o600)
         self.assertIn("PLATFORM_DATABASE_URL=", backend.read_text())
 
     def test_existing_complete_files_are_preserved_and_made_private(self):
         backend = self.root / ".env"
-        frontend = self.root / "frontend/.env"
         backend.write_text(
             "POSTGRES_PASSWORD=old\nPLATFORM_DATABASE_URL=db\nPLATFORM_TOKEN_PEPPER=x\nPLATFORM_INSTALLATION_ID=id\nPLATFORM_RESOURCE_KEY=key\n"
         )
-        frontend.write_text("BACKEND_URL=http://api:8000\n")
         backend.chmod(0o644)
         init_env.initialize(self.root)
         self.assertIn("POSTGRES_PASSWORD=old", backend.read_text())
@@ -69,14 +63,7 @@ class InitEnvTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Incomplete legacy"):
             init_env.initialize(self.root)
 
-    def test_symlink_component_directory_is_refused(self):
-        (self.root).rmdir()
-        (self.root).symlink_to(
-            self.root / "frontend", target_is_directory=True
-        )
-        with self.assertRaisesRegex(RuntimeError, "symlink"):
-            init_env.initialize(self.root)
-        self.assertFalse((self.root / "frontend/.env").exists())
+
 
 
 class VolumeDetectionTests(unittest.TestCase):

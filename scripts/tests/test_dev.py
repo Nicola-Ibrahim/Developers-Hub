@@ -16,7 +16,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ("scripts/helpers", "scripts/shell", "backend", "frontend", "bin"):
+        for name in ("scripts/helpers", "scripts/shell", "bin"):
             (self.root / name).mkdir(parents=True)
         shutil.copy(SOURCE / "dev.sh", self.root / "scripts/dev.sh")
         shutil.copy(SOURCE.parent / "compose.yaml", self.root / "compose.yaml")
@@ -125,18 +125,18 @@ class DeveloperCommandTests(unittest.TestCase):
         names = re.findall(
             r"^  ([a-z][a-z0-9-]*):\s*$", services.group(1), re.MULTILINE
         )
-        self.assertEqual(names, ["postgres", "migrate", "api", "opa", "frontend"])
-        self.assertNotRegex(compose, r"(?m)^\s*profiles:")
+        self.assertEqual(names, ["postgres", "migrate", "api", "opa", "resource-worker", "application-worker"])
+        self.assertIn("profiles: [workers]", compose)
         self.assertIn("control_plane_data:/var/lib/postgresql/data", compose)
         self.assertIn("name: devops-hub", compose)
-        self.assertIn("./infrastructure/policies:/policies:ro", compose)
+        self.assertNotIn("./infrastructure/policies:/policies:ro", compose)
         self.assertIn("data.devops.authorization.decision.policy_revision", compose)
         self.assertIn("service_completed_successfully", compose)
         self.assertIn("127.0.0.1:8000:8000", compose)
-        self.assertIn("127.0.0.1:3000:3000", compose)
+
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
-        cache = self.root / "backend/.pytest_cache"
+        cache = self.root / ".pytest_cache"
         cache.mkdir()
         sentinel = cache / "sentinel"
         sentinel.write_text("cache")
@@ -144,9 +144,11 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertTrue(sentinel.exists())
         self.assertEqual(self.run_command("clean", "--apply").returncode, 0)
         self.assertFalse(cache.exists())
-        cache.symlink_to(self.root / "frontend", target_is_directory=True)
+        outside = self.root / "outside"
+        outside.mkdir()
+        cache.symlink_to(outside, target_is_directory=True)
         self.assertNotEqual(self.run_command("clean", "--apply").returncode, 0)
-        self.assertTrue((self.root / "frontend").is_dir())
+        self.assertTrue(outside.is_dir())
         self.assertEqual(self.run_command("logs", "arbitrary").returncode, 2)
         for service in ("worker", "application-worker"):
             self.assertEqual(self.run_command("logs", service).returncode, 2)
@@ -180,21 +182,20 @@ class DeveloperCommandTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
 
-    def test_menu_routes_native_frontend_and_database_and_survives_failure(self):
-        # Select native frontend; mocked npm exits unsuccessfully, then Back exits submenu.
+    def test_menu_routes_native_backend_and_database(self):
+        # Start native backend, return, then inspect database migration history.
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
             cwd="/",
-            env=dict(self.env, NPM_TEST_EXIT="9"),
-            input="2\n2\nb\nb\n",
+            env=self.env,
+            input="2\nb\n",
             text=True,
             capture_output=True,
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.command_log.read_text()
-        self.assertIn("npm run dev -- --hostname 127.0.0.1", calls)
-        self.assertIn("Action failed (exit 1)", result.stderr)
+        self.assertIn("fastapi dev --host 127.0.0.1", calls)
         self.command_log.unlink()
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
@@ -302,11 +303,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.log.exists())
 
-    def test_direct_native_routes_are_available(self):
-        self.assertEqual(self.run_command("frontend").returncode, 0)
-        self.assertIn(
-            "npm run dev -- --hostname 127.0.0.1", self.command_log.read_text()
-        )
+
 
 
 if __name__ == "__main__":

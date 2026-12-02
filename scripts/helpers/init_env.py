@@ -85,11 +85,10 @@ def control_plane_volume_exists() -> bool:
 
 
 def initialize(root: Path) -> None:
-    for directory in (root, root / "frontend", root / ".local"):
+    for directory in (root, root / ".local"):
         if directory.is_symlink():
             raise RuntimeError("Refusing symlink in local configuration directories")
     backend = root / ".env"
-    frontend = root / "frontend/.env"
     legacy = root / ".local/secrets"
     if legacy.is_symlink():
         raise RuntimeError(f"Refusing symlink at {legacy}")
@@ -147,7 +146,6 @@ def initialize(root: Path) -> None:
         "PLATFORM_APPROVED_LOCAL_IMAGES": "",
     }
     private_file(backend, backend_values, BACKEND_REQUIRED)
-    private_file(frontend, {"BACKEND_URL": "http://api:8000"}, ("BACKEND_URL",))
 
 
 def main() -> int:
@@ -161,7 +159,7 @@ def main() -> int:
     except (OSError, RuntimeError, UnicodeError) as error:
         print(f"Local environment initialization failed: {error}", file=sys.stderr)
         return 1
-    print("Local backend and frontend env files are present; values were not printed.")
+    print("Local backend env file is present; values were not printed.")
     return 0
 
 

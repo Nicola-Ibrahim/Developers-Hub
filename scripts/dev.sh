@@ -14,13 +14,13 @@ Usage:
   scripts/dev.sh help
   scripts/dev.sh up
   scripts/dev.sh down | status | logs SERVICE
-  scripts/dev.sh backend | frontend
+  scripts/dev.sh backend
   scripts/dev.sh clean [--apply]
 
 With no arguments, the interactive menu starts when stdin is a TTY; otherwise
 help is shown. Docker commands require a local Docker Engine/Desktop and Compose
-v2. Native backend and frontend commands require their dependencies and configured
-local services. Native startup does not install dependencies or apply migrations.
+v2. Native backend commands require their dependencies and configured local services.
+Native startup does not install dependencies or apply migrations.
 Docker startup runs the configured migration job.
 USAGE
 }
@@ -46,7 +46,6 @@ case "$command_name" in
     ;;
   up|down|status|logs) docker_cli "$command_name" "$@" ;;
   backend) [[ $# -eq 0 ]] || { fail 'backend takes no options' 2; exit $?; }; native_backend ;;
-  frontend) [[ $# -eq 0 ]] || { fail 'frontend takes no options' 2; exit $?; }; native_frontend ;;
   clean) cleanup_cli "$@" ;;
   *) usage >&2; fail "unknown command: $command_name" 2; exit $? ;;
 esac

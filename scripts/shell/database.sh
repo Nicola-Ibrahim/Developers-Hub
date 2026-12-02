@@ -59,7 +59,7 @@ db_validate_local() {
 }
 
 db_host_alembic() (
-  cd "$REPO_ROOT/backend" || exit 1
+  cd "$REPO_ROOT" || exit 1
   if [[ -n "${PLATFORM_DATABASE_URL_FILE:-}${DATABASE_URL_FILE:-}" ]]; then
     unset PLATFORM_DATABASE_URL DATABASE_URL
   fi
@@ -85,7 +85,7 @@ db_run_action() {
         db_fail "noninteractive revisions require --yes"
         return 2
       fi
-      if ! menu_confirm "Create this migration revision in backend/migrations/versions?"; then
+      if ! menu_confirm "Create this migration revision in migrations/versions?"; then
         return 0
       fi
       [[ "${MENU_QUIT:-0}" != 1 ]] || return 0

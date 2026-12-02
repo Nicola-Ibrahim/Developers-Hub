@@ -23,25 +23,28 @@ The frontend is an external system that consumes the API. Its source and deploym
 
 ## Run the backend locally
 
-Requires Docker Engine or Docker Desktop, Docker Compose v2, Python 3.12+, and `uv`.
+Requires Docker Engine or Docker Desktop, Docker Compose v2.34+, Python 3.12+, and `uv`.
+
+Build and start the local backend stack from the repository root:
 
 ```sh
-uv sync --frozen
 cp .env.example .env
-# Set the local database and OPA URLs in .env as documented there.
-docker compose up --build
+# Fill in the required local-only values in .env.
+docker compose up --build --wait
 ```
 
-Compose runs PostgreSQL, OPA, migrations, and the API for local backend development and testing. It does not start resource or delivery workers. See [local development](#development) for host-native commands.
+Compose builds the API and OPA images locally. PostgreSQL uses the persistent `devops-hub_control_plane_data` volume. Alembic runs before the API becomes healthy. Runtime services use images without source or policy bind mounts.
+
+Compose runs PostgreSQL, OPA, migrations, and the API for local backend development and testing. Provisioning workers stay opt-in and start only with `docker compose --profile workers up`.
 
 - API documentation at <http://127.0.0.1:8000/docs>
 - Readiness at <http://127.0.0.1:8000/health/ready>
 
-Stop local services with `docker compose down`. The PostgreSQL volume is named and retained by Compose. To remove it, use an explicit volume removal command after confirming its data is disposable.
+Stop local services with `docker compose down`. This preserves the PostgreSQL volume.
 
 ## Development
 
-Run migrations explicitly and start the API from the repository root:
+For host-native API development, run migrations explicitly and start the API from the repository root:
 
 ```sh
 uv run alembic upgrade head
@@ -65,6 +68,16 @@ uv run pytest -q tests/unit
 ```
 
 Integration tests may require a disposable PostgreSQL database or Docker depending on the test. See [tests](tests/) and [CI](.github/workflows/platform-ci.yml).
+
+## Published stack
+
+The release workflow publishes API and OPA images to GHCR and packages Compose as a versioned OCI artifact with immutable image digests. From any clean directory with Docker Compose 2.34+ and a private `.env`, start it with:
+
+```sh
+docker compose -f oci://ghcr.io/<owner>/developers-hub-stack:<version> up -d --wait
+```
+
+The artifact includes image references and service configuration, without credentials. Keep `.env` local. Provisioning workers require the explicit `--profile workers` flag.
 
 ## Repository map
 

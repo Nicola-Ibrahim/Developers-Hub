@@ -1,0 +1,59 @@
+name: Publish Backend Stack to GHCR
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-ghcr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish API image
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/developers-hub-api:${{ github.ref_name }}
+      - name: Build and publish OPA image
+        id: opa
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./infrastructure/policies/Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/developers-hub-opa:${{ github.ref_name }}
+      - name: Prepare OCI Compose artifact
+        env:
+          API_IMAGE: ghcr.io/${{ github.repository_owner }}/developers-hub-api@${{ steps.api.outputs.digest }}
+          OPA_IMAGE: ghcr.io/${{ github.repository_owner }}/developers-hub-opa@${{ steps.opa.outputs.digest }}
+        run: |
+          set -euo pipefail
+          sed -e "s|ghcr.io/OWNER/developers-hub-api:TAG|$API_IMAGE|g" \
+              -e "s|ghcr.io/OWNER/developers-hub-opa:TAG|$OPA_IMAGE|g" \
+              compose.yaml > compose.release.yaml
+          if grep -Eq 'build:|\./infrastructure/policies|\.env' compose.release.yaml; then
+            echo 'Release Compose contains local build, policy bind, or env file reference' >&2
+            exit 1
+          fi
+      - name: Publish versioned Compose OCI artifact with image digests
+        run: docker compose -f compose.release.yaml publish --yes ghcr.io/${{ github.repository_owner }}/developers-hub-stack:${{ github.ref_name }}
