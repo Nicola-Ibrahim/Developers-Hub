@@ -3,7 +3,7 @@
 
 cleanup_caches() {
   local apply="$1" cache target part path_parts
-  for cache in .pytest_cache .mypy_cache .ruff_cache backend/.pytest_cache frontend/.next/cache scripts/.pytest_cache; do
+  for cache in .pytest_cache .mypy_cache .ruff_cache scripts/.pytest_cache; do
     target="${REPO_ROOT}"
     path_parts="${cache//\// }"
     for part in $path_parts; do

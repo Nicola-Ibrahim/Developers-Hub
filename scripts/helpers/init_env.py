@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Create local Compose environment files without overwriting existing values."""
 
+import argparse
 import base64
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -52,7 +54,7 @@ def private_file(path: Path, values: dict[str, str], required: tuple[str, ...]) 
         output.write(content)
 
 
-def control_plane_volume_exists() -> bool:
+def control_plane_volume_exists(project_name: str = "devops-hub") -> bool:
     docker = shutil.which("docker")
     if docker is None:
         raise RuntimeError(
@@ -81,10 +83,12 @@ def control_plane_volume_exists() -> bool:
         raise RuntimeError(
             "Docker could not determine whether the control-plane volume exists"
         )
-    return "devops-hub_control_plane_data" in result.stdout.splitlines()
+    return f"{project_name}_control_plane_data" in result.stdout.splitlines()
 
 
-def initialize(root: Path) -> None:
+def initialize(root: Path, project_name: str = "devops-hub") -> None:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project_name):
+        raise RuntimeError("Invalid Compose project name")
     for directory in (root, root / ".local"):
         if directory.is_symlink():
             raise RuntimeError("Refusing symlink in local configuration directories")
@@ -97,7 +101,7 @@ def initialize(root: Path) -> None:
         for name in LEGACY_NAMES
         if (legacy / name).exists() or (legacy / name).is_symlink()
     ]
-    if not backend.exists() and not present and control_plane_volume_exists():
+    if not backend.exists() and not present and control_plane_volume_exists(project_name):
         raise RuntimeError(
             "Existing local database volume found; restore .env instead of generating new credentials"
         )
@@ -149,13 +153,20 @@ def initialize(root: Path) -> None:
 
 
 def main() -> int:
-    root = (
-        Path(sys.argv[1]).resolve()
-        if len(sys.argv) > 1
-        else Path(__file__).resolve().parents[2]
+    parser = argparse.ArgumentParser(description=__doc__)
+    script = Path(__file__).resolve()
+    # In a checkout the helper lives under scripts/helpers. Release consumers
+    # can save the same file next to the generated Compose file.
+    default_directory = (
+        script.parents[2]
+        if script.parent.name == "helpers" and script.parent.parent.name == "scripts"
+        else Path.cwd()
     )
+    parser.add_argument("directory", type=Path, nargs="?", default=default_directory)
+    parser.add_argument("--project-name", default="devops-hub")
+    args = parser.parse_args()
     try:
-        initialize(root)
+        initialize(args.directory.absolute(), args.project_name)
     except (OSError, RuntimeError, UnicodeError) as error:
         print(f"Local environment initialization failed: {error}", file=sys.stderr)
         return 1

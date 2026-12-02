@@ -3,6 +3,7 @@ name: devops-hub
 services:
   postgres:
     image: postgres:16.6
+    pull_policy: missing
     restart: unless-stopped
     env_file:
       - path: .env
@@ -17,7 +18,8 @@ services:
       retries: 20
 
   migrate:
-    image: ${API_IMAGE:-devops-hub-api:local}
+    image: devops-hub-api:local
+    pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile
@@ -32,7 +34,8 @@ services:
     restart: "no"
 
   api:
-    image: ${API_IMAGE:-devops-hub-api:local}
+    image: devops-hub-api:local
+    pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile
@@ -57,7 +60,8 @@ services:
     restart: unless-stopped
 
   opa:
-    image: ${OPA_IMAGE:-devops-hub-opa:local}
+    image: devops-hub-opa:local
+    pull_policy: build
     build:
       context: infrastructure/policies
       dockerfile: Dockerfile
@@ -70,7 +74,8 @@ services:
     restart: unless-stopped
 
   resource-worker:
-    image: ${API_IMAGE:-devops-hub-api:local}
+    image: devops-hub-api:local
+    pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile
@@ -89,7 +94,8 @@ services:
         condition: service_completed_successfully
 
   application-worker:
-    image: ${API_IMAGE:-devops-hub-api:local}
+    image: devops-hub-api:local
+    pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile

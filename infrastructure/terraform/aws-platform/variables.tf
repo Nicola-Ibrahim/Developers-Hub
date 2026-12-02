@@ -41,7 +41,7 @@ variable "ssh_ingress_cidrs" {
   default     = []
 
   validation {
-    condition     = alltrue([
+    condition = alltrue([
       for cidr in var.ssh_ingress_cidrs : can(cidrhost(cidr, 0)) &&
       !contains(["0.0.0.0/0", "::/0"], cidr) && !strcontains(cidr, ":")
     ])

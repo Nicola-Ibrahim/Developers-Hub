@@ -128,7 +128,7 @@ resource "aws_ecr_repository" "platform" {
 }
 
 resource "aws_iam_role" "host" {
-  name               = "${var.name_prefix}-host"
+  name = "${var.name_prefix}-host"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -137,7 +137,7 @@ resource "aws_iam_role" "host" {
       Action    = "sts:AssumeRole"
     }]
   })
-  tags               = local.common_tags
+  tags = local.common_tags
 }
 
 resource "aws_iam_role_policy_attachment" "ssm_host" {
@@ -177,7 +177,7 @@ resource "aws_s3_bucket" "platform_backups" {
     prevent_destroy = true
   }
 
-  tags           = merge(local.common_tags, { Purpose = "encrypted-platform-control-plane-backups" })
+  tags = merge(local.common_tags, { Purpose = "encrypted-platform-control-plane-backups" })
 }
 
 resource "aws_s3_bucket_public_access_block" "platform_backups" {
@@ -269,10 +269,10 @@ resource "aws_instance" "platform" {
   iam_instance_profile        = aws_iam_instance_profile.host.name
   key_name                    = var.ssh_key_name
   associate_public_ip_address = true
-  user_data                   = templatefile("${path.module}/user_data.sh.tftpl", {
-    aws_region               = var.aws_region
-    volume_id                = aws_ebs_volume.platform_data.id
-    storage_helper_base64    = base64encode(file("${path.module}/../../scripts/helpers/configure_docker_storage.py"))
+  user_data = templatefile("${path.module}/user_data.sh.tftpl", {
+    aws_region                = var.aws_region
+    volume_id                 = aws_ebs_volume.platform_data.id
+    storage_helper_base64     = base64encode(file("${path.module}/../../scripts/helpers/configure_docker_storage.py"))
     data_volume_script_base64 = base64encode(file("${path.module}/../../scripts/initialize-data-volume.sh"))
   })
 
@@ -297,7 +297,7 @@ resource "aws_ebs_volume" "platform_data" {
   type              = "gp3"
   encrypted         = true
   final_snapshot    = true
-  tags              = merge(local.common_tags, {
+  tags = merge(local.common_tags, {
     Name    = "${var.name_prefix}-docker-data"
     Purpose = "devops-hub-docker-data"
   })
@@ -309,7 +309,7 @@ resource "aws_ebs_volume" "platform_data" {
 
 resource "aws_volume_attachment" "platform_data" {
   device_name = "/dev/sdf"
-    volume_id                = aws_ebs_volume.platform_data.id
+  volume_id   = aws_ebs_volume.platform_data.id
   instance_id = aws_instance.platform.id
 }
 
@@ -321,13 +321,13 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_role" "github_image_publisher" {
-  name               = "${var.name_prefix}-github-publish"
+  name = "${var.name_prefix}-github-publish"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
+      Effect    = "Allow"
       Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
-      Action = "sts:AssumeRoleWithWebIdentity"
+      Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
@@ -336,7 +336,7 @@ resource "aws_iam_role" "github_image_publisher" {
       }
     }]
   })
-  tags               = local.common_tags
+  tags = local.common_tags
 }
 
 resource "aws_iam_role_policy" "github_publish" {
@@ -369,13 +369,13 @@ resource "aws_iam_role_policy" "github_publish" {
 }
 
 resource "aws_iam_role" "github_deployer" {
-  name               = "${var.name_prefix}-github-deploy"
+  name = "${var.name_prefix}-github-deploy"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
+      Effect    = "Allow"
       Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
-      Action = "sts:AssumeRoleWithWebIdentity"
+      Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
@@ -384,7 +384,7 @@ resource "aws_iam_role" "github_deployer" {
       }
     }]
   })
-  tags               = local.common_tags
+  tags = local.common_tags
 }
 
 resource "aws_iam_role_policy" "github_deploy" {
@@ -394,8 +394,8 @@ resource "aws_iam_role_policy" "github_deploy" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect   = "Allow"
-        Action   = ["ssm:SendCommand"]
+        Effect = "Allow"
+        Action = ["ssm:SendCommand"]
         Resource = [
           "arn:aws:ssm:${var.aws_region}::document/AWS-RunShellScript",
           local.ec2_instance_arn

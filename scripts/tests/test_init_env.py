@@ -63,7 +63,12 @@ class InitEnvTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Incomplete legacy"):
             init_env.initialize(self.root)
 
-
+    def test_existing_volume_for_selected_project_requires_original_env(self):
+        init_env.control_plane_volume_exists.return_value = True
+        with self.assertRaisesRegex(RuntimeError, "restore .env"):
+            init_env.initialize(self.root, "release-smoke")
+        init_env.control_plane_volume_exists.assert_called_once_with("release-smoke")
+        self.assertFalse((self.root / ".env").exists())
 
 
 class VolumeDetectionTests(unittest.TestCase):

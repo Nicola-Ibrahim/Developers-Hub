@@ -23,19 +23,13 @@ The frontend is an external system that consumes the API. Its source and deploym
 
 ## Run the backend locally
 
-Requires Docker Engine or Docker Desktop, Docker Compose v2.34+, Python 3.12+, and `uv`.
+Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, and Python 3.
 
-Build and start the local backend stack from the repository root:
-
-```sh
-cp .env.example .env
-# Fill in the required local-only values in .env.
-docker compose up --build --wait
-```
-
-Compose builds the API and OPA images locally. PostgreSQL uses the persistent `devops-hub_control_plane_data` volume. Alembic runs before the API becomes healthy. Runtime services use images without source or policy bind mounts.
-
-Compose runs PostgreSQL, OPA, migrations, and the API for local backend development and testing. Provisioning workers stay opt-in and start only with `docker compose --profile workers up`.
+From the repository root, `scripts/dev.sh up` initializes private credentials
+and starts the stack. The API and OPA use `pull_policy: build` so they build
+from the current checkout. PostgreSQL uses `pull_policy: missing` and stores
+data in `devops-hub_control_plane_data`. Alembic completes before the API
+starts. The API and OPA run without source or policy mounts.
 
 - API documentation at <http://127.0.0.1:8000/docs>
 - Readiness at <http://127.0.0.1:8000/health/ready>
@@ -44,19 +38,29 @@ Stop local services with `docker compose down`. This preserves the PostgreSQL vo
 
 ## Development
 
-For host-native API development, run migrations explicitly and start the API from the repository root:
+For host-native API development, install Python 3.12+ and uv, configure the local database and OPA endpoints, and start from the repository root:
 
 ```sh
-uv run alembic upgrade head
-uv run fastapi dev --host 127.0.0.1 --port 8000
+uv sync --frozen --python 3.12
+scripts/db.sh host upgrade
+scripts/dev.sh backend
 ```
 
-Workers run as separate processes and require a configured provider:
+Workers use the optional Compose `workers` profile, or can run as native
+processes with host-accessible PostgreSQL and OPA:
 
 ```sh
 uv run python -m devops_platform.infra.provisioning.workers.resource_worker
 uv run python -m devops_platform.infra.provisioning.workers.application_worker
 ```
+
+The local Docker providers require a reachable Unix socket specified by
+`PLATFORM_DOCKER_URL`. Compose leaves the Docker socket unmounted. If you
+intentionally grant Docker access to a container, pass it to the worker only
+and give the worker process permission to use it. Resource provisioning
+requires `PLATFORM_LOCAL_PROVIDER_ENABLED=true`, an installation ID and the
+resource encryption key. The application Docker adapter also uses an
+operator-approved image allowlist.
 
 Run checks with:
 
@@ -71,13 +75,50 @@ Integration tests may require a disposable PostgreSQL database or Docker dependi
 
 ## Published stack
 
-The release workflow publishes API and OPA images to GHCR and packages Compose as a versioned OCI artifact with immutable image digests. From any clean directory with Docker Compose 2.34+ and a private `.env`, start it with:
+After a version is released, consumers can start it from an empty directory
+with Docker Compose 2.34+, Python 3, and curl. Set `version` to an available
+release tag and authenticate to GHCR first if the packages are private.
 
 ```sh
-docker compose -f oci://ghcr.io/<owner>/developers-hub-stack:<version> up -d --wait
+version=v1.0.0
+project=devops-hub
+curl --fail --silent --show-error --location \
+  "https://raw.githubusercontent.com/Nicola-Ibrahim/Devops-Hub/${version}/scripts/helpers/init_env.py" \
+  --output init_env.py
+python3 init_env.py . --project-name "$project"
+docker compose --env-file .env --project-name "$project" \
+  -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" up -d --wait
 ```
 
-The artifact includes image references and service configuration, without credentials. Keep `.env` local. Provisioning workers require the explicit `--profile workers` flag.
+The versioned Compose OCI artifact references immutable image digests and
+loads credentials from your local `.env`. Keep that file private and retain
+it for the lifetime of the project volume. The initializer refuses to
+generate replacement credentials when the volume already exists. On a
+machine with an existing checkout stack, stop it first to free port 8000
+and choose a distinct project name for a separate database. Use the same
+Compose arguments with `down` to stop the stack and preserve its data.
+See [Docker's Compose OCI guide](https://docs.docker.com/compose/how-tos/oci-artifact/).
+
+## Releases
+
+Platform CI runs on branch pushes and pull requests. A release uses a stable
+`vMAJOR.MINOR.PATCH` tag on a commit already reviewed and merged into
+protected `main`. Configure a repository tag ruleset to restrict creation,
+updates and deletion of release tags to authorized maintainers. Configure
+the `release` GitHub environment to allow release tags and require an
+independent reviewer. Set `RELEASE_PUBLISH_ENABLED=true` when these protections
+are in place.
+
+The tag workflow repeats CI against the tagged commit, builds AMD64 and
+ARM64 images, scans the image candidates, and promotes matching API, OPA,
+and Compose versions. Publishing is separate from deployment.
+
+ECR publishing is optional. The existing Terraform publish role trusts
+`refs/heads/main`, so it cannot authorize the tag job in the protected
+`release` environment. Review a narrowly scoped trust policy for
+`repo:OWNER/REPOSITORY:environment:release` before setting
+`AWS_ECR_TAG_RELEASE_ENABLED=true` and configuring the AWS publishing
+variables.
 
 ## Repository map
 

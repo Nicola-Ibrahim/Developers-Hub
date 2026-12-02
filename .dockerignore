@@ -1,8 +1,15 @@
-.git
-.github
-.codex
-.agents
-.venv
+# The backend image build only needs the locked package and runtime files.
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!alembic.ini
+!docker-entrypoint.sh
+!src/
+!src/**
+!migrations/
+!migrations/**
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache
@@ -13,8 +20,8 @@
 **/dist
 **/build
 **/.env
+**/.env.*
 **/.local
 **/*.pem
 **/*.key
 **/secrets
-/infrastructure/

@@ -1,10 +1,10 @@
 """Opt-in disposable Compose acceptance; requires prebuilt acceptance image tags.
 
 Run explicitly through pytest with PLATFORM_RUN_PACKAGED_ACCEPTANCE=1 and an explicitly permitted
-PLATFORM_TEST_DOCKER_URL Unix socket. Uses local ports 8000 and 3000;
+PLATFORM_TEST_DOCKER_URL Unix socket. Uses local port 8000;
 Compose fails safely if they are occupied. Removes only its unique project and
 installation-labeled resource objects. Never prints generated credentials.
-The worker is added only to the disposable test model; local Compose stays core-only.
+Only the disposable test worker receives access to the explicitly selected Docker socket.
 """
 
 import base64
@@ -41,7 +41,7 @@ def test_packaged_environment_excludes_developer_context(monkeypatch):
     reason="Explicit packaged acceptance opt-in required",
 )
 def test_packaged_stack():
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[2]
     docker_url = os.environ.get("PLATFORM_TEST_DOCKER_URL", "")
     if not docker_url.startswith("unix://"):
         raise SystemExit("Explicit PLATFORM_TEST_DOCKER_URL Unix socket is required")
@@ -82,14 +82,12 @@ def test_packaged_stack():
                     "PLATFORM_OPA_URL=http://opa:8181",
                     "PLATFORM_LOCAL_PROVIDER_ENABLED=true",
                     "PLATFORM_COOKIE_SECURE=false",
+                    "PLATFORM_BROWSER_ALLOWED_ORIGINS=http://127.0.0.1:8000",
                 ]
             )
             + "\n"
         )
         backend_env.chmod(0o600)
-        frontend_env = path / "frontend.env"
-        frontend_env.write_text("BACKEND_URL=http://api:8000\n")
-        frontend_env.chmod(0o600)
         env = acceptance_environment(docker_url)
         docker_cli = ["docker", "--host", docker_url]
         env["PLATFORM_DOCKER_GID"] = str(Path(docker_url.removeprefix("unix://")).stat().st_gid)
@@ -97,6 +95,8 @@ def test_packaged_stack():
             [
                 *docker_cli,
                 "compose",
+                "--env-file",
+                os.devnull,
                 "-p",
                 project,
                 "-f",
@@ -141,17 +141,13 @@ def test_packaged_stack():
         }
         for name, service in model["services"].items():
             service.pop("build", None)
+            service["pull_policy"] = "missing"
             if name in {"postgres", "migrate", "api", "worker"}:
                 service["env_file"] = [str(backend_env)]
             if name in {"migrate", "api", "worker"}:
-                service["image"] = os.environ.get(
-                    "PLATFORM_TEST_API_IMAGE", "devops-hub/backend:acceptance"
-                )
-            if name == "frontend":
-                service["env_file"] = [str(frontend_env)]
-                service["image"] = os.environ.get(
-                    "PLATFORM_TEST_FRONTEND_IMAGE", "devops-hub/frontend:acceptance"
-                )
+                service["image"] = os.environ.get("PLATFORM_TEST_API_IMAGE", "devops-hub-api:local")
+            if name == "opa":
+                service["image"] = os.environ.get("PLATFORM_TEST_OPA_IMAGE", "devops-hub-opa:local")
         override = path / "compose.json"
         override.write_text(json.dumps(model))
         override.chmod(0o600)
@@ -166,7 +162,7 @@ def test_packaged_stack():
 
         def run(args, check=True):
             result = subprocess.run(
-                args, cwd=root, env=env, text=True, capture_output=True, check=False
+                args, cwd=path, env=env, text=True, capture_output=True, check=False
             )
             if check and result.returncode:
                 # Commands carry no credential values; provider/SQL response bodies stay private.
@@ -189,7 +185,6 @@ def test_packaged_stack():
                     "--wait-timeout",
                     "90",
                     "api",
-                    "frontend",
                 ]
             )
             api = run(compose + ["ps", "-q", "api"])
@@ -204,7 +199,7 @@ def test_packaged_stack():
                     "umask 077; cat > /run/platform-secrets/acceptance_password",
                 ],
                 check=False,
-                cwd=root,
+                cwd=path,
                 env=env,
                 input=login_password,
                 text=True,
@@ -275,7 +270,7 @@ asyncio.run(seed())
             """
             seeded = subprocess.run(
                 [*docker_cli, "exec", "-i", api, "python", "-"],
-                cwd=root,
+                cwd=path,
                 env=env,
                 text=True,
                 input=seed_fixture,
@@ -355,7 +350,7 @@ asyncio.run(probe())
             """
             checked_probe = subprocess.run(
                 compose + ["run", "--rm", "--no-deps", "-T", "worker", "python", "-"],
-                cwd=root,
+                cwd=path,
                 env=env,
                 text=True,
                 input=probe_fixture,
@@ -366,10 +361,10 @@ asyncio.run(probe())
                 raise RuntimeError("Owned local-target probe failed; private details suppressed")
             run(compose + ["up", "-d", "--no-build", "worker"])
             with httpx.Client(
-                base_url="http://127.0.0.1:3000", timeout=10, trust_env=False
+                base_url="http://127.0.0.1:8000", timeout=10, trust_env=False
             ) as client:
-                assert client.get("/").status_code == 200
-                headers = {"Origin": "http://127.0.0.1:3000"}
+                assert client.get("/health/ready").status_code == 200
+                headers = {"Origin": "http://127.0.0.1:8000"}
                 response = client.post(
                     "/api/v1/auth/login",
                     json={
@@ -433,7 +428,7 @@ asyncio.run(probe())
                     time.sleep(0.5)
                 assert data.get("status") == "deleted", "Packaged worker cleanup incomplete"
             print(
-                "PACKAGED ACCEPTANCE PASSED: migrations, nonroot API, frontend proxy/cookie/CSRF, "
+                "PACKAGED ACCEPTANCE PASSED: migrations, nonroot API, API cookie/CSRF, "
                 "internal account, provider probe, worker request/ready/connection/deletion."
             )
         finally:

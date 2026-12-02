@@ -2,24 +2,9 @@ name: Platform CI
 
 on:
   pull_request:
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "compose.yaml"
-      - ".dockerignore"
-      - "infrastructure/**"
-      - "scripts/**"
-      - ".github/workflows/**"
   push:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "compose.yaml"
-      - ".dockerignore"
-      - "infrastructure/**"
-      - "scripts/**"
-      - ".github/workflows/**"
+    branches: ["**"]
+  workflow_call:
 
 permissions:
   contents: read
@@ -45,9 +30,6 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
     env:
       PLATFORM_TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/devops_hub_test
       PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
@@ -59,8 +41,7 @@ jobs:
         with:
           version: "0.8.6"
           enable-cache: true
-          working-directory: backend
-          cache-dependency-glob: backend/uv.lock
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
       - name: Lint and format
         run: |
@@ -114,24 +95,6 @@ jobs:
           uv run --frozen pytest -q
       - run: uv build
 
-  dashboard:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-
   infrastructure:
     runs-on: ubuntu-latest
     steps:
@@ -162,33 +125,44 @@ jobs:
       - name: Check developer and hosting scripts without live resources
         run: |
           bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh infrastructure/scripts/*.sh
-          sh -n backend/docker-entrypoint.sh
+          sh -n docker-entrypoint.sh
           python -m unittest discover -s scripts/tests -v
       - name: Validate authorization policies
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
           docker run --rm -v "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
 
+
   packaged-images:
-    if: github.ref != 'refs/heads/main' || vars.AWS_PUBLISH_ROLE_ARN == ''
+    # Release validation exercises the actual multi-architecture images before promotion.
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
-    needs: [backend, dashboard, infrastructure]
+    needs: [backend, infrastructure]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - name: Build API image without publishing
-        uses: docker/build-push-action@v6
+      - uses: astral-sh/setup-uv@v5
         with:
-          context: .
-          file: ./backend/Dockerfile
-          push: false
-          tags: devops-hub-api:ci
-      - name: Build frontend image without publishing
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./frontend/Dockerfile
-          push: false
-          tags: devops-hub-frontend:ci
+          version: "0.8.6"
+          enable-cache: true
+      - run: uv sync --frozen --python 3.12
+      - name: Build packaged API and OPA
+        run: |
+          docker compose --env-file /dev/null build api opa
+          docker pull postgres:16
+      - name: Run packaged-stack acceptance
+        env:
+          PLATFORM_RUN_PACKAGED_ACCEPTANCE: "1"
+          PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
+          PLATFORM_TEST_API_IMAGE: devops-hub-api:local
+          PLATFORM_TEST_OPA_IMAGE: devops-hub-opa:local
+        run: uv run --frozen pytest -q tests/acceptance
+      - name: Start portable stack from an isolated directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          docker compose --env-file /dev/null --profile '*' config --no-env-resolution --no-path-resolution --format json |
+            python3 scripts/release_compose.py --local devops-hub-api:local devops-hub-opa:local postgres:16.6 > "$dir/compose.yaml"
+          bash scripts/smoke_stack.sh "$dir/compose.yaml"

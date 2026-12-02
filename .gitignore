@@ -95,5 +95,3 @@ celerybeat.pid
 *.tfvars
 *.tfvars.json
 **/backend.hcl
-/frontend/.next/
-/frontend/node_modules/

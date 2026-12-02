@@ -118,7 +118,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".env").exists())
 
-    def test_compose_contract_has_exact_five_services_without_profiles(self):
+    def test_compose_contract_has_core_services_and_opt_in_workers(self):
         compose = (self.root / "compose.yaml").read_text()
         services = re.search(r"(?ms)^services:\n(.*?)(?=^[^ \n]|\Z)", compose)
         self.assertIsNotNone(services)
