@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.shared.models import DeploymentDetails
 from devops_platform.application.software_delivery.shared.policy import (
@@ -12,7 +13,6 @@ from devops_platform.application.software_delivery.shared.policy import (
     IDENTIFIER,
 )
 from devops_platform.domain.errors import DomainError
-from devops_platform.domain.value_objects.access_context import AccessContext
 from devops_platform.domain.value_objects.image_digest import ImageDigest
 from shared.dispatch import Command
 
@@ -26,7 +26,7 @@ class DeploymentSpec:
 class DeployApplication(BaseModel, Command[DeploymentDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
 
-    access: AccessContext
+    access: AccessContext | BrowserTargetAccess
     application_id: UUID
     request: DeploymentSpec
     idempotency_key: str

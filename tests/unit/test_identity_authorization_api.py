@@ -88,6 +88,7 @@ class Identity:
                 message.scopes,
                 datetime.now(UTC) + timedelta(hours=message.hours),
                 None,
+                created_at=datetime.now(UTC),
             )
             return item, "one-time-secret"
         if isinstance(message, UpdateProfileCommand):
@@ -143,13 +144,13 @@ def test_protected_http_reads_and_writes_use_guarded_dispatch():
         ("GET", "/api/v1/me/browser", None),
         ("POST", "/api/v1/auth/logout", None),
         ("POST", "/api/v1/auth/logout-all", None),
-        ("POST", "/api/v1/auth/project", {"projectId": str(PROJECT)}),
-        ("PATCH", "/api/v1/me/profile", {"displayName": "Alice"}),
+        ("POST", "/api/v1/auth/project", {"project_id": str(PROJECT)}),
+        ("PATCH", "/api/v1/me/profile", {"display_name": "Alice"}),
         ("POST", "/api/v1/me/tokens", {"name": "deploy", "scopes": [], "hours": 2}),
         (
             "POST",
             "/api/v1/me/password",
-            {"currentPassword": "old-password", "newPassword": "new-password-value"},
+            {"current_password": "old-password", "new_password": "new-password-value"},
         ),
     ]
     try:
@@ -236,7 +237,7 @@ def test_bad_origin_remains_unauthorized_and_malformed_project_body_is_422():
             )
             malformed = client.post(
                 "/api/v1/auth/project",
-                json={"projectId": "not-a-uuid"},
+                json={"project_id": "not-a-uuid"},
                 headers={"X-CSRF-Token": "csrf", "Origin": "http://localhost:3000"},
             )
         assert denied.status_code == 401
@@ -253,11 +254,11 @@ def test_login_is_available_without_authorization_provider_and_keeps_cookie_resp
         with TestClient(create_app(container=container)) as client:
             response = client.post(
                 "/api/v1/auth/login",
-                json={"userName": "alice", "password": "password"},
+                json={"user_name": "alice", "password": "password"},
                 headers={"Origin": "http://localhost:3000"},
             )
         assert response.status_code == 200
-        assert response.json()["csrfToken"] == "csrf"
+        assert response.json()["csrf_token"] == "csrf"
         assert "HttpOnly" in response.headers["set-cookie"]
         assert len(identity.commands) == 1
         assert isinstance(identity.commands[0], LoginCommand)

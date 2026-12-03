@@ -4,18 +4,29 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, Header, Query, Response
 
+from api.core.dependencies import BrowserIdentity, IdentityPrincipal
 from api.core.errors import error_responses, raise_application_error
+from api.core.pagination import (
+    DEFAULT_PAGE_SIZE,
+    PageLimit,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_timestamp,
+)
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
     SESSION_COOKIE,
-    browser_credentials,
     require_cookie_session,
 )
-from api.identity.authentication.schemas import BrowserSessionView
+from api.identity.authentication.schemas import BrowserSessionResponse
 from api.identity.sessions.mapping import _principal
-from api.identity.sessions.schemas import PasswordBody, SessionView
+from api.identity.sessions.schemas import (
+    ChangePasswordRequest,
+    SessionPageResponse,
+    SessionResponse,
+)
 from api.settings.config import BrowserCookiePolicy
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.interfaces.dispatch import IdentityModule
@@ -29,16 +40,16 @@ router = APIRouter()
 @router.get("/me/browser", tags=["identity"], responses=error_responses(400, 401, 403, 503))
 @inject
 async def browser_me(
-    request: Request,
+    credentials: BrowserIdentity,
     response: Response,
     module: FromDishka[IdentityModule],
-) -> BrowserSessionView:
-    command = RotateCsrfCommand(session_token=require_cookie_session(browser_credentials(request)))
+) -> BrowserSessionResponse:
+    command = RotateCsrfCommand(session_token=require_cookie_session(credentials))
     result = await module.execute(command)
 
     view = result.on_match(
-        lambda principal: BrowserSessionView(
-            csrfToken=principal.csrf_token, principal=_principal(principal)
+        lambda principal: BrowserSessionResponse(
+            csrf_token=principal.csrf_token, principal=_principal(principal)
         ),
         raise_application_error,
     )
@@ -46,31 +57,42 @@ async def browser_me(
     return view
 
 
-@router.get("/me/sessions", tags=["identity"], responses=error_responses(400, 401, 403, 503))
+@router.get("/me/sessions", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503))
 @inject
 async def sessions(
-    request: Request,
+    actor: IdentityPrincipal,
     response: Response,
     module: FromDishka[IdentityModule],
-) -> list[SessionView]:
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    cursor: Annotated[str | None, Query()] = None,
+    current: Annotated[bool | None, Query()] = None,
+) -> SessionPageResponse:
     response.headers["Cache-Control"] = "no-store"
-    actor = request.state.identity_principal
-    query = ListSessionsQuery(actor_id=actor.user_id, current_session_id=actor.session_id)
+    query = ListSessionsQuery(
+        actor_id=actor.user_id,
+        current_session_id=actor.session_id,
+        limit=limit + 1,
+        before=decode_cursor(cursor, parse_cursor_timestamp, UUID),
+        current=current,
+    )
     result = await module.query(query)
-
-    return result.on_match(
-        lambda values: [
-            SessionView(
-                sessionId=item.session_id,
-                createdAt=item.created_at.isoformat(),
-                lastSeenAt=item.last_seen_at.isoformat(),
-                idleExpiresAt=item.idle_expires_at.isoformat(),
-                absoluteExpiresAt=item.absolute_expires_at.isoformat(),
+    values = result.on_match(lambda rows: rows, raise_application_error)
+    last = values[limit - 1] if len(values) > limit else None
+    return SessionPageResponse(
+        items=[
+            SessionResponse(
+                session_id=item.session_id,
+                created_at=item.created_at,
+                last_seen_at=item.last_seen_at,
+                idle_expires_at=item.idle_expires_at,
+                absolute_expires_at=item.absolute_expires_at,
                 current=item.current,
             )
-            for item in values
+            for item in values[:limit]
         ],
-        raise_application_error,
+        next_cursor=encode_cursor(last.created_at.isoformat(), str(last.session_id))
+        if last
+        else None,
     )
 
 
@@ -83,13 +105,13 @@ async def sessions(
 @inject
 async def revoke_session(
     session_id: UUID,
-    request: Request,
+    actor: IdentityPrincipal,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     module: FromDishka[IdentityModule],
 ) -> Response:
     command = RevokeSessionCommand(
-        actor_id=request.state.identity_principal.user_id,
+        actor_id=actor.user_id,
         session_id=session_id,
     )
     result = await module.execute(command)
@@ -107,14 +129,13 @@ async def revoke_session(
 )
 @inject
 async def change_password(
-    body: PasswordBody,
-    request: Request,
+    body: ChangePasswordRequest,
+    actor: IdentityPrincipal,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
     module: FromDishka[IdentityModule],
 ) -> Response:
-    actor = request.state.identity_principal
     command = ChangePasswordCommand(
         actor_id=actor.user_id,
         actor_name=actor.user_name,

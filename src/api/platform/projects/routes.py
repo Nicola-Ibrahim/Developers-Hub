@@ -7,7 +7,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends
 
-from api.core.dependencies import platform_access
+from api.core.dependencies import ProjectAccess
 from api.core.errors import error_responses, raise_application_error
 from api.core.security.request_identity import (
     RequestIdentity,
@@ -30,7 +30,6 @@ from identity.application.authentication.authenticate_session.query import Authe
 from identity.application.interfaces.dispatch import IdentityModule
 
 router = APIRouter()
-Access = Annotated[AccessContext, Depends(platform_access)]
 Bearer = Annotated[RequestIdentity, Depends(request_identity)]
 
 
@@ -42,7 +41,7 @@ Bearer = Annotated[RequestIdentity, Depends(request_identity)]
 )
 @inject
 async def project(
-    project_id: UUID, access: Access, module: FromDishka[DeveloperPlatformModule]
+    project_id: UUID, access: ProjectAccess, module: FromDishka[DeveloperPlatformModule]
 ) -> ProjectRegistrationView:
     message = ReadProject(access=access, project_id=project_id)
     result = await module.query(message)

@@ -12,4 +12,11 @@ class ListResourceActivityQueryHandler:
         self.repository = repository
 
     async def execute(self, query: ReadResourceActivity) -> tuple[ResourceActivity, ...]:
-        return await self.repository.activity(query.project_id, 100)
+        return await self.repository.activity(
+            query.project_id,
+            query.limit + 1,
+            after=query.after,
+            event_type=query.event_type,
+            since=query.since,
+            until=query.until,
+        )

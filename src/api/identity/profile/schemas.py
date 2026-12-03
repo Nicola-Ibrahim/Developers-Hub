@@ -1,19 +1,18 @@
-from datetime import datetime
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import AwareDatetime, Field, field_validator
 
 from api.core.schemas import Contract
 
 
-class ProfileView(Contract):
-    user_id: UUID = Field(alias="userId")
-    user_name: str = Field(alias="userName")
-    display_name: str | None = Field(alias="displayName")
+class ProfileResponse(Contract):
+    user_id: UUID
+    user_name: str
+    display_name: str | None
 
 
-class UpdateProfileBody(Contract):
-    display_name: str | None = Field(alias="displayName", max_length=100)
+class UpdateProfileRequest(Contract):
+    display_name: str | None = Field(max_length=100)
 
     @field_validator("display_name")
     @classmethod
@@ -23,8 +22,13 @@ class UpdateProfileBody(Contract):
         return value
 
 
-class SecurityActivityView(Contract):
+class SecurityActivityResponse(Contract):
     id: UUID
     action: str
     outcome: str
-    created_at: datetime = Field(alias="createdAt")
+    created_at: AwareDatetime
+
+
+class SecurityActivityPageResponse(Contract):
+    items: list[SecurityActivityResponse]
+    next_cursor: str | None

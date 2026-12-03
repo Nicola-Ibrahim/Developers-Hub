@@ -1,6 +1,7 @@
 """Load locked ownership facts for policy evaluation inside the ACTION transaction."""
 
 from dataclasses import replace
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -10,6 +11,35 @@ from devops_platform.domain.value_objects.access_context import AccessContext
 from devops_platform.infra.persistence.models.delivery import ApplicationRow
 from devops_platform.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
+
+
+async def target_project_id(session: AsyncSession, message: object) -> UUID | None:
+    """Resolve the target's project inside the action transaction."""
+    application_id = getattr(message, "application_id", None)
+    if isinstance(application_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(
+                select(ApplicationRow.project_id).where(ApplicationRow.id == application_id)
+            ),
+        )
+    operation_id = getattr(message, "operation_id", None)
+    if isinstance(operation_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(
+                select(Resource.project_id)
+                .join(Operation, Resource.id == Operation.resource_id)
+                .where(Operation.id == operation_id)
+            ),
+        )
+    resource_id = getattr(message, "resource_id", None)
+    if isinstance(resource_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(select(Resource.project_id).where(Resource.id == resource_id)),
+        )
+    return None
 
 
 async def trusted_ownership_facts(

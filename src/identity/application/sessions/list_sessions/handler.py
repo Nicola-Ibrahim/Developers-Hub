@@ -11,7 +11,12 @@ class ListSessionsHandler:
 
     async def execute(self, query: ListSessionsQuery) -> tuple[SessionDetails, ...]:
         sessions = await self.repository.list_sessions(
-            query.actor_id, query.current_session_id, datetime.now(UTC)
+            query.actor_id,
+            query.current_session_id,
+            datetime.now(UTC),
+            limit=query.limit,
+            before=query.before,
+            current=query.current,
         )
         return tuple(
             SessionDetails(

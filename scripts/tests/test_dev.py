@@ -31,9 +31,7 @@ class DeveloperCommandTests(unittest.TestCase):
             source = SOURCE / "shell" / name
             if source.exists():
                 shutil.copy(source, self.root / "scripts/shell" / name)
-        shutil.copy(
-            SOURCE / "helpers/init_env.py", self.root / "scripts/helpers/init_env.py"
-        )
+        shutil.copy(SOURCE / "helpers/init_env.py", self.root / "scripts/helpers/init_env.py")
         self.log = self.root / "docker.calls"
         self.command_log = self.root / "commands.calls"
         mock = self.root / "bin/docker"
@@ -90,9 +88,7 @@ class DeveloperCommandTests(unittest.TestCase):
     def test_remote_daemon_is_refused_for_start_and_stop(self):
         for action in ("up", "down", "status"):
             self.assertNotEqual(
-                self.run_command(
-                    action, DOCKER_HOST="tcp://remote.invalid:2375"
-                ).returncode,
+                self.run_command(action, DOCKER_HOST="tcp://remote.invalid:2375").returncode,
                 0,
             )
         self.assertFalse(self.log.exists())
@@ -126,28 +122,29 @@ class DeveloperCommandTests(unittest.TestCase):
         compose = (self.root / "compose.yaml").read_text()
         services = re.search(r"(?ms)^services:\n(.*?)(?=^[^ \n]|\Z)", compose)
         self.assertIsNotNone(services)
-        names = re.findall(
-            r"^  ([a-z][a-z0-9-]*):\s*$", services.group(1), re.MULTILINE
+        names = re.findall(r"^  ([a-z][a-z0-9-]*):\s*$", services.group(1), re.MULTILINE)
+        self.assertEqual(
+            names, ["postgres", "migrate", "api", "opa", "resource-worker", "application-worker"]
         )
-        self.assertEqual(names, ["postgres", "migrate", "api", "opa", "resource-worker", "application-worker"])
         self.assertIn("profiles: [workers]", compose)
         self.assertIn("control_plane_data:/var/lib/postgresql/data", compose)
         self.assertIn("name: devops-hub", compose)
         self.assertNotIn("./infrastructure/policies:/policies:ro", compose)
         self.assertIn("data.devops.authorization.decision.policy_revision", compose)
         self.assertIn("service_completed_successfully", compose)
-        migration = re.search(r"(?ms)^  migrate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose)
+        migration = re.search(
+            r"(?ms)^  migrate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
+        )
         self.assertIsNotNone(migration)
         self.assertIn("PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:-}", migration.group(1))
         self.assertNotIn("PLATFORM_TOKEN_PEPPER", migration.group(1))
-        self.assertIn('PGPASSWORD=\\\"$${POSTGRES_PASSWORD}\\\" psql --no-password', compose)
+        self.assertIn('PGPASSWORD=\\"$${POSTGRES_PASSWORD}\\" psql --no-password', compose)
         self.assertIn('published: "${API_PORT:-8000}"', compose)
         self.assertIn("host_ip: 127.0.0.1", compose)
         self.assertNotIn("build:", compose)
         self.assertNotIn("pull_policy: build", compose)
         self.assertIn("pull_policy: missing", compose)
         self.assertIn("${API_IMAGE:-devops-hub-api:local}", compose)
-
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
         cache = self.root / ".pytest_cache"
@@ -318,8 +315,6 @@ class DeveloperCommandTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.log.exists())
-
-
 
 
 if __name__ == "__main__":

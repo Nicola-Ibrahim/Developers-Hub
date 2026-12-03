@@ -1,6 +1,7 @@
 """HTTP contract tests for platform resource request and read routes."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -11,9 +12,10 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
-from api.platform.resources.schemas import AcceptedOperation, ResourceRequest
+from api.platform.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
+from devops_platform.application.interfaces.operation_progress import OperationProgressReader
 from devops_platform.application.projects.get_project.query import (
     ReadProject,
 )
@@ -42,6 +44,7 @@ from devops_platform.application.resource_management.submit_database_request.com
 )
 from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.shared.errors import PlatformRequestError
+from devops_platform.domain.entities.operation import AcceptedResourceRequest
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
@@ -68,7 +71,6 @@ NOW = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
 
 def _request_payload() -> dict[str, object]:
     return {
-        "project_id": str(PROJECT_ID),
         "environment_id": str(ENVIRONMENT_ID),
         "version": "16",
         "display_name": "feature-db",
@@ -93,11 +95,11 @@ class FakePlatformQueries:
         if error is not None:
             raise error
 
-    async def request_database(self, access, command, key) -> AcceptedOperation:
+    async def request_database(self, access, command, key) -> AcceptedResourceRequest:
         self._authorize(access)
         self._raise_error("request")
         self.calls.append(("request_database", access, command, key))
-        return AcceptedOperation(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
+        return AcceptedResourceRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
 
     async def projects(self, accesses):
         return tuple([await self.project(access, access.project_id) for access in accesses])
@@ -269,6 +271,16 @@ class ApiOnlyPlatformProvider(Provider):
         return self.queries
 
     @provide(scope=Scope.REQUEST)
+    def operation_progress_reader(self) -> OperationProgressReader:
+        class Reader(OperationProgressReader):
+            async def read(self, access, operation_id):
+                return Result.ok(await self.queries.operation(access, operation_id))
+
+        reader = Reader()
+        reader.queries = self.queries
+        return reader
+
+    @provide(scope=Scope.REQUEST)
     def identity_module(self) -> IdentityModule:
         return FakeIdentityModule()
 
@@ -306,7 +318,7 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
     try:
         with client:
             response = client.post(
-                "/api/v1/resources",
+                f"/api/v1/projects/{PROJECT_ID}/resources",
                 headers={"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": key},
                 json=_request_payload(),
             )
@@ -316,6 +328,9 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
         assert response.json() == {
             "resource_id": str(RESOURCE_ID),
             "operation_id": str(OPERATION_ID),
+            "status": "pending",
+            "status_url": f"/api/v1/operations/{OPERATION_ID}",
+            "events_url": f"/api/v1/operations/{OPERATION_ID}/events",
         }
         name, token, command, forwarded_key = queries.calls[0]
         assert name == "request_database"
@@ -343,7 +358,9 @@ def test_browser_provisioning_verifies_csrf_with_identity_before_platform(csrf_t
     try:
         with client:
             client.cookies.set("devops_session", "private-session")
-            response = client.post("/api/v1/resources", headers=headers, json=_request_payload())
+            response = client.post(
+                f"/api/v1/projects/{PROJECT_ID}/resources", headers=headers, json=_request_payload()
+            )
         assert response.status_code == status
         if status == 202:
             _, access, _, _ = queries.calls[0]
@@ -368,7 +385,9 @@ def test_request_requires_valid_idempotency_key(headers):
     client, container = _client(queries)
     try:
         with client:
-            response = client.post("/api/v1/resources", headers=headers, json=_request_payload())
+            response = client.post(
+                f"/api/v1/projects/{PROJECT_ID}/resources", headers=headers, json=_request_payload()
+            )
         assert response.status_code == 422
         assert queries.calls == []
     finally:
@@ -415,6 +434,7 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
         assert [item["project_id"] for item in projects.json()] == [str(PROJECT_ID)]
         assert project.json()["environments"] == [{"id": str(ENVIRONMENT_ID), "name": "dev"}]
         assert page.json()["items"][0]["status"] == "pending"
+        assert page.json()["next_cursor"] is None
         assert resource.json()["owner_id"] == str(OWNER_ID)
         assert operation.json()["status"] == "pending"
         assert not {"dsn", "password", "credentials", "ciphertext"} & set(resource.json())
@@ -426,6 +446,68 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
             "operation",
         ]
         assert all(call[1].user_id == OWNER_ID for call in queries.calls)
+    finally:
+        asyncio.run(container.close())
+
+
+def test_operation_events_stream_committed_snapshots_then_terminal_without_open_transaction(
+    monkeypatch,
+):
+    queries = FakePlatformQueries()
+    statuses = iter(("running", "succeeded"))
+    transaction_open = False
+
+    async def operation(access, operation_id):
+        nonlocal transaction_open
+        transaction_open = True
+        queries._authorize(access)
+        queries.calls.append(("operation", access, operation_id))
+        result = OperationDetails(
+            id=OPERATION_ID,
+            resource_id=RESOURCE_ID,
+            action="provision",
+            status=next(statuses),
+            attempts=1,
+            next_attempt_at=NOW,
+            error_code=None,
+        )
+        transaction_open = False
+        return result
+
+    queries.operation = operation
+
+    async def sleep(_delay):
+        assert transaction_open is False
+
+    monkeypatch.setattr("api.platform.operations.routes.asyncio.sleep", sleep)
+    client, container = _client(queries)
+    try:
+        with client:
+            response = client.get(
+                f"/api/v1/operations/{OPERATION_ID}/events",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert "event: operation.snapshot" in response.text
+        assert "event: operation.terminal" in response.text
+        assert response.text.count("id: ") == 2
+        assert response.text.count(": keep-alive") == 1
+        assert len(queries.calls) == 2
+    finally:
+        asyncio.run(container.close())
+
+
+def test_operation_events_rejects_unauthenticated_requests_before_streaming():
+    queries = FakePlatformQueries()
+    client, container = _client(queries)
+    try:
+        with client:
+            response = client.get(f"/api/v1/operations/{OPERATION_ID}/events")
+
+        assert response.status_code == 401
+        assert queries.calls == []
     finally:
         asyncio.run(container.close())
 
@@ -482,7 +564,7 @@ def test_expected_platform_errors_are_sanitized_correlated_and_uncacheable(route
         with client:
             if route == "request":
                 response = client.post(
-                    "/api/v1/resources",
+                    f"/api/v1/projects/{PROJECT_ID}/resources",
                     headers={"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "key-1"},
                     json=_request_payload(),
                 )
@@ -511,6 +593,36 @@ def test_resource_collection_pagination_is_bounded_by_http_contract():
             )
         assert response.status_code == 422
         assert queries.calls == []
+    finally:
+        asyncio.run(container.close())
+
+
+def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
+    queries = FakePlatformQueries()
+    client, container = _client(queries)
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    path = f"/api/v1/projects/{PROJECT_ID}/resources"
+    first = queries._resource()
+    second = replace(first, id=UUID(int=RESOURCE_ID.int + 1))
+
+    async def resources(access, project_id, after, limit):
+        rows = (first, second)
+        return tuple(row for row in rows if after is None or row.id > after)
+
+    monkeypatch.setattr(queries, "resources", resources)
+    try:
+        with client:
+            response = client.get(path, headers=headers, params={"limit": 1})
+            assert response.status_code == 200
+            first_page = response.json()
+            assert [item["id"] for item in first_page["items"]] == [str(first.id)]
+            cursor = first_page["next_cursor"]
+            assert cursor
+            response = client.get(path, headers=headers, params={"limit": 1, "cursor": cursor})
+            assert response.status_code == 200
+            last_page = response.json()
+            assert [item["id"] for item in last_page["items"]] == [str(second.id)]
+            assert last_page["next_cursor"] is None
     finally:
         asyncio.run(container.close())
 

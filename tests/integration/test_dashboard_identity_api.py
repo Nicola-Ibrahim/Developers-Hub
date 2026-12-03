@@ -35,12 +35,12 @@ def login(client, name, project_id, password=PASSWORD):
     response = client.post(
         "/api/v1/auth/login",
         headers={"Origin": ORIGIN},
-        json={"userName": name, "password": password, "projectId": str(project_id)},
+        json={"user_name": name, "password": password, "project_id": str(project_id)},
     )
     assert response.status_code == 200
     assert "httponly" in response.headers["set-cookie"].lower()
     assert "no-store" in response.headers["cache-control"]
-    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrfToken"]}
+    return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["csrf_token"]}
 
 
 def test_session_controls_password_change_and_logout_all(postgres_engine):
@@ -54,9 +54,27 @@ def test_session_controls_password_change_and_logout_all(postgres_engine):
         sessions = current.get("/api/v1/me/sessions")
         assert sessions.status_code == 200
         assert "no-store" in sessions.headers["cache-control"]
-        assert len(sessions.json()) == 2
-        assert sum(item["current"] for item in sessions.json()) == 1
-        target = next(item["sessionId"] for item in sessions.json() if not item["current"])
+        assert len(sessions.json()["items"]) == 2
+        assert sum(item["current"] for item in sessions.json()["items"]) == 1
+        target = next(
+            item["session_id"] for item in sessions.json()["items"] if not item["current"]
+        )
+        first_page = current.get("/api/v1/me/sessions", params={"limit": 1})
+        assert first_page.status_code == 200
+        assert first_page.json()["next_cursor"]
+        second_page = current.get(
+            "/api/v1/me/sessions", params={"limit": 1, "cursor": first_page.json()["next_cursor"]}
+        )
+        assert second_page.status_code == 200
+        assert second_page.json()["next_cursor"] is None
+        page_ids = {
+            first_page.json()["items"][0]["session_id"],
+            second_page.json()["items"][0]["session_id"],
+        }
+        assert page_ids == {item["session_id"] for item in sessions.json()["items"]}
+        filtered = current.get("/api/v1/me/sessions", params={"current": "false"})
+        assert filtered.status_code == 200
+        assert [item["session_id"] for item in filtered.json()["items"]] == [target]
         assert (
             current.delete(f"/api/v1/me/sessions/{target}", headers={"Origin": ORIGIN}).status_code
             == 422
@@ -75,7 +93,10 @@ def test_session_controls_password_change_and_logout_all(postgres_engine):
         response = current.post(
             "/api/v1/me/password",
             headers=headers,
-            json={"currentPassword": PASSWORD, "newPassword": "replacement-private-test-password"},
+            json={
+                "current_password": PASSWORD,
+                "new_password": "replacement-private-test-password",
+            },
         )
         assert response.status_code == 204
         assert current.get("/api/v1/me/sessions").status_code == 401
@@ -84,7 +105,7 @@ def test_session_controls_password_change_and_logout_all(postgres_engine):
             current.post(
                 "/api/v1/auth/login",
                 headers={"Origin": ORIGIN},
-                json={"userName": name, "password": PASSWORD, "projectId": str(project_id)},
+                json={"user_name": name, "password": PASSWORD, "project_id": str(project_id)},
             ).status_code
             == 401
         )
@@ -135,7 +156,7 @@ def test_membership_administration_enforces_role_project_and_admin_retention(pos
         assert member.get(route).status_code == 200
         members = admin.get(route)
         assert "no-store" in members.headers["cache-control"]
-        assert {item["userId"] for item in members.json()} == {str(admin_id), str(member_id)}
+        assert {item["user_id"] for item in members.json()} == {str(admin_id), str(member_id)}
         assert admin.delete(f"{route}/{member_id}", headers=headers).status_code == 204
         assert member.get(route).status_code == 401
         assert len(admin.get(route).json()) == 1
@@ -169,9 +190,9 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
             headers = login(client, name, project_id)
             assert calls == []
             profile = client.patch(
-                "/api/v1/me/profile", headers=headers, json={"displayName": "Must not persist"}
+                "/api/v1/me/profile", headers=headers, json={"display_name": "Must not persist"}
             )
-            catalog = client.get("/api/v1/catalog")
+            catalog = client.get(f"/api/v1/projects/{project_id}/catalog")
             assert profile.status_code == catalog.status_code == expected
             assert [request.action for request in calls] == [
                 operation_id(UpdateProfileCommand),

@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -11,3 +12,6 @@ class ListPersonalTokensQuery(BaseModel, Query[tuple[PersonalApiToken, ...]]):
 
     actor_id: UUID
     project_id: UUID | None = None
+    limit: int = 50
+    before: tuple[datetime, UUID] | None = None
+    revoked: bool | None = None

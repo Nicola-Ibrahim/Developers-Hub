@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,30 +53,56 @@ class SQLAlchemyUserRepository(UserRepository):
         return AccountProfile(user.id, user.name, user.display_name)
 
     async def list_security_history(
-        self, user_id: UUID, *, limit: int
+        self,
+        user_id: UUID,
+        *,
+        limit: int,
+        before: tuple[datetime, UUID] | None = None,
+        action: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> tuple[SecurityActivity, ...]:
+        identity_query = select(
+            IdentityActivityRow.id,
+            IdentityActivityRow.action,
+            IdentityActivityRow.outcome,
+            IdentityActivityRow.created_at,
+        ).where(IdentityActivityRow.subject_id == user_id)
+        token_query = select(
+            AuditEvent.id,
+            AuditEvent.action,
+            AuditEvent.outcome,
+            AuditEvent.created_at,
+        ).where(
+            AuditEvent.actor_id == user_id,
+            AuditEvent.action.in_(("token_issued", "token_revoked", "token_rotated")),
+        )
+        if before is not None:
+            identity_query = identity_query.where(
+                tuple_(IdentityActivityRow.created_at, IdentityActivityRow.id) < before
+            )
+            token_query = token_query.where(tuple_(AuditEvent.created_at, AuditEvent.id) < before)
+        if action is not None:
+            identity_query = identity_query.where(IdentityActivityRow.action == action)
+            token_query = token_query.where(AuditEvent.action == action)
+        if since is not None:
+            identity_query = identity_query.where(IdentityActivityRow.created_at >= since)
+            token_query = token_query.where(AuditEvent.created_at >= since)
+        if until is not None:
+            identity_query = identity_query.where(IdentityActivityRow.created_at <= until)
+            token_query = token_query.where(AuditEvent.created_at <= until)
         identity_rows = (
             await self._session.execute(
-                select(
-                    IdentityActivityRow.id,
-                    IdentityActivityRow.action,
-                    IdentityActivityRow.outcome,
-                    IdentityActivityRow.created_at,
-                )
-                .where(IdentityActivityRow.subject_id == user_id)
-                .order_by(IdentityActivityRow.created_at.desc(), IdentityActivityRow.id.desc())
-                .limit(limit)
+                identity_query.order_by(
+                    IdentityActivityRow.created_at.desc(), IdentityActivityRow.id.desc()
+                ).limit(limit)
             )
         ).all()
         token_rows = (
             await self._session.execute(
-                select(AuditEvent.id, AuditEvent.action, AuditEvent.outcome, AuditEvent.created_at)
-                .where(
-                    AuditEvent.actor_id == user_id,
-                    AuditEvent.action.in_(("token_issued", "token_revoked", "token_rotated")),
+                token_query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(
+                    limit
                 )
-                .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
-                .limit(limit)
             )
         ).all()
         activities = [SecurityActivity(*row) for row in (*identity_rows, *token_rows)]

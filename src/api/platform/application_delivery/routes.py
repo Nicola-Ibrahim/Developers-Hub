@@ -5,16 +5,25 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 
-from api.core.dependencies import platform_access
+from api.core.dependencies import ProjectAccess, TargetAccess
 from api.core.errors import error_responses, raise_application_error
+from api.core.pagination import (
+    DEFAULT_PAGE_SIZE,
+    PageLimit,
+    decode_cursor,
+    encode_cursor,
+    parse_cursor_timestamp,
+)
 from api.platform.application_delivery.schemas import (
     ApplicationAccepted,
     ApplicationCreate,
     ApplicationDetail,
+    ApplicationPage,
     ApplicationView,
     DeliveryStepView,
+    DeploymentPage,
     DeploymentRequest,
     DeploymentView,
     LocalPreviewCreate,
@@ -34,7 +43,6 @@ from devops_platform.application.applications.list_applications.query import (
 )
 from devops_platform.application.applications.read_templates.query import ReadTemplates
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.software_delivery.attach_database.command import (
     AttachDatabase,
     ResourceAttachmentSpec,
@@ -60,23 +68,25 @@ from devops_platform.application.software_delivery.shared.models import (
     ApplicationDetails,
     DeliveryStepDetails,
     DeploymentDetails,
+    DeploymentStatus,
+    WorkloadStatus,
 )
 
 router = APIRouter()
-PlatformAccess = Annotated[AccessContext, Depends(platform_access)]
+_MAX_GITHUB_WEBHOOK_BYTES = 1_048_576
 IdempotencyKey = Annotated[str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")]
 
 
 def _application(row: ApplicationDetails) -> ApplicationView:
-    return ApplicationView.model_validate(row.__dict__)
+    return ApplicationView.model_validate(row, from_attributes=True)
 
 
 def _step(row: DeliveryStepDetails) -> DeliveryStepView:
-    return DeliveryStepView.model_validate(row.__dict__)
+    return DeliveryStepView.model_validate(row, from_attributes=True)
 
 
 def _deployment(row: DeploymentDetails) -> DeploymentView:
-    return DeploymentView.model_validate(row.__dict__)
+    return DeploymentView.model_validate(row, from_attributes=True)
 
 
 @router.get(
@@ -101,7 +111,7 @@ async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[Templat
 
 
 @router.post(
-    "/applications",
+    "/projects/{project_id}/applications",
     response_model=ApplicationAccepted,
     status_code=202,
     responses=error_responses(400, 401, 403, 404, 409, 422, 503),
@@ -110,7 +120,9 @@ async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[Templat
 @inject
 async def create_application(
     body: ApplicationCreate,
-    access: PlatformAccess,
+    request: Request,
+    response: Response,
+    access: ProjectAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
 ) -> ApplicationAccepted:
@@ -121,14 +133,20 @@ async def create_application(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    return result.on_match(
-        lambda value: ApplicationAccepted(application=_application(value[0]), replayed=value[1]),
+    accepted = result.on_match(
+        lambda value: ApplicationAccepted(
+            application=_application(value[0]),
+            replayed=value[1],
+            status_url=str(request.app.url_path_for("application", application_id=value[0].id)),
+        ),
         raise_application_error,
     )
+    response.headers["Location"] = accepted.status_url
+    return accepted
 
 
 @router.post(
-    "/applications/local-preview",
+    "/projects/{project_id}/applications/local-preview",
     response_model=ApplicationAccepted,
     status_code=202,
     responses=error_responses(400, 401, 403, 404, 409, 422, 503),
@@ -137,7 +155,9 @@ async def create_application(
 @inject
 async def create_local_preview(
     body: LocalPreviewCreate,
-    access: PlatformAccess,
+    request: Request,
+    response: Response,
+    access: ProjectAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
 ) -> ApplicationAccepted:
@@ -148,28 +168,48 @@ async def create_local_preview(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    return result.on_match(
-        lambda value: ApplicationAccepted(application=_application(value[0]), replayed=value[1]),
+    accepted = result.on_match(
+        lambda value: ApplicationAccepted(
+            application=_application(value[0]),
+            replayed=value[1],
+            status_url=str(request.app.url_path_for("application", application_id=value[0].id)),
+        ),
         raise_application_error,
     )
+    response.headers["Location"] = accepted.status_url
+    return accepted
 
 
 @router.get(
-    "/applications",
-    response_model=list[ApplicationView],
-    responses=error_responses(400, 401, 403, 409, 503),
+    "/projects/{project_id}/applications",
+    response_model=ApplicationPage,
+    responses=error_responses(400, 401, 403, 409, 422, 503),
     tags=["applications"],
 )
 @inject
 async def applications(
-    access: PlatformAccess,
+    access: ProjectAccess,
     module: FromDishka[DeveloperPlatformModule],
-) -> list[ApplicationView]:
-    message = ReadApplications(access=access)
+    cursor: str | None = None,
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    status: WorkloadStatus | None = None,
+    environment_id: UUID | None = None,
+) -> ApplicationPage:
+    message = ReadApplications(
+        access=access,
+        limit=limit,
+        after=decode_cursor(cursor, parse_cursor_timestamp, UUID),
+        status=status,
+        environment_id=environment_id,
+    )
     result = await module.query(message)
-    return [
-        _application(item) for item in result.on_match(lambda items: items, raise_application_error)
-    ]
+    rows = result.on_match(lambda items: items, raise_application_error)
+    return ApplicationPage(
+        items=[_application(item) for item in rows[:limit]],
+        next_cursor=encode_cursor(rows[limit - 1].updated_at.isoformat(), str(rows[limit - 1].id))
+        if len(rows) > limit
+        else None,
+    )
 
 
 @router.get(
@@ -181,7 +221,7 @@ async def applications(
 @inject
 async def application(
     application_id: UUID,
-    access: PlatformAccess,
+    access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
 ) -> ApplicationDetail:
     message = ReadApplication(access=access, application_id=application_id)
@@ -205,9 +245,11 @@ async def application(
 async def attach_resource(
     application_id: UUID,
     body: ResourceAttachment,
-    access: PlatformAccess,
+    access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
+    request: Request,
+    response: Response,
 ) -> DeliveryStepView:
     message = AttachDatabase(
         access=access,
@@ -217,7 +259,11 @@ async def attach_resource(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    return result.on_match(lambda value: _step(value), raise_application_error)
+    step = result.on_match(lambda value: _step(value), raise_application_error)
+    response.headers["Location"] = str(
+        request.app.url_path_for("application", application_id=application_id)
+    )
+    return step
 
 
 @router.post(
@@ -231,9 +277,11 @@ async def attach_resource(
 async def deploy(
     application_id: UUID,
     body: DeploymentRequest,
-    access: PlatformAccess,
+    access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
+    response: Response,
+    request: Request,
 ) -> DeploymentView:
     message = DeployApplication(
         access=access,
@@ -243,31 +291,49 @@ async def deploy(
         now=datetime.now(UTC),
     )
     result = await module.execute(message)
-    return result.on_match(lambda value: _deployment(value), raise_application_error)
+    deployment = result.on_match(lambda value: _deployment(value), raise_application_error)
+    status_url = str(request.app.url_path_for("deployment_history", application_id=application_id))
+    response.headers["Location"] = status_url
+    deployment.status_url = status_url
+    return deployment
 
 
 @router.get(
     "/applications/{application_id}/deployments",
-    response_model=list[DeploymentView],
+    response_model=DeploymentPage,
     responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["deployments"],
 )
 @inject
 async def deployment_history(
     application_id: UUID,
-    access: PlatformAccess,
+    access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
-) -> list[DeploymentView]:
-    message = ReadDeploymentHistory(access=access, application_id=application_id)
+    cursor: str | None = None,
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    status: DeploymentStatus | None = None,
+) -> DeploymentPage:
+    message = ReadDeploymentHistory(
+        access=access,
+        application_id=application_id,
+        limit=limit,
+        after=decode_cursor(cursor, parse_cursor_timestamp, UUID),
+        status=status,
+    )
     result = await module.query(message)
-    return [
-        _deployment(item) for item in result.on_match(lambda items: items, raise_application_error)
-    ]
+    rows = result.on_match(lambda items: items, raise_application_error)
+    return DeploymentPage(
+        items=[_deployment(item) for item in rows[:limit]],
+        next_cursor=encode_cursor(rows[limit - 1].created_at.isoformat(), str(rows[limit - 1].id))
+        if len(rows) > limit
+        else None,
+    )
 
 
 @router.post(
     "/applications/{application_id}/steps/{step_id}/retry",
     response_model=DeliveryStepView,
+    status_code=202,
     responses=error_responses(400, 401, 403, 404, 409, 422, 503),
     tags=["applications"],
 )
@@ -275,20 +341,26 @@ async def deployment_history(
 async def retry_step(
     application_id: UUID,
     step_id: UUID,
-    access: PlatformAccess,
+    access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
+    response: Response,
+    request: Request,
 ) -> DeliveryStepView:
     message = RetryDeliveryStep(
         access=access, application_id=application_id, step_id=step_id, now=datetime.now(UTC)
     )
     result = await module.execute(message)
-    return result.on_match(lambda value: _step(value), raise_application_error)
+    step = result.on_match(lambda value: _step(value), raise_application_error)
+    response.headers["Location"] = str(
+        request.app.url_path_for("application", application_id=application_id)
+    )
+    return step
 
 
 @router.post(
     "/webhooks/github",
     response_model=WebhookResponse,
-    responses=error_responses(400, 401, 403, 409, 503),
+    responses=error_responses(400, 401, 403, 409, 413, 503),
     tags=["integrations"],
 )
 @inject
@@ -296,8 +368,22 @@ async def github_webhook(
     request: Request,
     module: FromDishka[DeveloperPlatformModule],
 ) -> WebhookResponse:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > _MAX_GITHUB_WEBHOOK_BYTES:
+                raise HTTPException(status_code=413, detail="Webhook payload is too large")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid content length") from None
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _MAX_GITHUB_WEBHOOK_BYTES:
+            raise HTTPException(status_code=413, detail="Webhook payload is too large")
+        body.extend(chunk)
+
     message = ProcessGithubPreviewWebhook(
-        raw_body=await request.body(),
+        raw_body=bytes(body),
         signature=request.headers.get("x-hub-signature-256"),
         delivery_id=request.headers.get("x-github-delivery"),
         event=request.headers.get("x-github-event"),

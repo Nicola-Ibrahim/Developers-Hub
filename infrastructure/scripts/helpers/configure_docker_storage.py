@@ -9,9 +9,7 @@ from pathlib import Path
 
 def configure(config_path: Path, data_root: str) -> None:
     if not Path(data_root).is_absolute() or config_path.is_symlink():
-        raise ValueError(
-            "Expected an absolute data root and a regular configuration path"
-        )
+        raise ValueError("Expected an absolute data root and a regular configuration path")
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -19,9 +17,7 @@ def configure(config_path: Path, data_root: str) -> None:
     if not isinstance(config, dict):
         raise TypeError("Docker daemon config must be an object")
     if config.get("data-root") not in (None, data_root):
-        raise ValueError(
-            "Docker already uses another data-root; refusing to replace it"
-        )
+        raise ValueError("Docker already uses another data-root; refusing to replace it")
     config["data-root"] = data_root
     descriptor, temporary = tempfile.mkstemp(prefix=".daemon-", dir=config_path.parent)
     try:

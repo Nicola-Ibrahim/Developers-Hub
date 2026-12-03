@@ -26,7 +26,7 @@ from devops_platform.application.project_access.manage_project_membership.comman
 from devops_platform.application.projects.list_projects.query import (
     ReadProjects,
 )
-from devops_platform.application.shared.dto import AccessContext
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.application.shared.errors import (
     CatalogForbidden,
     PlatformRequestError,
@@ -50,10 +50,13 @@ from devops_platform.application.software_delivery.retry_delivery_step.command i
     RetryDeliveryStep,
 )
 from devops_platform.application.software_delivery.shared.models import WebhookResult
-from devops_platform.authorization import authorization_facts
+from devops_platform.authorization import ALL_SCOPES, authorization_facts
 from devops_platform.domain.errors import DomainError
 from devops_platform.infra.handlers import PLATFORM_HANDLER_REGISTRY
-from devops_platform.infra.persistence.authorization import trusted_ownership_facts
+from devops_platform.infra.persistence.authorization import (
+    target_project_id,
+    trusted_ownership_facts,
+)
 from devops_platform.infra.persistence.resource_request_authority import project_roles_for_operation
 from shared.authorization.dispatch import require_authorized
 from shared.authorization.interfaces import (
@@ -87,6 +90,12 @@ _DELIVERY_MESSAGES = (
     ProcessGithubPreviewWebhook,
 )
 _ACTION_COMPONENT = "platform_action"
+
+
+def _target_not_found(*, application: bool) -> PlatformRequestError:
+    if application:
+        return PlatformRequestError("application_not_found", "Application was not found", 404)
+    return resource_not_found()
 
 
 class DeveloperPlatformModule(DeveloperPlatformModuleContract):
@@ -164,23 +173,39 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
                     return cast(ResultT, await mediator.query(current_projects))
 
                 access = getattr(message, "access", None)
-                if not isinstance(access, AccessContext):
+                if isinstance(access, BrowserTargetAccess):
+                    project_id = await target_project_id(unit.session, message)
+                    application = getattr(message, "application_id", None) is not None
+                    if project_id is None:
+                        raise _target_not_found(application=application)
+                    roles = await project_roles_for_operation(
+                        unit.session, access.user_id, (project_id,)
+                    )
+                    role = roles.get(project_id)
+                    if role is None:
+                        raise _target_not_found(application=application)
+                    current_access = AccessContext(
+                        access.user_id, project_id, role, frozenset(ALL_SCOPES)
+                    )
+                    facts = authorization_facts(message, current_access)
+                elif isinstance(access, AccessContext):
+                    facts = authorization_facts(message, access)
+                    if facts.project_id != access.project_id:
+                        raise resource_not_found()
+                    roles = await project_roles_for_operation(
+                        unit.session,
+                        access.user_id,
+                        (access.project_id,),
+                        membership_target_id=message.user_id
+                        if isinstance(message, ManageProjectMembership)
+                        else None,
+                    )
+                    role = roles.get(access.project_id)
+                    if role is None:
+                        raise CatalogForbidden()
+                    current_access = replace(access, role=role)
+                else:
                     raise TypeError("Platform message lacks authenticated access")
-                facts = authorization_facts(message, access)
-                if facts.project_id != access.project_id:
-                    raise resource_not_found()
-                roles = await project_roles_for_operation(
-                    unit.session,
-                    access.user_id,
-                    (access.project_id,),
-                    membership_target_id=message.user_id
-                    if isinstance(message, ManageProjectMembership)
-                    else None,
-                )
-                role = roles.get(access.project_id)
-                if role is None:
-                    raise CatalogForbidden()
-                current_access = replace(access, role=role)
                 current = cast(
                     Command[ResultT] | Query[ResultT],
                     message.model_copy(update={"access": current_access}),
@@ -247,16 +272,10 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
 
         def denied(reason: str | None) -> Exception:
             if reason == "not_found":
-                if facts.resource_kind == "applications":
-                    return PlatformRequestError(
-                        "application_not_found", "Application was not found", 404
-                    )
-                return resource_not_found()
+                return _target_not_found(application=facts.resource_kind == "applications")
             if reason == "ownership":
                 if facts.resource_kind == "applications":
-                    return PlatformRequestError(
-                        "application_not_found", "Application was not found", 404
-                    )
+                    return _target_not_found(application=True)
                 return PlatformRequestError("forbidden", "This action is not permitted", 403)
             return ordinary_denial
 

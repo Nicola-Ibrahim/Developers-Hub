@@ -85,9 +85,7 @@ def control_plane_volume_exists(project_name: str = "devops-hub") -> bool:
         text=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(
-            "Docker could not determine whether the control-plane volume exists"
-        )
+        raise RuntimeError("Docker could not determine whether the control-plane volume exists")
     return f"{project_name}_control_plane_data" in result.stdout.splitlines()
 
 
@@ -102,9 +100,7 @@ def initialize(root: Path, project_name: str = "devops-hub") -> None:
     if legacy.is_symlink():
         raise RuntimeError(f"Refusing symlink at {legacy}")
     present = [
-        name
-        for name in LEGACY_NAMES
-        if (legacy / name).exists() or (legacy / name).is_symlink()
+        name for name in LEGACY_NAMES if (legacy / name).exists() or (legacy / name).is_symlink()
     ]
     if not backend.exists() and not present and control_plane_volume_exists(project_name):
         raise RuntimeError(
@@ -118,13 +114,10 @@ def initialize(root: Path, project_name: str = "devops-hub") -> None:
         )
     if len(present) == len(LEGACY_NAMES):
         private = {
-            name: (legacy / name).read_text(encoding="utf-8").strip()
-            for name in LEGACY_NAMES
+            name: (legacy / name).read_text(encoding="utf-8").strip() for name in LEGACY_NAMES
         }
         if not all(private.values()):
-            raise RuntimeError(
-                "Empty legacy local secret; refusing to change credentials"
-            )
+            raise RuntimeError("Empty legacy local secret; refusing to change credentials")
     else:
         password = secrets.token_hex(24)
         private = {
@@ -132,9 +125,7 @@ def initialize(root: Path, project_name: str = "devops-hub") -> None:
             "platform_database_url": f"postgresql+psycopg://platform:{password}@postgres:5432/platform",
             "platform_token_pepper": secrets.token_hex(48),
             "platform_installation_id": str(uuid.uuid4()),
-            "platform_resource_encryption_key": base64.urlsafe_b64encode(
-                os.urandom(32)
-            ).decode(),
+            "platform_resource_encryption_key": base64.urlsafe_b64encode(os.urandom(32)).decode(),
             "platform_resource_key_id": "local",
         }
     backend_values = {

@@ -10,6 +10,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -48,7 +49,9 @@ from devops_platform.application.software_delivery.shared.models import (
     DeliveryResult,
     DeliveryStepDetails,
     DeploymentDetails,
+    DeploymentStatus,
     RegisteredRepository,
+    WorkloadStatus,
 )
 from devops_platform.domain.aggregates.application_delivery import ApplicationDelivery
 from devops_platform.domain.entities.application import Application, DeliveryStep
@@ -299,12 +302,32 @@ class SQLAlchemyApplicationDeliveryRepository(
         )
         return _application(row), False
 
-    async def list_applications(self, project_id: UUID) -> tuple[ApplicationDetails, ...]:
+    async def list_applications(
+        self,
+        project_id: UUID,
+        *,
+        limit: int = 100,
+        after: tuple[datetime, UUID] | None = None,
+        status: WorkloadStatus | None = None,
+        environment_id: UUID | None = None,
+    ) -> tuple[ApplicationDetails, ...]:
+        statement = select(ApplicationRow).where(ApplicationRow.project_id == project_id)
+        if after is not None:
+            updated_at, application_id = after
+            statement = statement.where(
+                or_(
+                    ApplicationRow.updated_at < updated_at,
+                    and_(
+                        ApplicationRow.updated_at == updated_at, ApplicationRow.id > application_id
+                    ),
+                )
+            )
+        if status is not None:
+            statement = statement.where(ApplicationRow.status == status)
+        if environment_id is not None:
+            statement = statement.where(ApplicationRow.environment_id == environment_id)
         rows = await self.session.scalars(
-            select(ApplicationRow)
-            .where(ApplicationRow.project_id == project_id)
-            .order_by(ApplicationRow.updated_at.desc(), ApplicationRow.id)
-            .limit(100)
+            statement.order_by(ApplicationRow.updated_at.desc(), ApplicationRow.id).limit(limit)
         )
         return tuple(_application(row) for row in rows)
 
@@ -469,16 +492,32 @@ class SQLAlchemyApplicationDeliveryRepository(
         return _deployment(deployment)
 
     async def deployment_history(
-        self, project_id: UUID, application_id: UUID
+        self,
+        project_id: UUID,
+        application_id: UUID,
+        *,
+        limit: int = 100,
+        after: tuple[datetime, UUID] | None = None,
+        status: DeploymentStatus | None = None,
     ) -> tuple[DeploymentDetails, ...]:
-        rows = await self.session.scalars(
+        statement = (
             select(ApplicationDeploymentRow)
             .join(ApplicationRow, ApplicationRow.id == ApplicationDeploymentRow.application_id)
             .where(
                 ApplicationDeploymentRow.application_id == application_id,
                 ApplicationRow.project_id == project_id,
             )
-            .order_by(ApplicationDeploymentRow.created_at.desc())
+        )
+        if after is not None:
+            statement = statement.where(
+                tuple_(ApplicationDeploymentRow.created_at, ApplicationDeploymentRow.id) < after
+            )
+        if status is not None:
+            statement = statement.where(ApplicationDeploymentRow.status == status)
+        rows = await self.session.scalars(
+            statement.order_by(
+                ApplicationDeploymentRow.created_at.desc(), ApplicationDeploymentRow.id.desc()
+            ).limit(limit)
         )
         return tuple(_deployment(row) for row in rows)
 

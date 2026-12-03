@@ -40,5 +40,5 @@ class CreatePersonalTokenHandler:
             ApiTokenAuditEvent(command.actor_id, project_id, "token_issued", "succeeded", token_id)
         )
         return PersonalApiToken(
-            token_id, command.name, project_id, scopes, expires_at, None
+            token_id, command.name, project_id, scopes, expires_at, None, created_at=now
         ), secret

@@ -79,7 +79,7 @@ sequenceDiagram
 
 The module owns each atomic Platform operation, and SQLAlchemy supplies the database transaction. A request can span multiple transactions.
 
-For `POST /api/v1/resources`, the API authenticates the credential through Identity before giving the authenticated principal to Platform. Platform locks and checks current project membership and evaluates provisioning permissions in the transaction that records the job. An already-authenticated request can finish recording the job if the credential is revoked mid-request. Cookie-authenticated writes verify CSRF through Identity before calling Platform. The preview webhook verifies its own signature.
+For `POST /api/v1/projects/{project_id}/resources`, the API authenticates the credential through Identity before giving the authenticated principal to Platform. Platform locks and checks current project membership and evaluates provisioning permissions in the transaction that records the job. An already-authenticated request can finish recording the job if the credential is revoked mid-request. Cookie-authenticated writes verify CSRF through Identity before calling Platform. The preview webhook verifies its own signature.
 
 ### Multi-phase work
 

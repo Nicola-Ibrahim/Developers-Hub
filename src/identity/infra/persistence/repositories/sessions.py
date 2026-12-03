@@ -4,7 +4,7 @@ import hmac
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.application.shared.principal import principal_for_project
@@ -303,18 +303,32 @@ class SQLAlchemySessionRepository(SessionRepository):
         )
 
     async def list_sessions(
-        self, user_id: UUID, current_session_id: UUID, now: datetime
+        self,
+        user_id: UUID,
+        current_session_id: UUID,
+        now: datetime,
+        *,
+        limit: int = 50,
+        before: tuple[datetime, UUID] | None = None,
+        current: bool | None = None,
     ) -> tuple[Session, ...]:
+        query = select(SessionRow).where(
+            SessionRow.user_id == user_id,
+            SessionRow.revoked_at.is_(None),
+            SessionRow.idle_expires_at > now,
+            SessionRow.absolute_expires_at > now,
+        )
+        if before is not None:
+            query = query.where(tuple_(SessionRow.created_at, SessionRow.id) < before)
+        if current is not None:
+            query = query.where(
+                SessionRow.id == current_session_id
+                if current
+                else SessionRow.id != current_session_id
+            )
         rows = (
             await self._session.scalars(
-                select(SessionRow)
-                .where(
-                    SessionRow.user_id == user_id,
-                    SessionRow.revoked_at.is_(None),
-                    SessionRow.idle_expires_at > now,
-                    SessionRow.absolute_expires_at > now,
-                )
-                .order_by(SessionRow.created_at.desc())
+                query.order_by(SessionRow.created_at.desc(), SessionRow.id.desc()).limit(limit)
             )
         ).all()
         return tuple(self._domain_session(row) for row in rows)

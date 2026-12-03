@@ -8,4 +8,6 @@ class ReadResourcesHandler:
         self.repository = repository
 
     async def execute(self, query: ReadResources) -> tuple[ResourceDetails, ...]:
-        return await self.repository.list_resources(query.project_id, query.after, query.limit)
+        return await self.repository.list_resources(
+            query.project_id, query.after, query.limit + 1, status=query.status
+        )

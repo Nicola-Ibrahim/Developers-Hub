@@ -371,9 +371,9 @@ asyncio.run(probe())
                 response = client.post(
                     "/api/v1/auth/login",
                     json={
-                        "userName": "demo",
+                        "user_name": "demo",
                         "password": login_password,
-                        "projectId": project_id,
+                        "project_id": project_id,
                     },
                     headers=headers,
                 )
@@ -383,10 +383,9 @@ asyncio.run(probe())
                     + " "
                     + response.text[:500]
                 )
-                headers["X-CSRF-Token"] = response.json()["csrfToken"]
+                headers["X-CSRF-Token"] = response.json()["csrf_token"]
                 projects = client.get("/api/v1/projects").json()
                 command = {
-                    "project_id": project_id,
                     "environment_id": projects[0]["environments"][0]["id"],
                     "display_name": "packaged-db",
                     "template_id": "postgres",
@@ -396,7 +395,7 @@ asyncio.run(probe())
                     "ttl_seconds": 3600,
                 }
                 response = client.post(
-                    "/api/v1/resources",
+                    f"/api/v1/projects/{project_id}/resources",
                     json=command,
                     headers=dict(headers, **{"Idempotency-Key": "packaged-demo"}),
                 )

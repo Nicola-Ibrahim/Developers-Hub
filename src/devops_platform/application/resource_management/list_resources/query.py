@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from devops_platform.application.resource_management.read_models import ResourceDetails
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.domain.value_objects.access_context import AccessContext
+from devops_platform.domain.value_objects.statuses import ResourceStatus
 from shared.dispatch import Query
 
 
@@ -15,6 +16,7 @@ class ReadResources(BaseModel, Query[tuple[ResourceDetails, ...]]):
     project_id: UUID
     after: UUID | None
     limit: int
+    status: ResourceStatus | None = None
 
     @field_validator("limit", mode="before")
     @classmethod

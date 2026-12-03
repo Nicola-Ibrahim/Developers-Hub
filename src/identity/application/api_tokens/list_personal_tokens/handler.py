@@ -8,4 +8,10 @@ class PersonalTokenQueryHandler:
         self.tokens = tokens
 
     async def execute(self, query: ListPersonalTokensQuery) -> tuple[PersonalApiToken, ...]:
-        return await self.tokens.list_personal_tokens(query.actor_id, query.project_id)
+        return await self.tokens.list_personal_tokens(
+            query.actor_id,
+            query.project_id,
+            limit=query.limit,
+            before=query.before,
+            revoked=query.revoked,
+        )

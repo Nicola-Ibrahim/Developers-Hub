@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from devops_platform.domain.value_objects.access_context import AccessContext
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from shared.dispatch import Query
 
 
@@ -20,5 +20,5 @@ class DatabaseConnection:
 class ReadDatabaseConnection(BaseModel, Query[DatabaseConnection]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext
+    access: AccessContext | BrowserTargetAccess
     resource_id: UUID

@@ -223,7 +223,7 @@ def test_issue_authenticate_and_revoke(postgres_engine, capsys):
         headers = {"Authorization": "Bearer " + token}
         me = client.get("/api/v1/me", headers=headers)
         assert me.status_code == 200
-        catalog = client.get("/api/v1/catalog", headers=headers)
+        catalog = client.get(f"/api/v1/projects/{me.json()['project_id']}/catalog", headers=headers)
         assert len(catalog.json()["templates"]) == 1
         assert catalog.json()["templates"][0]["requestable"] is False
         assert catalog.json()["templates"][0]["version"] == "16"
@@ -261,7 +261,10 @@ def test_project_bound_principals_and_scope_enforcement(postgres_engine):
         two = client.get("/api/v1/me", headers={"Authorization": "Bearer " + second}).json()
         assert one["project_id"] != two["project_id"]
         assert (
-            client.get("/api/v1/catalog", headers={"Authorization": "Bearer " + second}).status_code
+            client.get(
+                f"/api/v1/projects/{two['project_id']}/catalog",
+                headers={"Authorization": "Bearer " + second},
+            ).status_code
             == 403
         )
 

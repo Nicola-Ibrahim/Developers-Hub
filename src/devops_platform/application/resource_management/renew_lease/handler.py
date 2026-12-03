@@ -5,6 +5,7 @@ from devops_platform.application.interfaces.resources import (
 from devops_platform.application.resource_management.renew_lease.command import (
     RenewDatabase,
 )
+from devops_platform.application.shared.dto import require_resolved_access
 
 
 class RenewDatabaseLeaseHandler:
@@ -12,7 +13,7 @@ class RenewDatabaseLeaseHandler:
         self.repository = repository
 
     async def execute(self, command: RenewDatabase) -> ResourceSnapshot:
-        access = command.access
+        access = require_resolved_access(command.access)
         return await self.repository.renew(
             access=access,
             resource_id=command.resource_id,

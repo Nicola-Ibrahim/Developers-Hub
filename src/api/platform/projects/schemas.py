@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from api.core.schemas import Contract
 
@@ -29,7 +29,7 @@ class MembershipBody(BaseModel):
 
 
 class ProjectMemberView(Contract):
-    user_id: UUID = Field(alias="userId")
-    user_name: str = Field(alias="userName")
+    user_id: UUID
+    user_name: str
     role: str
     active: bool

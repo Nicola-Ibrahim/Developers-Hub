@@ -78,7 +78,7 @@ def test_security_history_query_uses_only_authenticated_subject_and_is_bounded()
     class Users:
         requested = None
 
-        async def list_security_history(self, subject_id, *, limit):
+        async def list_security_history(self, subject_id, *, limit, **_filters):
             self.requested = (subject_id, limit)
             return ()
 

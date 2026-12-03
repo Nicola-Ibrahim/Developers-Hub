@@ -3,6 +3,7 @@
 from devops_platform.application.interfaces.software_delivery import (
     DeliveryRetryRepository,
 )
+from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.software_delivery.retry_delivery_step.command import (
     RetryDeliveryStep,
 )
@@ -15,5 +16,8 @@ class RetryDeliveryStepHandler:
 
     async def execute(self, command: RetryDeliveryStep) -> DeliveryStepDetails:
         return await self.repository.retry_step(
-            command.access, command.application_id, command.step_id, command.now
+            require_resolved_access(command.access),
+            command.application_id,
+            command.step_id,
+            command.now,
         )

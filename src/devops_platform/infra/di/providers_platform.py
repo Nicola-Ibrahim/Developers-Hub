@@ -3,6 +3,7 @@
 from dishka import Provider, Scope, provide
 
 from devops_platform.application.interfaces.module import DeveloperPlatformModule as PlatformModule
+from devops_platform.application.interfaces.operation_progress import OperationProgressReader
 from devops_platform.application.interfaces.projects import ProjectRegistrationRepository
 from devops_platform.application.interfaces.resources import (
     ResourceCredentialCipher,
@@ -15,6 +16,7 @@ from devops_platform.application.projects.register_project.handler import Regist
 from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
 from devops_platform.domain.interfaces.project_access_directory import ProjectAccessDirectory
 from devops_platform.infra.module import DeveloperPlatformModule
+from devops_platform.infra.operation_progress import CurrentOperationProgressReader
 from devops_platform.infra.persistence.repositories.project_access_directory import (
     SQLAlchemyProjectAccessDirectory,
 )
@@ -33,6 +35,12 @@ from shared.infra.settings import Settings
 
 class PlatformProvider(Provider):
     platform = provide(DeveloperPlatformModule, provides=PlatformModule, scope=Scope.REQUEST)
+
+    operation_progress_reader = provide(
+        CurrentOperationProgressReader,
+        provides=OperationProgressReader,
+        scope=Scope.REQUEST,
+    )
 
     project_access_directory = provide(
         SQLAlchemyProjectAccessDirectory,

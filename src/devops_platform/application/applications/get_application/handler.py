@@ -2,6 +2,7 @@ from devops_platform.application.applications.get_application.query import ReadA
 from devops_platform.application.interfaces.applications import (
     ApplicationReadRepository,
 )
+from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.shared.models import (
     ApplicationDetails,
@@ -17,7 +18,7 @@ class ReadApplicationHandler:
         self, query: ReadApplication
     ) -> tuple[ApplicationDetails, tuple[DeliveryStepDetails, ...]]:
         application = await self.repository.find_application(
-            query.access.project_id, query.application_id
+            require_resolved_access(query.access).project_id, query.application_id
         )
         if application is None:
             raise PlatformRequestError("workload_not_found", "Application was not found", 404)

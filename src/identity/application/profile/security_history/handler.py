@@ -8,4 +8,11 @@ class SecurityHistoryHandler:
         self.users = users
 
     async def execute(self, query: SecurityHistoryQuery) -> tuple[SecurityActivity, ...]:
-        return await self.users.list_security_history(query.actor_id, limit=100)
+        return await self.users.list_security_history(
+            query.actor_id,
+            limit=query.limit,
+            before=query.before,
+            action=query.action,
+            since=query.since,
+            until=query.until,
+        )

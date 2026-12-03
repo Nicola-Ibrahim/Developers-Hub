@@ -38,9 +38,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
             if key in ("PATH", "SYSTEMROOT", "TMPDIR")
         }
         merged.update(env or {})
-        return subprocess.run(
-            command, text=True, capture_output=True, env=merged, check=False
-        )
+        return subprocess.run(command, text=True, capture_output=True, env=merged, check=False)
 
     def test_compose_accepts_local_service_without_disclosing_url(self) -> None:
         secret = "postgresql+psycopg://tester:do-not-print@postgres:5432/app"
@@ -94,9 +92,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
 
     def test_ambiguous_url_value_and_file_are_refused(self) -> None:
         private = self.root / "url"
-        private.write_text(
-            "postgresql+psycopg://u:p@remote.example:5432/db\n", encoding="utf-8"
-        )
+        private.write_text("postgresql+psycopg://u:p@remote.example:5432/db\n", encoding="utf-8")
         result = self.run_helper(
             "host",
             env={
@@ -141,9 +137,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         self.assertNotIn("secret", redirected.stderr)
         remote = self.run_helper(
             "host",
-            env={
-                "PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@example.com:5432/db"
-            },
+            env={"PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@example.com:5432/db"},
         )
         self.assertNotEqual(remote.returncode, 0)
         nonstandard = self.run_helper(
@@ -154,12 +148,8 @@ class LocalDatabaseHelperTests(unittest.TestCase):
 
     def test_host_reads_private_url_file_without_echoing(self) -> None:
         private = self.root / "url"
-        private.write_text(
-            "postgresql+psycopg://u:private-value@[::1]:5432/db\n", encoding="utf-8"
-        )
-        result = self.run_helper(
-            "host", env={"PLATFORM_DATABASE_URL_FILE": str(private)}
-        )
+        private.write_text("postgresql+psycopg://u:private-value@[::1]:5432/db\n", encoding="utf-8")
+        result = self.run_helper("host", env={"PLATFORM_DATABASE_URL_FILE": str(private)})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("private-value", result.stdout + result.stderr)
 
@@ -248,9 +238,7 @@ class DatabaseCommandTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def invoke(
-        self, *args: str, input_text: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
+    def invoke(self, *args: str, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(self.entrypoint), *args],
             text=True,
@@ -289,9 +277,7 @@ class DatabaseCommandTests(unittest.TestCase):
         self.assertIn("<--pull>", recorded)
         self.assertIn("<never>", recorded)
         self.assertIn("<migrate>", recorded)
-        self.assertLess(
-            recorded.index("docker <info>"), recorded.index("docker <compose>")
-        )
+        self.assertLess(recorded.index("docker <info>"), recorded.index("docker <compose>"))
         self.assertNotIn("secret", recorded)
 
     def test_host_pins_offline_frozen_uv_invocation(self) -> None:
@@ -325,9 +311,7 @@ class DatabaseCommandTests(unittest.TestCase):
                 for item in expected:
                     self.assertIn(item, recorded)
                 if action == "status":
-                    self.assertLess(
-                        recorded.index("<current>"), recorded.index("<heads>")
-                    )
+                    self.assertLess(recorded.index("<current>"), recorded.index("<heads>"))
                 self.assertNotIn("secret", recorded)
 
     def test_sql_preview_is_offline_sql_generation_and_never_upgrade_apply(
@@ -381,9 +365,7 @@ class DatabaseCommandTests(unittest.TestCase):
         ):
             with self.subTest(action=action):
                 self.log.unlink(missing_ok=True)
-                result = self.invoke(
-                    "host", action, "--message", "safe migration", "--yes"
-                )
+                result = self.invoke("host", action, "--message", "safe migration", "--yes")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 recorded = self.log.read_text(encoding="utf-8")
                 self.assertIn("<revision>", recorded)

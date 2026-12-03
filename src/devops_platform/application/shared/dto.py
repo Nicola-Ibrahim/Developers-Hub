@@ -11,6 +11,19 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class BrowserTargetAccess:
+    """A browser identity whose target project must be resolved by Platform."""
+
+    user_id: UUID
+
+
+def require_resolved_access(access: AccessContext | BrowserTargetAccess) -> AccessContext:
+    if not isinstance(access, AccessContext):
+        raise TypeError("Platform target access must be resolved before dispatch")
+    return access
+
+
+@dataclass(frozen=True, slots=True)
 class CatalogResult:
     project_id: UUID
     templates: tuple["PostgresOption", ...] = ()

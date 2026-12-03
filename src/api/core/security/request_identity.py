@@ -19,6 +19,7 @@ from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
+from identity.domain.records import SessionPrincipal
 from shared.authorization.credentials import RequestCredentials
 
 type RequestIdentity = str | BrowserCredentials | None
@@ -64,13 +65,12 @@ async def browser_request_identity(
 
 @inject
 async def authenticated_identity(
-    request: Request,
     module: FromDishka[IdentityModule],
     credentials: Annotated[BrowserCredentials, Depends(browser_request_identity)],
-) -> None:
+) -> SessionPrincipal:
     result = await module.query(
         AuthenticateSessionQuery(
             session_token=require_cookie_session(credentials), project_id=credentials.project_id
         )
     )
-    request.state.identity_principal = result.on_match(lambda value: value, raise_application_error)
+    return result.on_match(lambda value: value, raise_application_error)

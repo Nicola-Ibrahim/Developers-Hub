@@ -119,8 +119,8 @@ class FakePlatformLedgerRepository:
         )
         return self.accepted
 
-    async def list_resources(self, project_id, after, limit):
-        self.calls.append(("list_resources", project_id, after, limit))
+    async def list_resources(self, project_id, after, limit, *, status=None):
+        self.calls.append(("list_resources", project_id, after, limit, status))
         return ()
 
     async def find_resource(self, project_id, resource_id):
@@ -379,7 +379,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, ())
-        self.assertEqual(repository.calls, [("list_resources", PROJECT_ID, RESOURCE_ID, 100)])
+        self.assertEqual(repository.calls, [("list_resources", PROJECT_ID, RESOURCE_ID, 101, None)])
 
 
 class CatalogApplicationTests(unittest.TestCase):

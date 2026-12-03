@@ -23,7 +23,14 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def list_security_history(
-        self, user_id: UUID, *, limit: int
+        self,
+        user_id: UUID,
+        *,
+        limit: int,
+        before: tuple[datetime, UUID] | None = None,
+        action: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> tuple[SecurityActivity, ...]: ...
 
     @abstractmethod

@@ -13,6 +13,7 @@ from devops_platform.application.shared.dto import AccessContext
 from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
 from devops_platform.domain.entities.operation import AcceptedResourceRequest
 from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
+from devops_platform.domain.value_objects.statuses import ResourceStatus
 
 """Resource lifecycle ports and private worker values."""
 
@@ -165,11 +166,25 @@ class ResourceRepository(ABC):
     ) -> ResourceConnectionSecret: ...
 
     @abstractmethod
-    async def activity(self, project_id: UUID, limit: int) -> tuple[ResourceActivity, ...]: ...
+    async def activity(
+        self,
+        project_id: UUID,
+        limit: int,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+        event_type: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> tuple[ResourceActivity, ...]: ...
 
     @abstractmethod
     async def list_resources(
-        self, project_id: UUID, after: UUID | None, limit: int
+        self,
+        project_id: UUID,
+        after: UUID | None,
+        limit: int,
+        *,
+        status: ResourceStatus | None = None,
     ) -> tuple[ResourceDetails, ...]: ...
 
     @abstractmethod

@@ -32,6 +32,7 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
                     fields["scopes"],
                     fields["expires_at"],
                     None,
+                    created_at=fields["created_at"],
                 )
             )
             return token_id
@@ -39,7 +40,7 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
         async def record_token_audit(self, _event):
             return None
 
-        async def list_personal_tokens(self, user_id, project_id):
+        async def list_personal_tokens(self, user_id, project_id, **_page):
             assert user_id == owner
             return tuple(
                 item for item in self.items if project_id is None or item.project_id == project_id
@@ -125,7 +126,13 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
     owner, project, old_id, new_id = uuid4(), uuid4(), uuid4(), uuid4()
     current = datetime.now(UTC)
     old = PersonalApiToken(
-        old_id, "deploy", project, ("catalog:read",), current + timedelta(minutes=5), current
+        old_id,
+        "deploy",
+        project,
+        ("catalog:read",),
+        current + timedelta(minutes=5),
+        current,
+        created_at=current - timedelta(hours=1),
     )
 
     class Tokens:
@@ -134,7 +141,15 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
 
         async def rotate_personal_token(self, **kwargs):
             assert kwargs["allowed_scopes"] == ("catalog:read",)
-            return PersonalApiToken(new_id, old.name, project, old.scopes, old.expires_at, None)
+            return PersonalApiToken(
+                new_id,
+                old.name,
+                project,
+                old.scopes,
+                old.expires_at,
+                None,
+                created_at=kwargs["now"],
+            )
 
         async def record_token_audit(self, _event):
             return None

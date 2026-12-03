@@ -21,6 +21,7 @@ class PersonalApiToken:
     scopes: tuple[str, ...]
     expires_at: datetime
     revoked_at: datetime | None
+    created_at: datetime
 
 
 @dataclass(frozen=True)

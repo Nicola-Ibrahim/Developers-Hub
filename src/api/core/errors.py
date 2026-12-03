@@ -1,10 +1,11 @@
+from collections.abc import Mapping
 from typing import Any, Never
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from api.core.schemas import ErrorResponse
+from api.core.schemas import ErrorResponse, ValidationDetail
 from devops_platform.application.shared.errors import CatalogForbidden, PlatformRequestError
 from devops_platform.domain import DomainError
 from identity.application.shared.errors import IdentityUnavailable
@@ -32,14 +33,31 @@ class APIError(Exception):
         self.message = message
 
 
-def error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
-    headers = {"Cache-Control": "no-store"}
+def error_response(
+    request: Request,
+    status: int,
+    code: str,
+    message: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    details: list[ValidationDetail] | None = None,
+) -> JSONResponse:
+    response_headers = {"cache-control": "no-store"}
     if status == 401:
-        headers["WWW-Authenticate"] = "Bearer"
+        response_headers["www-authenticate"] = "Bearer"
+    if headers:
+        response_headers.update({name.lower(): value for name, value in headers.items()})
+    content: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "request_id": request.state.request_id,
+    }
+    if details:
+        content["details"] = [detail.model_dump() for detail in details]
     return JSONResponse(
         status_code=status,
-        content={"code": code, "message": message, "request_id": request.state.request_id},
-        headers=headers,
+        content=content,
+        headers=response_headers,
     )
 
 
@@ -48,8 +66,18 @@ async def handle_api_error(request: Request, exc: APIError) -> JSONResponse:
 
 
 async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-    # Pydantic's default errors can echo input, including a submitted secret.
-    return error_response(request, 422, "invalid_request", "Request validation failed")
+    details = [
+        ValidationDetail(
+            # Unknown property names can be user input. Include only the parameter
+            # source and declared field, omitting deeper mapping keys and values.
+            location=list(error["loc"][: 1 if error["type"] == "extra_forbidden" else 2]),
+            code=error["type"],
+        )
+        for error in exc.errors()[:20]
+    ]
+    return error_response(
+        request, 422, "invalid_request", "Request validation failed", details=details
+    )
 
 
 def error_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:

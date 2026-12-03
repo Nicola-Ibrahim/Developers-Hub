@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -11,3 +12,6 @@ class ListSessionsQuery(BaseModel, Query[tuple[SessionDetails, ...]]):
 
     actor_id: UUID
     current_session_id: UUID
+    limit: int = 50
+    before: tuple[datetime, UUID] | None = None
+    current: bool | None = None

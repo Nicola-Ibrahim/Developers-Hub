@@ -25,9 +25,7 @@ def main() -> None:
     try:
         name = prepare(args.directory)
     except (OSError, ValueError):
-        parser.exit(
-            1, "Cannot initialize private restore configuration; details suppressed.\n"
-        )
+        parser.exit(1, "Cannot initialize private restore configuration; details suppressed.\n")
     print(name)
 
 

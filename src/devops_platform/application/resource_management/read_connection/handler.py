@@ -8,6 +8,7 @@ from devops_platform.application.resource_management.read_connection.query impor
     DatabaseConnection,
     ReadDatabaseConnection,
 )
+from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import PlatformRequestError
 
 
@@ -18,7 +19,7 @@ class GetDatabaseConnectionQueryHandler:
         self.repository, self.cipher = repository, cipher
 
     async def execute(self, query: ReadDatabaseConnection) -> DatabaseConnection:
-        access = query.access
+        access = require_resolved_access(query.access)
         if self.cipher is None:
             raise PlatformRequestError(
                 "credentials_unavailable", "Resource access is unavailable", 503

@@ -31,7 +31,13 @@ class ApiTokenRepository(ABC):
 
     @abstractmethod
     async def list_personal_tokens(
-        self, user_id: UUID, project_id: UUID | None
+        self,
+        user_id: UUID,
+        project_id: UUID | None,
+        *,
+        limit: int = 50,
+        before: tuple[datetime, UUID] | None = None,
+        revoked: bool | None = None,
     ) -> tuple[PersonalApiToken, ...]: ...
 
     @abstractmethod

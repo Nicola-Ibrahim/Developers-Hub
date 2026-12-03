@@ -61,7 +61,14 @@ class SessionRepository(ABC):
 
     @abstractmethod
     async def list_sessions(
-        self, user_id: UUID, current_session_id: UUID, now: datetime
+        self,
+        user_id: UUID,
+        current_session_id: UUID,
+        now: datetime,
+        *,
+        limit: int = 50,
+        before: tuple[datetime, UUID] | None = None,
+        current: bool | None = None,
     ) -> tuple[Session, ...]: ...
 
     @abstractmethod

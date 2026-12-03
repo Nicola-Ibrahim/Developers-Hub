@@ -6,13 +6,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.shared.models import DeliveryStepDetails
 from devops_platform.application.software_delivery.shared.policy import (
     IDEMPOTENCY,
     IDENTIFIER,
 )
-from devops_platform.domain.value_objects.access_context import AccessContext
 from shared.dispatch import Command
 
 
@@ -28,7 +28,7 @@ class ResourceAttachmentSpec:
 class AttachDatabase(BaseModel, Command[DeliveryStepDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
 
-    access: AccessContext
+    access: AccessContext | BrowserTargetAccess
     application_id: UUID
     request: ResourceAttachmentSpec
     idempotency_key: str

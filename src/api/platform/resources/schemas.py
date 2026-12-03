@@ -12,7 +12,6 @@ Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
 
 class ResourceRequest(Contract):
-    project_id: UUID
     environment_id: UUID
     version: Annotated[str, Field(pattern=r"^[0-9]{1,2}$")]
     display_name: Annotated[str, Field(min_length=1, max_length=100)]
@@ -30,6 +29,9 @@ class RenewRequest(Contract):
 class AcceptedOperation(Contract):
     resource_id: UUID
     operation_id: UUID
+    status: str = "pending"
+    status_url: str
+    events_url: str
 
 
 class ResourceView(Contract):
@@ -51,7 +53,7 @@ class ResourceView(Contract):
 
 class ResourcePage(Contract):
     items: list[ResourceView]
-    next_after: UUID | None
+    next_cursor: str | None
 
 
 class ConnectionView(Contract):
@@ -74,3 +76,4 @@ class ActivityView(Contract):
 
 class ActivityPage(Contract):
     items: list[ActivityView]
+    next_cursor: str | None

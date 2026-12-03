@@ -2,47 +2,47 @@
 
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
-class LoginBody(BaseModel):
+class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    user_name: str = Field(alias="userName", min_length=1, max_length=100)
+    user_name: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=1024, repr=False)
-    project_id: UUID | None = Field(default=None, alias="projectId")
+    project_id: UUID | None = None
 
 
-class ProjectBody(BaseModel):
+class SelectProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    project_id: UUID = Field(alias="projectId")
+    project_id: UUID
 
 
-class BrowserMembershipView(BaseModel):
-    projectId: UUID
-    projectName: str
+class BrowserMembershipResponse(BaseModel):
+    project_id: UUID
+    project_name: str
     role: str
 
 
-class BrowserPrincipalView(BaseModel):
-    userId: UUID
-    userName: str
-    sessionId: UUID
-    projectId: UUID | None
-    projectName: str | None
+class BrowserPrincipalResponse(BaseModel):
+    user_id: UUID
+    user_name: str
+    session_id: UUID
+    project_id: UUID | None
+    project_name: str | None
     role: str | None
     scopes: list[str]
-    csrfToken: str = Field(repr=False)
-    memberships: list[BrowserMembershipView]
+    csrf_token: str = Field(repr=False)
+    memberships: list[BrowserMembershipResponse]
 
 
-class BrowserSessionView(BaseModel):
-    csrfToken: str = Field(repr=False)
-    principal: BrowserPrincipalView
+class BrowserSessionResponse(BaseModel):
+    csrf_token: str = Field(repr=False)
+    principal: BrowserPrincipalResponse
 
 
-class LoginView(BrowserSessionView):
-    absoluteExpiresAt: str
+class LoginResponse(BrowserSessionResponse):
+    absolute_expires_at: AwareDatetime
 
 
-class LogoutAllView(BaseModel):
+class LogoutAllResponse(BaseModel):
     revoked: int

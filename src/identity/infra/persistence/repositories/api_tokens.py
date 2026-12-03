@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,17 +66,41 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
             raise IdentityUnavailable() from exc
 
     async def list_personal_tokens(
-        self, user_id: UUID, project_id: UUID | None
+        self,
+        user_id: UUID,
+        project_id: UUID | None,
+        *,
+        limit: int = 50,
+        before: tuple[datetime, UUID] | None = None,
+        revoked: bool | None = None,
     ) -> tuple[PersonalApiToken, ...]:
         query = select(ApiAccessTokenRow).where(ApiAccessTokenRow.user_id == user_id)
         if project_id is not None:
             query = query.where(ApiAccessTokenRow.project_id == project_id)
+        if before is not None:
+            query = query.where(tuple_(ApiAccessTokenRow.created_at, ApiAccessTokenRow.id) < before)
+        if revoked is not None:
+            query = query.where(
+                ApiAccessTokenRow.revoked_at.is_not(None)
+                if revoked
+                else ApiAccessTokenRow.revoked_at.is_(None)
+            )
         rows = (
-            await self._session.scalars(query.order_by(ApiAccessTokenRow.created_at.desc()))
+            await self._session.scalars(
+                query.order_by(
+                    ApiAccessTokenRow.created_at.desc(), ApiAccessTokenRow.id.desc()
+                ).limit(limit)
+            )
         ).all()
         return tuple(
             PersonalApiToken(
-                row.id, row.name, row.project_id, tuple(row.scopes), row.expires_at, row.revoked_at
+                row.id,
+                row.name,
+                row.project_id,
+                tuple(row.scopes),
+                row.expires_at,
+                row.revoked_at,
+                created_at=row.created_at,
             )
             for row in rows
         )
@@ -156,6 +180,7 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
                 tuple(replacement.scopes),
                 replacement.expires_at,
                 None,
+                created_at=replacement.created_at,
             )
         except SQLAlchemyError as exc:
             raise IdentityUnavailable() from exc

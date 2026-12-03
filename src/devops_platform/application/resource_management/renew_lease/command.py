@@ -4,15 +4,15 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from devops_platform.application.interfaces.resources import ResourceSnapshot
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.domain.errors import DomainError, LeaseViolation
-from devops_platform.domain.value_objects.access_context import AccessContext
 from shared.dispatch import Command
 
 
 class RenewDatabase(BaseModel, Command[ResourceSnapshot]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext
+    access: AccessContext | BrowserTargetAccess
     resource_id: UUID
     expected_revision: int
     expires_at: datetime

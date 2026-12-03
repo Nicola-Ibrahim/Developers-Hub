@@ -7,6 +7,7 @@ from uuid import UUID
 
 StepKind = Literal["repository", "resource", "deployment", "template_update", "preview_cleanup"]
 StepStatus = Literal["pending", "running", "succeeded", "failed"]
+DeploymentStatus = Literal["pending", "running", "succeeded", "failed", "deleted"]
 WorkloadStatus = Literal["pending", "ready", "failed", "deleting", "deleted"]
 
 
@@ -64,7 +65,7 @@ class DeploymentDetails:
     application_id: UUID
     image_digest: str
     target_id: str
-    status: StepStatus
+    status: DeploymentStatus
     url: str | None
     created_at: datetime
 

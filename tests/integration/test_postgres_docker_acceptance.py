@@ -80,7 +80,6 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
             headers = {"Authorization": "Bearer " + token, "Idempotency-Key": "acceptance"}
             project = client.get("/api/v1/projects", headers=headers).json()[0]
             body = {
-                "project_id": project["project_id"],
                 "environment_id": project["environments"][0]["id"],
                 "display_name": "acceptance-db",
                 "template_id": "postgres",
@@ -89,10 +88,19 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
                 "size_id": "small",
                 "ttl_seconds": 3600,
             }
-            first = client.post("/api/v1/resources", json=body, headers=headers)
+            first = client.post(
+                f"/api/v1/projects/{project['project_id']}/resources", json=body, headers=headers
+            )
             assert first.status_code == 202
             accepted = first.json()
-            assert client.post("/api/v1/resources", json=body, headers=headers).json() == accepted
+            assert (
+                client.post(
+                    f"/api/v1/projects/{project['project_id']}/resources",
+                    json=body,
+                    headers=headers,
+                ).json()
+                == accepted
+            )
             resource_id, operation_id = (
                 UUID(accepted["resource_id"]),
                 UUID(accepted["operation_id"]),
@@ -218,7 +226,14 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
             with Session(postgres_engine) as session:
                 assert session.get(Reservation, resource_id).released_at is not None
                 assert session.get(ResourceSecret, resource_id) is None
-            assert client.post("/api/v1/resources", json=body, headers=headers).json() == accepted
+            assert (
+                client.post(
+                    f"/api/v1/projects/{project['project_id']}/resources",
+                    json=body,
+                    headers=headers,
+                ).json()
+                == accepted
+            )
     finally:
         if job is not None:
             asyncio.run(provider.delete(job))

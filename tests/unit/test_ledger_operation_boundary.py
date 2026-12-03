@@ -155,13 +155,12 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
     try:
         with TestClient(capture) as client:
             response = client.post(
-                "/api/v1/resources",
+                f"/api/v1/projects/{project}/resources",
                 headers={
                     "Authorization": "Bearer synthetic-raw-bearer-token-for-operation",
                     "Idempotency-Key": "test-request",
                 },
                 json={
-                    "project_id": str(project),
                     "environment_id": str(uuid4()),
                     "version": "16",
                     "display_name": "test-db",

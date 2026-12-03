@@ -2,23 +2,30 @@
 
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
-class CreateTokenBody(BaseModel):
+class CreatePersonalTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=1, max_length=100)
     scopes: list[str]
     hours: int = Field(ge=1, le=720)
 
 
-class PersonalTokenView(BaseModel):
+class PersonalTokenResponse(BaseModel):
     id: UUID
     name: str
-    projectId: UUID
+    project_id: UUID
     scopes: list[str]
-    expiresAt: str
-    revokedAt: str | None
+    expires_at: AwareDatetime
+    revoked_at: AwareDatetime | None
 
 
-class PersonalTokenSecretView(PersonalTokenView):
+class PersonalTokenSecretResponse(PersonalTokenResponse):
     secret: str = Field(repr=False)
+
+
+class PersonalTokenPageResponse(BaseModel):
+    items: list[PersonalTokenResponse]
+    next_cursor: str | None

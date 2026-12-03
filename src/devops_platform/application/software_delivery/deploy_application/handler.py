@@ -5,6 +5,7 @@ from devops_platform.application.interfaces.software_delivery import (
     ApprovedImageCatalog,
     RequestFingerprint,
 )
+from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.deploy_application.command import (
     DeployApplication,
@@ -23,7 +24,11 @@ class DeployApplicationHandler:
         self.fingerprint = fingerprint
 
     async def execute(self, message: DeployApplication) -> DeploymentDetails:
-        access, application_id, command = message.access, message.application_id, message.request
+        access, application_id, command = (
+            require_resolved_access(message.access),
+            message.application_id,
+            message.request,
+        )
         if not self.images.is_approved(command.image_digest, command.target_id):
             raise PlatformRequestError(
                 "image_not_approved", "Image is not approved for this target", 403

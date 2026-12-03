@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -301,12 +301,31 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             key_id=secret.key_id,
         )
 
-    async def activity(self, project_id: UUID, limit: int) -> tuple[ResourceActivity, ...]:
+    async def activity(
+        self,
+        project_id: UUID,
+        limit: int,
+        *,
+        after: tuple[datetime, UUID] | None = None,
+        event_type: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> tuple[ResourceActivity, ...]:
+        statement = select(ResourceActivityRow).where(ResourceActivityRow.project_id == project_id)
+        if after is not None:
+            statement = statement.where(
+                tuple_(ResourceActivityRow.created_at, ResourceActivityRow.id) < after
+            )
+        if event_type is not None:
+            statement = statement.where(ResourceActivityRow.action == event_type)
+        if since is not None:
+            statement = statement.where(ResourceActivityRow.created_at >= since)
+        if until is not None:
+            statement = statement.where(ResourceActivityRow.created_at <= until)
         rows = await self._session.scalars(
-            select(ResourceActivityRow)
-            .where(ResourceActivityRow.project_id == project_id)
-            .order_by(ResourceActivityRow.created_at.desc())
-            .limit(limit)
+            statement.order_by(
+                ResourceActivityRow.created_at.desc(), ResourceActivityRow.id.desc()
+            ).limit(limit)
         )
         return tuple(
             ResourceActivity(
@@ -321,12 +340,19 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         )
 
     async def list_resources(
-        self, project_id: UUID, after: UUID | None, limit: int
+        self,
+        project_id: UUID,
+        after: UUID | None,
+        limit: int,
+        *,
+        status: ResourceStatus | None = None,
     ) -> tuple[ResourceDetails, ...]:
         try:
             statement = select(Resource).where(Resource.project_id == project_id)
             if after is not None:
                 statement = statement.where(Resource.id > after)
+            if status is not None:
+                statement = statement.where(Resource.status == status)
             rows = await self._session.scalars(statement.order_by(Resource.id).limit(limit))
             return tuple(self._resource_details(row) for row in rows)
         except SQLAlchemyError as exc:

@@ -5,8 +5,9 @@ from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 
+from api.core.dependencies import validate_project_header
 from api.core.errors import error_responses, raise_application_error
 from api.core.security.request_identity import browser_request_identity
 from api.identity.authentication.credentials import (
@@ -32,11 +33,13 @@ BrowserIdentity = Annotated[BrowserCredentials, Depends(browser_request_identity
 
 
 async def _member_access(
+    request: Request,
     credentials: BrowserCredentials,
     identity: IdentityModule,
     project_id: UUID,
     csrf_token: str | None = None,
 ) -> AccessContext:
+    validate_project_header(request, project_id)
     result = await identity.query(
         AuthenticateSessionQuery(
             session_token=require_cookie_session(credentials),
@@ -58,20 +61,22 @@ async def _member_access(
 @inject
 async def member_access(
     project_id: UUID,
+    request: Request,
     credentials: BrowserIdentity,
     identity: FromDishka[IdentityModule],
 ) -> AccessContext:
-    return await _member_access(credentials, identity, project_id)
+    return await _member_access(request, credentials, identity, project_id)
 
 
 @inject
 async def member_write_access(
     project_id: UUID,
+    request: Request,
     credentials: BrowserIdentity,
     identity: FromDishka[IdentityModule],
     csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
 ) -> AccessContext:
-    return await _member_access(credentials, identity, project_id, csrf_token)
+    return await _member_access(request, credentials, identity, project_id, csrf_token)
 
 
 @router.get(
@@ -91,7 +96,7 @@ async def list_project_members(
     result = await module.query(ListProjectMembers(access=access, project_id=project_id))
     members = result.on_match(lambda value: value, raise_application_error)
     return [
-        ProjectMemberView(userId=user_id, userName=name, role=role, active=active)
+        ProjectMemberView(user_id=user_id, user_name=name, role=role, active=active)
         for user_id, name, role, active in members
     ]
 
