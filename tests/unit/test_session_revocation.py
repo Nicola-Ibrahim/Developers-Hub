@@ -29,7 +29,7 @@ from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.infra.di.action_provider import IdentityActionProvider
 from identity.infra.di.providers import IdentityTokenScopePolicy
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
 
 

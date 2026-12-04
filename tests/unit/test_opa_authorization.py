@@ -50,10 +50,10 @@ from shared.authorization.interfaces import (
     AuthorizationUnavailable,
 )
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
-from shared.dispatch import Command
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.authorization.opa_client import OpaAuthorizationClient
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
+from shared.mediator import Command
 
 EXEMPT_OPERATIONS = {
     "LoginCommand",

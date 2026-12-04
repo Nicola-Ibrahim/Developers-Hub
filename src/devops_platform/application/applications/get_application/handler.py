@@ -8,9 +8,10 @@ from devops_platform.application.software_delivery.shared.models import (
     ApplicationDetails,
     DeliveryStepDetails,
 )
+from shared.mediator import QueryHandler
 
 
-class ReadApplicationHandler:
+class ReadApplicationHandler(QueryHandler[ReadApplication]):
     def __init__(self, repository: ApplicationReadRepository) -> None:
         self.repository = repository
 

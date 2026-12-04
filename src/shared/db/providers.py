@@ -7,10 +7,10 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from shared.application.interfaces.readiness import ReadinessProbe
-from shared.infra.persistence.database import create_async_database_engine
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.readiness import SqlAlchemyReadinessProbe
-from shared.infra.settings import SCHEMA_REVISION, Settings
+from shared.db.engine import create_async_database_engine
+from shared.db.readiness import SqlAlchemyReadinessProbe
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
+from shared.infra.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -50,4 +50,4 @@ class DatabaseProvider(Provider):
 
     @provide(scope=Scope.APP)
     def readiness(self, engine: AsyncEngine) -> ReadinessProbe:
-        return SqlAlchemyReadinessProbe(engine, SCHEMA_REVISION)
+        return SqlAlchemyReadinessProbe(engine)

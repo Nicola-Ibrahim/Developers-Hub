@@ -4,11 +4,8 @@ from dataclasses import dataclass
 
 from dishka import Provider
 
-from identity import application
 from identity.infra.di.action_provider import IdentityActionProvider
 from identity.infra.di.providers import IdentityProvider, IdentityTokenScopePolicy
-from identity.infra.module import IDENTITY_HANDLER_REGISTRY
-from shared.infra.dispatch import validate_context_messages
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,7 +15,6 @@ class IdentityContainer:
     token_scopes: tuple[str, ...]
 
     def providers(self) -> tuple[Provider, ...]:
-        validate_context_messages(IDENTITY_HANDLER_REGISTRY, application)
         return (
             IdentityProvider(),
             IdentityActionProvider(component="identity_action"),

@@ -25,7 +25,7 @@ from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenStatus
 from identity.infra.persistence.api_token_transactions import SqlAlchemyApiTokenTransaction
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)

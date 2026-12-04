@@ -2,9 +2,10 @@ from devops_platform.application.interfaces.projects import ProjectRegistrationR
 from devops_platform.application.projects.list_projects.query import ReadProjects
 from devops_platform.application.projects.result import ProjectRegistrationDetails
 from devops_platform.application.shared.errors import resource_not_found
+from shared.mediator import QueryHandler
 
 
-class ReadProjectsHandler:
+class ReadProjectsHandler(QueryHandler[ReadProjects]):
     def __init__(self, repository: ProjectRegistrationRepository) -> None:
         self.repository = repository
 

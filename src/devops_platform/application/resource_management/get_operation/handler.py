@@ -3,9 +3,10 @@ from devops_platform.application.resource_management.get_operation.query import 
 from devops_platform.application.resource_management.read_models import OperationDetails
 from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import resource_not_found
+from shared.mediator import QueryHandler
 
 
-class ReadOperationHandler:
+class ReadOperationHandler(QueryHandler[ReadOperation]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

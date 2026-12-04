@@ -7,52 +7,28 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
+from identity import application as identity_application
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.accounts.change_password.handler import ChangePasswordHandler
-from identity.application.api_tokens.authenticate_api_token.handler import (
-    AuthenticateApiTokenHandler,
-)
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
-from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
-from identity.application.api_tokens.list_personal_tokens.handler import PersonalTokenQueryHandler
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
-from identity.application.api_tokens.revoke_personal_token.handler import RevokePersonalTokenHandler
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
-from identity.application.api_tokens.rotate_personal_token.handler import RotatePersonalTokenHandler
-from identity.application.authentication.authenticate_session.handler import (
-    AuthenticateSessionHandler,
-)
 from identity.application.authentication.authenticate_session.query import (
     AuthenticateSessionQuery,
 )
 from identity.application.authentication.login.command import LoginCommand
-from identity.application.authentication.login.handler import LoginHandler
-from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.authentication.logout.handler import LogoutHandler
 from identity.application.interfaces.dispatch import ActionPrecondition
 from identity.application.interfaces.dispatch import IdentityModule as IdentityModuleContract
 from identity.application.interfaces.security import TokenHasher
-from identity.application.profile.read_profile.handler import ReadProfileHandler
 from identity.application.profile.read_profile.query import ProfileQuery
-from identity.application.profile.security_history.handler import SecurityHistoryHandler
 from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
-from identity.application.profile.update_profile.handler import UpdateProfileHandler
-from identity.application.sessions.list_sessions.handler import ListSessionsHandler
-from identity.application.sessions.list_sessions.query import ListSessionsQuery
-from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
-from identity.application.sessions.revoke_all_sessions.handler import RevokeAllSessionsHandler
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
-from identity.application.sessions.revoke_session.handler import RevokeSessionHandler
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
-from identity.application.sessions.rotate_csrf.handler import RotateCsrfHandler
 from identity.application.sessions.select_active_project.command import (
     SelectActiveProjectCommand,
-)
-from identity.application.sessions.select_active_project.handler import (
-    SelectActiveProjectHandler,
 )
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError
@@ -68,8 +44,8 @@ from shared.authorization.interfaces import (
     AuthorizationUnavailable,
 )
 from shared.authorization.models import AuthorizationRequest
-from shared.dispatch import Command, HandlerRegistry, Mediator, Query
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.mediator import Command, HandlerInspector, Mediator, Query
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
@@ -82,29 +58,7 @@ _EXPECTED_ERRORS = (
     AuthorizationUnavailable,
 )
 
-IDENTITY_HANDLER_REGISTRY = HandlerRegistry(
-    commands=(
-        (LoginCommand, LoginHandler),
-        (RotateCsrfCommand, RotateCsrfHandler),
-        (SelectActiveProjectCommand, SelectActiveProjectHandler),
-        (LogoutCommand, LogoutHandler),
-        (RevokeAllSessionsCommand, RevokeAllSessionsHandler),
-        (RevokeSessionCommand, RevokeSessionHandler),
-        (ChangePasswordCommand, ChangePasswordHandler),
-        (UpdateProfileCommand, UpdateProfileHandler),
-        (CreatePersonalTokenCommand, CreatePersonalTokenHandler),
-        (RotatePersonalTokenCommand, RotatePersonalTokenHandler),
-        (RevokePersonalTokenCommand, RevokePersonalTokenHandler),
-    ),
-    queries=(
-        (AuthenticateApiTokenQuery, AuthenticateApiTokenHandler),
-        (AuthenticateSessionQuery, AuthenticateSessionHandler),
-        (ListSessionsQuery, ListSessionsHandler),
-        (ProfileQuery, ReadProfileHandler),
-        (SecurityHistoryQuery, SecurityHistoryHandler),
-        (ListPersonalTokensQuery, PersonalTokenQueryHandler),
-    ),
-)
+IDENTITY_HANDLER_REGISTRY = HandlerInspector.inspect(identity_application)
 
 
 IDENTITY_REQUEST_MESSAGES = (LoginCommand, ChangePasswordCommand, AuthenticateApiTokenQuery)

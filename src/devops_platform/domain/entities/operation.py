@@ -25,3 +25,4 @@ class ResourceOperation:
 class AcceptedResourceRequest:
     resource_id: UUID
     operation_id: UUID
+    status: OperationStatus = "pending"

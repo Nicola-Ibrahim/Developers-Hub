@@ -9,13 +9,18 @@ from devops_platform.application.resource_management.submit_database_request.com
     DatabaseRequest,
     RequestTemporaryDatabase,
 )
+from devops_platform.application.resource_management.submit_database_request.result import (
+    AcceptedDatabaseRequest,
+)
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
-from devops_platform.domain.entities.operation import AcceptedResourceRequest
+from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
+from devops_platform.domain.value_objects.resource_name import ResourceName
 from devops_platform.domain.value_objects.resource_spec import ResourceSpec
+from shared.mediator import CommandHandler
 
 
-class RequestTemporaryDatabaseHandler:
+class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
     def __init__(
         self,
         repository: ResourceRepository,
@@ -28,13 +33,13 @@ class RequestTemporaryDatabaseHandler:
         self.fingerprint = fingerprint
         self.installation_id = installation_id
 
-    async def execute(self, message: RequestTemporaryDatabase) -> AcceptedResourceRequest:
+    async def execute(self, message: RequestTemporaryDatabase) -> AcceptedDatabaseRequest:
         access, command = message.access, message.request
-        idempotency_key = message.validated_key
+        idempotency_key = IdempotencyKey(message.idempotency_key)
         request_hash = self.fingerprint(command)
         replay = await self.repository.replay_request(access, idempotency_key, request_hash)
         if replay is not None:
-            return replay
+            return AcceptedDatabaseRequest(replay.resource_id, replay.operation_id, replay.status)
         option = self.catalog.require_option(command)
         if self.installation_id is None:
             raise PlatformRequestError(
@@ -46,7 +51,7 @@ class RequestTemporaryDatabaseHandler:
             environment_id=command.environment_id,
             owner_id=access.user_id,
             installation_id=self.installation_id,
-            name=message.resource_name,
+            name=ResourceName(command.display_name),
             specification=ResourceSpec(
                 command.template_id,
                 command.version,
@@ -62,9 +67,10 @@ class RequestTemporaryDatabaseHandler:
             ttl_seconds=command.ttl_seconds,
             max_lifetime_seconds=option.max_lifetime_seconds,
         )
-        return await self.repository.accept_database_request(
+        accepted = await self.repository.accept_database_request(
             access,
             lifecycle,
             idempotency_key,
             request_hash,
         )
+        return AcceptedDatabaseRequest(accepted.resource_id, accepted.operation_id, accepted.status)

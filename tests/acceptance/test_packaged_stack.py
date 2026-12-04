@@ -297,7 +297,7 @@ from devops_platform.application.interfaces.resources import (
 from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.persistence.models.resources import QuotaBudget
 from shared.infra.settings import Settings
-from shared.infra.persistence.database import create_async_database_engine
+from shared.db.engine import create_async_database_engine
 
 
 async def probe():

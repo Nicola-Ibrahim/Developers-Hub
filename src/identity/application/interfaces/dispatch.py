@@ -7,7 +7,7 @@ from typing import TypeVar
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
-from shared.dispatch import Command, Query
+from shared.mediator import Command, Query
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")

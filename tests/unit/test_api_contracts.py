@@ -82,6 +82,30 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
         spec = client.get("/openapi.json").json()
         assert spec["paths"]["/api/v1/me"]["get"]["security"] == [{"HTTPBearer": []}]
         assert spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"]
+        assert (
+            spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"][
+                "headers"
+            ]["Location"]["schema"]["type"]
+            == "string"
+        )
+        assert "Location" not in spec["paths"]["/api/v1/projects/{project_id}/resources"]["get"][
+            "responses"
+        ]["200"].get("headers", {})
+        assert (
+            "Location"
+            in spec["paths"]["/api/v1/resources/{resource_id}"]["delete"]["responses"]["202"][
+                "headers"
+            ]
+        )
+        assert "Location" not in spec["paths"]["/api/v1/applications/{application_id}"]["get"][
+            "responses"
+        ]["200"].get("headers", {})
+        assert (
+            "Location"
+            in spec["paths"]["/api/v1/applications/{application_id}/steps/{step_id}/retry"]["post"][
+                "responses"
+            ]["202"]["headers"]
+        )
         assert client.get("/health/ready").status_code == 503
 
 

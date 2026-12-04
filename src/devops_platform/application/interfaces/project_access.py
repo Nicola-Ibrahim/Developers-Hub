@@ -5,6 +5,7 @@ from uuid import UUID
 from devops_platform.application.project_access.list_project_members.query import (
     ProjectMemberDetails,
 )
+from devops_platform.domain.value_objects.project_role import ProjectRole
 
 
 class ProjectAccessRepository(ABC):
@@ -14,7 +15,13 @@ class ProjectAccessRepository(ABC):
     ) -> None: ...
     @abstractmethod
     async def set_membership(
-        self, *, actor_id: UUID, user_id: UUID, project_id: UUID, role: str | None, now: datetime
+        self,
+        *,
+        actor_id: UUID,
+        user_id: UUID,
+        project_id: UUID,
+        role: ProjectRole | None,
+        now: datetime,
     ) -> None: ...
     @abstractmethod
     async def list_project_members(

@@ -3,12 +3,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.software_delivery.shared.models import (
     ApplicationDetails,
     WorkloadStatus,
 )
-from devops_platform.domain.value_objects.access_context import AccessContext
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ReadApplications(BaseModel, Query[tuple[ApplicationDetails, ...]]):

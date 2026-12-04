@@ -3,9 +3,10 @@ from devops_platform.application.resource_management.get_resource.query import R
 from devops_platform.application.resource_management.read_models import ResourceDetails
 from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import resource_not_found
+from shared.mediator import QueryHandler
 
 
-class ReadResourceHandler:
+class ReadResourceHandler(QueryHandler[ReadResource]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

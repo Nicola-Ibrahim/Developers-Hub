@@ -65,8 +65,8 @@ from shared.authorization.interfaces import (
     AuthorizationUnavailable,
 )
 from shared.authorization.models import AuthorizationRequest
-from shared.dispatch import Command, Mediator, Query, UnsupportedMessage
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.mediator import Command, Mediator, Query, UnsupportedMessage
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")

@@ -5,9 +5,10 @@ from devops_platform.application.interfaces.resources import (
 from devops_platform.application.resource_management.read_activity.query import (
     ReadResourceActivity,
 )
+from shared.mediator import QueryHandler
 
 
-class ListResourceActivityQueryHandler:
+class ListResourceActivityQueryHandler(QueryHandler[ReadResourceActivity]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

@@ -2,9 +2,10 @@ from datetime import UTC, datetime
 
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
+from shared.mediator import CommandHandler
 
 
-class RevokePersonalTokenHandler:
+class RevokePersonalTokenHandler(CommandHandler[RevokePersonalTokenCommand]):
     def __init__(self, tokens: ApiTokenRepository) -> None:
         self.tokens = tokens
 

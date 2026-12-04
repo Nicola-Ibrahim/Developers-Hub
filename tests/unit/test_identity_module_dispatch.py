@@ -50,8 +50,8 @@ from shared.authorization.interfaces import (
     AuthorizationUnavailable,
 )
 from shared.authorization.models import AuthorizationDecision
-from shared.dispatch import HandlerRegistry, RegistrationError, UnsupportedMessage
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
+from shared.mediator import HandlerRegistry, RegistrationError, UnsupportedMessage
 
 
 def test_identity_messages_have_explicit_complete_registrations() -> None:

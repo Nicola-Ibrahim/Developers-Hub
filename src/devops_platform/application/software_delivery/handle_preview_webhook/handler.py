@@ -12,10 +12,14 @@ from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.handle_preview_webhook.command import (
     ProcessGithubPreviewWebhook,
 )
+from devops_platform.application.software_delivery.handle_preview_webhook.parser import (
+    GithubPreviewWebhookParser,
+)
 from devops_platform.application.software_delivery.shared.models import WebhookResult
+from shared.mediator import CommandHandler
 
 
-class ProcessGithubPreviewWebhookHandler:
+class ProcessGithubPreviewWebhookHandler(CommandHandler[ProcessGithubPreviewWebhook]):
     def __init__(
         self,
         repository: PreviewWebhookRepository,
@@ -35,12 +39,14 @@ class ProcessGithubPreviewWebhookHandler:
     def verify_signature(
         self, command: ProcessGithubPreviewWebhook
     ) -> tuple[dict[str, object], str]:
-        delivery_id, _ = command.require_headers()
+        delivery_id, _ = GithubPreviewWebhookParser.require_headers(
+            command.delivery_id, command.event
+        )
         if self.webhook_verifier is None or self.allowed_repository_owner is None:
             raise PlatformRequestError(
                 "webhooks_disabled", "GitHub preview events are not configured", 503
             )
-        command.validate_envelope(delivery_id)
+        GithubPreviewWebhookParser.validate_envelope(command.raw_body, delivery_id)
         try:
             return self.webhook_verifier.verify(command.raw_body, command.signature)
         except ApplicationDeliveryFailure as error:
@@ -61,17 +67,19 @@ class ProcessGithubPreviewWebhookHandler:
         verified: tuple[dict[str, object], str],
     ) -> WebhookResult:
         payload, payload_hash = verified
-        delivery_id, event = command.require_headers()
+        delivery_id, event = GithubPreviewWebhookParser.require_headers(
+            command.delivery_id, command.event
+        )
         allowed_repository_owner = self.allowed_repository_owner
         if allowed_repository_owner is None:
             raise PlatformRequestError(
                 "webhooks_disabled", "GitHub preview events are not configured", 503
             )
-        action, repository, pull_request = command.read_event(payload)
+        action, repository, pull_request = GithubPreviewWebhookParser.read_event(event, payload)
         owner, _ = repository.split("/", 1)
         if owner.casefold() != allowed_repository_owner.casefold():
             raise PlatformRequestError("webhook_forbidden", "Repository is not approved", 403)
-        number = command.read_number(pull_request)
+        number = GithubPreviewWebhookParser.read_number(pull_request)
         recorded = await self.repository.record_webhook(
             delivery_id=delivery_id,
             payload_hash=payload_hash,
@@ -91,12 +99,12 @@ class ProcessGithubPreviewWebhookHandler:
         registered = await self.repository.find_registered_repository(repository.casefold())
         if registered is None:
             return WebhookResult(False, False, None, reason="repository_not_registered")
-        head = command.read_preview_head(pull_request, repository)
+        head = GithubPreviewWebhookParser.read_preview_head(pull_request, repository)
         if isinstance(head, WebhookResult):
             return head
         if self.preview_owner_id is None:
             return WebhookResult(False, False, None, reason="preview_owner_not_configured")
-        source = command.read_preview_source(head, pull_request)
+        source = GithubPreviewWebhookParser.read_preview_source(head, pull_request)
         if isinstance(source, WebhookResult):
             return source
         head_sha, branch, image_digest = source

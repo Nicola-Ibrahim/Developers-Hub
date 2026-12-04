@@ -1,9 +1,10 @@
 from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import SecurityActivity
+from shared.mediator import QueryHandler
 
 
-class SecurityHistoryHandler:
+class SecurityHistoryHandler(QueryHandler[SecurityHistoryQuery]):
     def __init__(self, users: UserRepository) -> None:
         self.users = users
 

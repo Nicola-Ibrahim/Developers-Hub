@@ -8,15 +8,21 @@ from identity.application.accounts.change_password.command import ChangePassword
 from identity.application.interfaces.dispatch import ActionPrecondition
 from identity.application.interfaces.identity_transactions import IdentityTransaction
 from identity.application.interfaces.security import PasswordHasher
+from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import AccountCredentials
 from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.value_objects.credential_version import CredentialVersion
+from identity.domain.value_objects.password import Password
+from identity.domain.value_objects.user_name import UserName
+from shared.mediator import CommandHandler
 
 
 @dataclass(frozen=True)
 class PreparedPasswordChange:
-    credential_version: int
+    user: User
+    expected_version: int
     encoded_password: str = field(repr=False)
 
 
@@ -31,14 +37,22 @@ async def verify_password_change(
         account.password_hash,
     ):
         raise SessionAuthenticationRejected()
-    command.validate_new_password()
+    password = Password(command.new_password)
+    user = User(
+        account.user_id,
+        UserName(account.user_name),
+        CredentialVersion(account.credential_version),
+        account.active,
+    )
+    updated_user = user.change_credentials(password)
     return PreparedPasswordChange(
+        updated_user,
         account.credential_version,
-        await asyncio.to_thread(passwords.hash, command.new_password),
+        await asyncio.to_thread(passwords.hash, password.value),
     )
 
 
-class ChangePasswordHandler:
+class ChangePasswordHandler(CommandHandler[ChangePasswordCommand]):
     def __init__(
         self,
         transaction: IdentityTransaction,
@@ -66,8 +80,8 @@ class ChangePasswordHandler:
             if current.user_id != command.actor_id:
                 raise SessionAuthenticationRejected()
             if not await users.change_password(
-                user_id=command.actor_id,
-                expected_version=prepared.credential_version,
+                account=prepared.user,
+                expected_version=prepared.expected_version,
                 password_hash=prepared.encoded_password,
                 now=now,
             ):

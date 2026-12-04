@@ -158,7 +158,9 @@ class ResourceRepository(ABC):
     ) -> ResourceSnapshot: ...
 
     @abstractmethod
-    async def delete(self, *, access: AccessContext, resource_id: UUID) -> UUID: ...
+    async def delete(
+        self, *, access: AccessContext, resource_id: UUID
+    ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
     async def connection(

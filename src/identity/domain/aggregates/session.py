@@ -1,7 +1,7 @@
 """Session entity without raw session or CSRF secrets."""
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from identity.domain.value_objects.session_expiry import SessionExpiry
@@ -30,5 +30,4 @@ class Session:
             and self.credential_version == credential_version
             and now < self.expiry.idle_at
             and now < self.expiry.absolute_at
-            and now - self.last_seen_at < timedelta(minutes=30)
         )

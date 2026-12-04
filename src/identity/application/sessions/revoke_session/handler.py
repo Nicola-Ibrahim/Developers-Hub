@@ -2,9 +2,10 @@ from datetime import UTC, datetime
 
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.domain.interfaces.session_repository import SessionRepository
+from shared.mediator import CommandHandler
 
 
-class RevokeSessionHandler:
+class RevokeSessionHandler(CommandHandler[RevokeSessionCommand]):
     def __init__(
         self,
         sessions: SessionRepository,

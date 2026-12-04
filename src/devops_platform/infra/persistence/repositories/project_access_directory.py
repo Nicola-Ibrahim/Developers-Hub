@@ -9,7 +9,7 @@ from devops_platform.domain.interfaces.project_access_directory import (
     ProjectAccessReferences,
 )
 from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable
+from shared.db.unit_of_work import DatabaseUnavailable
 
 
 class SQLAlchemyProjectAccessDirectory(ProjectAccessDirectory):

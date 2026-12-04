@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from identity.domain.records import SessionPrincipal
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class SelectActiveProjectCommand(BaseModel, Command[SessionPrincipal]):

@@ -10,14 +10,18 @@ from identity.application.authentication.login.result import LoginResult
 from identity.application.interfaces.identity_transactions import IdentityTransaction
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
+from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import AccountCredentials, SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.session_expiry import SessionExpiry
+from identity.domain.value_objects.user_name import UserName
+from shared.mediator import CommandHandler
 
 
-class LoginHandler:
+class LoginHandler(CommandHandler[LoginCommand]):
     def __init__(
         self,
         transaction: IdentityTransaction,
@@ -33,7 +37,7 @@ class LoginHandler:
         self.session_token_issuer = session_token_issuer
 
     async def execute(self, command: LoginCommand) -> LoginResult:
-        name = command.user_name
+        name = UserName(command.user_name).value
 
         async def read_account(
             users: UserRepository, _sessions: SessionRepository
@@ -46,7 +50,15 @@ class LoginHandler:
             command.password,
             account.password_hash if account is not None else None,
         )
-        accepted = bool(account is not None and account.active and password_matches)
+        accepted = False
+        if account is not None:
+            user = User(
+                account.user_id,
+                UserName(account.user_name),
+                CredentialVersion(account.credential_version),
+                account.active,
+            )
+            accepted = user.accepts_credentials(password_matches=password_matches)
         replacement_hash = None
         if account is not None and accepted and self.passwords.needs_rehash(account.password_hash):
             replacement_hash = await asyncio.to_thread(self.passwords.hash, command.password)

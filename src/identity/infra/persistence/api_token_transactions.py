@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from identity.application.interfaces.token_operations import ApiTokenTransaction
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 
 T = TypeVar("T")
 

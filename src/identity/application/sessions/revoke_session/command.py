@@ -2,7 +2,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class RevokeSessionCommand(BaseModel, Command[bool]):

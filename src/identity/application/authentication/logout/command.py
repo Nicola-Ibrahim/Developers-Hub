@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field
 
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class LogoutCommand(BaseModel, Command[None]):

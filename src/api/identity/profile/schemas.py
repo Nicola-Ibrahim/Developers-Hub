@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, field_validator
+from pydantic import AwareDatetime, Field
 
 from api.core.schemas import Contract
 
@@ -13,13 +13,6 @@ class ProfileResponse(Contract):
 
 class UpdateProfileRequest(Contract):
     display_name: str | None = Field(max_length=100)
-
-    @field_validator("display_name")
-    @classmethod
-    def validate_display_name(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("Display name cannot be blank")
-        return value
 
 
 class SecurityActivityResponse(Contract):

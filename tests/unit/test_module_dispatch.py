@@ -5,7 +5,8 @@ import asyncio
 import pytest
 from dishka import Provider, Scope, make_async_container
 
-from shared.dispatch import (
+from shared.infra.dispatch import register_handlers
+from shared.mediator import (
     Command,
     HandlerRegistry,
     Mediator,
@@ -13,7 +14,6 @@ from shared.dispatch import (
     RegistrationError,
     UnsupportedMessage,
 )
-from shared.infra.dispatch import register_handlers
 
 
 class ChangeName(Command[str]):

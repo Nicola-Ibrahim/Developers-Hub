@@ -17,7 +17,6 @@ from api.core.pagination import (
     parse_cursor_timestamp,
 )
 from api.platform.application_delivery.schemas import (
-    ApplicationAccepted,
     ApplicationCreate,
     ApplicationDetail,
     ApplicationPage,
@@ -31,6 +30,7 @@ from api.platform.application_delivery.schemas import (
     TemplateView,
     WebhookResponse,
 )
+from api.platform.resources.schemas import AcceptedWork
 from devops_platform.application.applications.create_application.command import (
     ApplicationRegistration,
     CreateApplication,
@@ -112,9 +112,12 @@ async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[Templat
 
 @router.post(
     "/projects/{project_id}/applications",
-    response_model=ApplicationAccepted,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["applications"],
 )
 @inject
@@ -125,7 +128,7 @@ async def create_application(
     access: ProjectAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
-) -> ApplicationAccepted:
+) -> AcceptedWork:
     message = CreateApplication(
         access=access,
         request=ApplicationRegistration(**body.model_dump()),
@@ -134,8 +137,11 @@ async def create_application(
     )
     result = await module.execute(message)
     accepted = result.on_match(
-        lambda value: ApplicationAccepted(
-            application=_application(value[0]),
+        lambda value: AcceptedWork(
+            work_id=value[0].id,
+            work_type="application",
+            application_id=value[0].id,
+            status=value[0].status,
             replayed=value[1],
             status_url=str(request.app.url_path_for("application", application_id=value[0].id)),
         ),
@@ -147,9 +153,12 @@ async def create_application(
 
 @router.post(
     "/projects/{project_id}/applications/local-preview",
-    response_model=ApplicationAccepted,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["applications"],
 )
 @inject
@@ -160,7 +169,7 @@ async def create_local_preview(
     access: ProjectAccess,
     module: FromDishka[DeveloperPlatformModule],
     idempotency_key: IdempotencyKey,
-) -> ApplicationAccepted:
+) -> AcceptedWork:
     message = CreateLocalPreview(
         access=access,
         request=LocalPreviewRegistration(**body.model_dump()),
@@ -169,8 +178,11 @@ async def create_local_preview(
     )
     result = await module.execute(message)
     accepted = result.on_match(
-        lambda value: ApplicationAccepted(
-            application=_application(value[0]),
+        lambda value: AcceptedWork(
+            work_id=value[0].id,
+            work_type="application",
+            application_id=value[0].id,
+            status=value[0].status,
             replayed=value[1],
             status_url=str(request.app.url_path_for("application", application_id=value[0].id)),
         ),
@@ -236,9 +248,12 @@ async def application(
 
 @router.post(
     "/applications/{application_id}/resources",
-    response_model=DeliveryStepView,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["applications"],
 )
 @inject
@@ -250,7 +265,7 @@ async def attach_resource(
     idempotency_key: IdempotencyKey,
     request: Request,
     response: Response,
-) -> DeliveryStepView:
+) -> AcceptedWork:
     message = AttachDatabase(
         access=access,
         application_id=application_id,
@@ -260,17 +275,26 @@ async def attach_resource(
     )
     result = await module.execute(message)
     step = result.on_match(lambda value: _step(value), raise_application_error)
-    response.headers["Location"] = str(
-        request.app.url_path_for("application", application_id=application_id)
+    status_url = str(request.app.url_path_for("application", application_id=application_id))
+    response.headers["Location"] = status_url
+    return AcceptedWork(
+        work_id=step.id,
+        work_type="delivery_step",
+        application_id=application_id,
+        step_id=step.id,
+        status=step.status,
+        status_url=status_url,
     )
-    return step
 
 
 @router.post(
     "/applications/{application_id}/deployments",
-    response_model=DeploymentView,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["deployments"],
 )
 @inject
@@ -282,7 +306,7 @@ async def deploy(
     idempotency_key: IdempotencyKey,
     response: Response,
     request: Request,
-) -> DeploymentView:
+) -> AcceptedWork:
     message = DeployApplication(
         access=access,
         application_id=application_id,
@@ -294,8 +318,14 @@ async def deploy(
     deployment = result.on_match(lambda value: _deployment(value), raise_application_error)
     status_url = str(request.app.url_path_for("deployment_history", application_id=application_id))
     response.headers["Location"] = status_url
-    deployment.status_url = status_url
-    return deployment
+    return AcceptedWork(
+        work_id=deployment.id,
+        work_type="deployment",
+        application_id=application_id,
+        deployment_id=deployment.id,
+        status=deployment.status,
+        status_url=status_url,
+    )
 
 
 @router.get(
@@ -332,9 +362,12 @@ async def deployment_history(
 
 @router.post(
     "/applications/{application_id}/steps/{step_id}/retry",
-    response_model=DeliveryStepView,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["applications"],
 )
 @inject
@@ -345,7 +378,7 @@ async def retry_step(
     module: FromDishka[DeveloperPlatformModule],
     response: Response,
     request: Request,
-) -> DeliveryStepView:
+) -> AcceptedWork:
     message = RetryDeliveryStep(
         access=access, application_id=application_id, step_id=step_id, now=datetime.now(UTC)
     )
@@ -354,7 +387,14 @@ async def retry_step(
     response.headers["Location"] = str(
         request.app.url_path_for("application", application_id=application_id)
     )
-    return step
+    return AcceptedWork(
+        work_id=step.id,
+        work_type="delivery_step",
+        application_id=application_id,
+        step_id=step.id,
+        status=step.status,
+        status_url=response.headers["Location"],
+    )
 
 
 @router.post(

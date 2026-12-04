@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from api.platform.application_delivery.schemas import LocalPreviewCreate
+from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.application.software_delivery.attach_database.command import (
     ResourceAttachmentSpec,
@@ -28,7 +29,6 @@ from devops_platform.application.software_delivery.deploy_application.handler im
     DeployApplicationHandler,
 )
 from devops_platform.domain.errors import DomainError
-from devops_platform.domain.value_objects.access_context import AccessContext
 from devops_platform.domain.value_objects.image_digest import ImageDigest
 from devops_platform.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
@@ -89,11 +89,15 @@ def test_local_preview_command_validates_name_and_handler_persists_replay_identi
     assert result[2] == "preview-key"
     assert not replayed
     with pytest.raises(PlatformRequestError) as error:
-        CreateLocalPreview(
-            access=access,
-            request=LocalPreviewRegistration("Bad Name", uuid4(), 600),
-            idempotency_key="another-key",
-            now=datetime(2026, 1, 1, tzinfo=UTC),
+        asyncio.run(
+            handler.execute(
+                CreateLocalPreview(
+                    access=access,
+                    request=LocalPreviewRegistration("Bad Name", uuid4(), 600),
+                    idempotency_key="another-key",
+                    now=datetime(2026, 1, 1, tzinfo=UTC),
+                )
+            )
         )
     assert error.value.code == "invalid_workload_name"
 
@@ -124,12 +128,16 @@ def test_bare_image_id_is_local_only_and_requires_exact_approval() -> None:
     )
     assert asyncio.run(handler.execute(local))[2] == local.request
     with pytest.raises(PlatformRequestError) as error:
-        DeployApplication(
-            access=access,
-            application_id=uuid4(),
-            request=DeploymentSpec(digest, "remote"),
-            idempotency_key="remote-key",
-            now=datetime.now(UTC),
+        asyncio.run(
+            handler.execute(
+                DeployApplication(
+                    access=access,
+                    application_id=uuid4(),
+                    request=DeploymentSpec(digest, "remote"),
+                    idempotency_key="remote-key",
+                    now=datetime.now(UTC),
+                )
+            )
         )
     assert error.value.code == "immutable_image_required"
 

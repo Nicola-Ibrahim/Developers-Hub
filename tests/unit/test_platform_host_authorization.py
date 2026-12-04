@@ -13,13 +13,12 @@ from devops_platform.application.resource_management.get_resource.handler import
 from devops_platform.application.resource_management.get_resource.query import (
     ReadResource,
 )
-from devops_platform.application.shared.dto import BrowserTargetAccess
+from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.application.shared.errors import CatalogForbidden
 from devops_platform.authorization import ALL_SCOPES
-from devops_platform.domain.value_objects.access_context import AccessContext
 from devops_platform.infra.module import DeveloperPlatformModule
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 
 class Authorizer:

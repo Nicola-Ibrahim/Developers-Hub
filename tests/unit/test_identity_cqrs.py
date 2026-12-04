@@ -49,8 +49,8 @@ class Passwords:
 
 def test_create_internal_user_handler_builds_normalized_domain_name() -> None:
     class Repository:
-        async def create_user(self, user_name, password_hash, actor_id, now):
-            self.values = (user_name, password_hash, actor_id, now)
+        async def create_user(self, user, password_hash, actor_id, now):
+            self.values = (user.user_name.value, password_hash, actor_id, now)
             return uuid4()
 
     repository = Repository()

@@ -50,8 +50,8 @@ from devops_platform.infra.persistence.repositories.project_registration import 
 )
 from devops_platform.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.dispatch import register_handlers
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
 
 

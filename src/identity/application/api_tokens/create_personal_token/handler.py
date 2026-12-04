@@ -2,12 +2,16 @@ from datetime import UTC, datetime, timedelta
 
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
+from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenAuditEvent, PersonalApiToken
+from identity.domain.value_objects.personal_token_name import PersonalTokenName
+from identity.domain.value_objects.token_lifetime import TokenLifetime
 from identity.domain.value_objects.token_scopes import TokenScopes
+from shared.mediator import CommandHandler
 
 
-class CreatePersonalTokenHandler:
+class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
     def __init__(
         self,
         tokens: ApiTokenRepository,
@@ -20,17 +24,21 @@ class CreatePersonalTokenHandler:
         self.allowed_scopes = allowed_scopes
 
     async def execute(self, command: CreatePersonalTokenCommand) -> tuple[PersonalApiToken, str]:
-        project_id = command.require_project_id()
+        project_id = command.project_id
+        if project_id is None:
+            raise IdentityValidationError("Select a project before creating a token")
+        name = PersonalTokenName(command.name).value
+        lifetime = TokenLifetime(command.hours)
         scopes = TokenScopes.select(
             command.scopes, allowed=self.allowed_scopes, defaults=self.allowed_scopes
         ).values
         now = datetime.now(UTC)
-        expires_at = now + timedelta(hours=command.hours)
+        expires_at = now + timedelta(hours=lifetime.hours)
         secret = self.generator.generate()
         token_id = await self.tokens.create_personal_token(
             user_id=command.actor_id,
             project_id=project_id,
-            name=command.name,
+            name=name,
             digest=self.hasher.digest(secret),
             scopes=scopes,
             created_at=now,
@@ -40,5 +48,5 @@ class CreatePersonalTokenHandler:
             ApiTokenAuditEvent(command.actor_id, project_id, "token_issued", "succeeded", token_id)
         )
         return PersonalApiToken(
-            token_id, command.name, project_id, scopes, expires_at, None, created_at=now
+            token_id, name, project_id, scopes, expires_at, None, created_at=now
         ), secret

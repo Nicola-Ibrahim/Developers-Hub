@@ -16,8 +16,8 @@ from identity.infra.di.providers import IdentityTokenScopePolicy
 from identity.infra.module import IDENTITY_HANDLER_REGISTRY, IDENTITY_REQUEST_MESSAGES
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.dispatch import register_handlers
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
 
 
 class IdentityActionProvider(Provider):

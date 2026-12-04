@@ -35,6 +35,21 @@ class BrowserPrincipalResponse(BaseModel):
     memberships: list[BrowserMembershipResponse]
 
 
+class BrowserPrincipalIdentityResponse(BaseModel):
+    user_id: UUID
+    user_name: str
+    session_id: UUID
+    project_id: UUID | None
+    project_name: str | None
+    role: str | None
+    scopes: list[str]
+    memberships: list[BrowserMembershipResponse]
+
+
+class BrowserIdentityResponse(BaseModel):
+    principal: BrowserPrincipalIdentityResponse
+
+
 class BrowserSessionResponse(BaseModel):
     csrf_token: str = Field(repr=False)
     principal: BrowserPrincipalResponse

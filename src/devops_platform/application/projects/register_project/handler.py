@@ -3,8 +3,8 @@
 from uuid import UUID
 
 from devops_platform.application.interfaces.projects import ProjectRegistrationRepository
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
 from devops_platform.application.projects.result import ProjectRegistrationDetails
+from devops_platform.domain.value_objects.project_registration import ProjectRegistration
 
 
 class RegisterProjectHandler:
@@ -12,6 +12,6 @@ class RegisterProjectHandler:
         self.repository = repository
 
     async def execute(
-        self, command: RegisterProjectCommand, project_id: UUID, team_id: UUID
+        self, registration: ProjectRegistration, project_id: UUID, team_id: UUID
     ) -> ProjectRegistrationDetails:
-        return await self.repository.register_project(command, project_id, team_id)
+        return await self.repository.register_project(registration, project_id, team_id)

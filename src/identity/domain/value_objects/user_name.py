@@ -12,11 +12,10 @@ _USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 class UserName:
     value: str
 
-    @classmethod
-    def parse(cls, value: str) -> "UserName":
-        normalized = value.strip().lower()
+    def __post_init__(self) -> None:
+        normalized = self.value.strip().lower()
         if not _USER_NAME.fullmatch(normalized):
             raise IdentityValidationError(
                 "User name must use letters, numbers, dots, underscores or hyphens"
             )
-        return cls(normalized)
+        object.__setattr__(self, "value", normalized)

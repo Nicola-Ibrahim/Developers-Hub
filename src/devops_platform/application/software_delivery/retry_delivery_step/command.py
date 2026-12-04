@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
 from devops_platform.application.software_delivery.shared.models import DeliveryStepDetails
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class RetryDeliveryStep(BaseModel, Command[DeliveryStepDetails]):

@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 @dataclass(frozen=True)

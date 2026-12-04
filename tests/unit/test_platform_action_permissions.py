@@ -10,9 +10,9 @@ from devops_platform.application.projects.list_projects.query import ReadProject
 from devops_platform.application.resource_management.read_connection.query import (
     ReadDatabaseConnection,
 )
+from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.shared.errors import CatalogForbidden
 from devops_platform.authorization import ALL_SCOPES, authorization_facts
-from devops_platform.domain.value_objects.access_context import AccessContext
 from shared.authorization.dispatch import operation_id, require_authorized
 from shared.authorization.models import AuthorizationDecision
 

@@ -87,37 +87,40 @@ async def operation_events(
     progress_reader: FromDishka[OperationProgressReader],
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
-    await resolve_target_access(credentials, identity)
+    initial_access = await resolve_target_access(credentials, identity)
+    initial = await progress_reader.read(initial_access, operation_id)
+    initial.on_match(lambda value: value, raise_application_error)
 
     async def stream() -> AsyncIterator[str]:
         previous_revision = last_event_id
         deadline = asyncio.get_running_loop().time() + _MAX_STREAM_SECONDS
 
-        while asyncio.get_running_loop().time() < deadline:
-            if await request.is_disconnected():
-                return
+        async with progress_reader.subscribe(operation_id) as subscription:
+            while asyncio.get_running_loop().time() < deadline:
+                if await request.is_disconnected():
+                    return
 
-            access = await resolve_target_access(credentials, identity)
-            result = await progress_reader.read(access, operation_id)
-            details = result.on_match(lambda value: value, raise_application_error)
-            snapshot = OperationView.model_validate(asdict(details))
-            payload = snapshot.model_dump(mode="json")
-            revision = _snapshot_revision(payload)
+                access = await resolve_target_access(credentials, identity)
+                result = await progress_reader.read(access, operation_id)
+                details = result.on_match(lambda value: value, raise_application_error)
+                snapshot = OperationView.model_validate(asdict(details))
+                payload = snapshot.model_dump(mode="json")
+                revision = _snapshot_revision(payload)
 
-            if revision != previous_revision:
-                event_name = (
-                    "operation.terminal"
-                    if snapshot.status in _TERMINAL_OPERATION_STATUSES
-                    else "operation.snapshot"
-                )
-                yield _sse_event(event_name, revision, payload)
-                previous_revision = revision
+                if revision != previous_revision:
+                    event_name = (
+                        "operation.terminal"
+                        if snapshot.status in _TERMINAL_OPERATION_STATUSES
+                        else "operation.snapshot"
+                    )
+                    yield _sse_event(event_name, revision, payload)
+                    previous_revision = revision
 
-            if snapshot.status in _TERMINAL_OPERATION_STATUSES:
-                return
+                if snapshot.status in _TERMINAL_OPERATION_STATUSES:
+                    return
 
-            yield ": keep-alive\n\n"
-            await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+                yield ": keep-alive\n\n"
+                await subscription.wait(_POLL_INTERVAL_SECONDS)
 
         yield _sse_event(
             "stream.timeout",

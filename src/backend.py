@@ -30,8 +30,8 @@ from identity.infra.persistence.models.user import InternalUserRow
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
 from identity.infra.persistence.repositories.sessions import identity_repositories_for_session
 from shared.authorization.credentials import RequestCredentials
+from shared.db.providers import DatabaseProvider, ExternalDatabase
 from shared.infra.authorization.provider import AuthorizationProvider
-from shared.infra.providers import DatabaseProvider, ExternalDatabase
 from shared.infra.settings import Settings
 
 

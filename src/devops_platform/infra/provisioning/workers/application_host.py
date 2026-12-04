@@ -29,7 +29,7 @@ from devops_platform.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
 )
 from shared.authorization.interfaces import AuthorizationUnavailable
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 
 T = TypeVar("T")
 R = TypeVar("R")

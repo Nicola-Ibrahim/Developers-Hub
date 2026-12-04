@@ -24,7 +24,7 @@ from identity.application.interfaces.dispatch import IdentityModule
 from identity.contracts import AuthenticatedPrincipal
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.settings import Settings
 from shared.result import Result
 

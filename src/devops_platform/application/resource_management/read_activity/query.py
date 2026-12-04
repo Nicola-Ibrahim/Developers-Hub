@@ -4,8 +4,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from devops_platform.application.interfaces.resources import ResourceActivity
-from devops_platform.domain.value_objects.access_context import AccessContext
-from shared.dispatch import Query
+from devops_platform.application.shared.dto import AccessContext
+from shared.mediator import Query
 
 
 class ReadResourceActivity(BaseModel, Query[tuple[ResourceActivity, ...]]):

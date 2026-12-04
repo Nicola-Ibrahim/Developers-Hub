@@ -110,7 +110,7 @@ def violation(module, target):
             "shared.application.interfaces.readiness.ReadinessProbe",
         }:
             return False
-        if target == "shared.dispatch" or target.startswith("shared.dispatch."):
+        if target == "shared.mediator" or target.startswith("shared.mediator."):
             return False  # Pure cross-context message/handler contract.
         if target == "shared.result" or target.startswith("shared.result."):
             return layer_parts == ["domain"]
@@ -137,7 +137,7 @@ def violation(module, target):
             }:
                 return True
             if other == "shared":
-                return len(target_parts) > 1 and target_parts[1] != "infra"
+                return len(target_parts) > 1 and target_parts[1] not in {"infra", "db"}
             return False
         return False
     if root == "shared":
@@ -153,7 +153,7 @@ def violation(module, target):
             "shared.application.interfaces.readiness.ReadinessProbe",
         }:
             return False
-        if target == "shared.dispatch" or target.startswith("shared.dispatch."):
+        if target == "shared.mediator" or target.startswith("shared.mediator."):
             return False
         if target == "shared.result" or target.startswith("shared.result."):
             return False
@@ -275,7 +275,7 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
     [
         ("identity.application.flow", "from ..infra import tokens", True),
         ("identity.application.flow", "from ..domain import credentials", False),
-        ("identity.application.flow", "from shared.dispatch import Command", False),
+        ("identity.application.flow", "from shared.mediator import Command", False),
         ("identity.application.flow", "from pydantic import BaseModel", False),
         ("identity.domain.model", "from pydantic import BaseModel", True),
         ("devops_platform.application.flow", "from identity import contracts", True),
@@ -348,9 +348,13 @@ def test_public_openapi_matches_versioned_ledger_contract():
 
 
 def test_initial_migration_is_explicit_snapshot():
-    source = (BACKEND / "migrations/versions/0001_initial_schema.py").read_text()
+    migration_paths = tuple((BACKEND / "migrations/versions").glob("*.py"))
+    assert len(migration_paths) == 1
+    source = migration_paths[0].read_text()
+    assert "down_revision: str | Sequence[str] | None = None" in source
     assert source.count("op.create_table(") == 25
     assert "op.drop_table(" in source
+    assert "CREATE TRIGGER operations_state_changed" in source
     assert "create_all(" not in source
     assert "drop_all(" not in source
     assert "registered_metadata" not in source

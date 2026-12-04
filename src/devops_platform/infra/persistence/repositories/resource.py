@@ -1,6 +1,7 @@
 """Aggregate persistence for resource requests and lifecycle transitions."""
 
 from datetime import UTC, datetime, timedelta
+from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, tuple_
@@ -24,13 +25,13 @@ from devops_platform.application.shared.errors import (
     resource_not_found,
 )
 from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
-from devops_platform.domain.entities.operation import AcceptedResourceRequest
+from devops_platform.domain.entities.operation import (
+    AcceptedResourceRequest,
+    OperationStatus,
+)
 from devops_platform.domain.entities.resource import TemporaryResource
 from devops_platform.domain.errors import DomainError
-from devops_platform.domain.services.resource_admission import (
-    CapacitySnapshot,
-    ResourceAdmissionPolicy,
-)
+from devops_platform.domain.value_objects.capacity import Capacity
 from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
 from devops_platform.domain.value_objects.lease import ResourceLease
 from devops_platform.domain.value_objects.resource_name import ResourceName
@@ -128,7 +129,14 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     "Idempotency key was already used for a different request",
                     409,
                 )
-            return AcceptedResourceRequest(prior.resource_id, prior.operation_id)
+            operation = await self._session.get(Operation, prior.operation_id)
+            if operation is None:
+                raise resource_not_found()
+            return AcceptedResourceRequest(
+                prior.resource_id,
+                prior.operation_id,
+                cast(OperationStatus, operation.status),
+            )
         except PlatformRequestError:
             raise
         except SQLAlchemyError as exc:
@@ -191,7 +199,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             failure_code=resource.failure_code,
         )
 
-    async def delete(self, *, access: AccessContext, resource_id: UUID) -> UUID:
+    async def delete(self, *, access: AccessContext, resource_id: UUID) -> AcceptedResourceRequest:
         resource = await self._session.scalar(
             select(Resource)
             .where(Resource.id == resource_id, Resource.project_id == access.project_id)
@@ -206,7 +214,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         _apply_lifecycle(resource, lifecycle)
         resource.deletion_reason = "requested"
         operation = await self.mark_for_deletion(resource, "requested", access.user_id, now)
-        return operation.id
+        return AcceptedResourceRequest(
+            resource.id, operation.id, cast(OperationStatus, operation.status)
+        )
 
     async def mark_for_deletion(
         self, resource: Resource, reason: str, actor_id: UUID | None, now: datetime
@@ -474,7 +484,14 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                         "Idempotency key was already used for a different request",
                         409,
                     )
-                return AcceptedResourceRequest(prior.resource_id, prior.operation_id)
+                operation = await self._session.get(Operation, prior.operation_id)
+                if operation is None:
+                    raise resource_not_found()
+                return AcceptedResourceRequest(
+                    prior.resource_id,
+                    prior.operation_id,
+                    cast(OperationStatus, operation.status),
+                )
 
             usage: dict[tuple[str, str], tuple[int, int, int, int]] = {}
             for scope, scope_id in quota_keys:
@@ -497,7 +514,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     )
                 ).one()
                 usage[(scope, scope_id)] = (totals[0], totals[1], totals[2], totals[3])
-            requested = CapacitySnapshot(
+            requested = Capacity(
                 1,
                 requested_resource.specification.cpu_millis,
                 requested_resource.specification.memory_bytes,
@@ -506,9 +523,8 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             try:
                 for budget_key in quota_keys:
                     budget = budgets[budget_key]
-                    ResourceAdmissionPolicy.require_capacity(
-                        CapacitySnapshot(*usage[budget_key]),
-                        CapacitySnapshot(
+                    Capacity(*usage[budget_key]).require_available(
+                        Capacity(
                             budget.max_resources,
                             budget.max_cpu_millis,
                             budget.max_memory_bytes,
@@ -602,7 +618,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 ]
             )
             await self._session.flush()
-            return AcceptedResourceRequest(resource_id, operation_id)
+            return AcceptedResourceRequest(resource_id, operation_id, "pending")
         except PlatformRequestError:
             raise
         except SQLAlchemyError as exc:

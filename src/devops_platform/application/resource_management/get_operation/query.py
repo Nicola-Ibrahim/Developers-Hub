@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict
 
 from devops_platform.application.resource_management.read_models import OperationDetails
 from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ReadOperation(BaseModel, Query[OperationDetails]):

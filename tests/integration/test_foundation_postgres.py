@@ -7,6 +7,7 @@ import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from conftest import migration_config
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, inspect, select, text
@@ -36,9 +37,9 @@ from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiToke
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from migrations.metadata import registered_metadata
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.persistence.audit import AuditEvent
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.settings import SCHEMA_REVISION, Settings
+from shared.infra.settings import Settings
 
 pytestmark = pytest.mark.postgres
 PEPPER = "test-only-token-pepper-" * 3
@@ -203,7 +204,9 @@ def revoke(sync_engine, token_id, config=None):
 
 def test_migrations_roundtrip_and_metadata_match(postgres_engine):
     with postgres_engine.begin() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == SCHEMA_REVISION
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
+            ScriptDirectory.from_config(migration_config(connection)).get_current_head()
+        )
         assert compare_metadata(MigrationContext.configure(connection), registered_metadata()) == []
         command.downgrade(migration_config(connection), "base")
         assert set(inspect(connection).get_table_names()) == {"alembic_version"}

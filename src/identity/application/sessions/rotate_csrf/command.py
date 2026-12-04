@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from identity.domain.records import SessionPrincipal
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class RotateCsrfCommand(BaseModel, Command[SessionPrincipal]):

@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from devops_platform.application.shared.dto import AccessContext, CatalogResult
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ReadCatalog(BaseModel, Query[CatalogResult]):

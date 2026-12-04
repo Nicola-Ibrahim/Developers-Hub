@@ -9,7 +9,7 @@ from identity.application.interfaces.identity_transactions import IdentityTransa
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from shared.infra.persistence.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 
 T = TypeVar("T")
 

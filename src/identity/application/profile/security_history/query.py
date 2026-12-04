@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from identity.domain.records import SecurityActivity
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class SecurityHistoryQuery(BaseModel, Query[tuple[SecurityActivity, ...]]):

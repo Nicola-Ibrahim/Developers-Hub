@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from identity.domain.records import AccountProfile
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ProfileQuery(BaseModel, Query[AccountProfile]):

@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from identity.domain.records import SessionPrincipal
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class AuthenticateSessionQuery(BaseModel, Query[SessionPrincipal]):

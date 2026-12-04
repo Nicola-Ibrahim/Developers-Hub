@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from identity.domain.records import PersonalApiToken
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ListPersonalTokensQuery(BaseModel, Query[tuple[PersonalApiToken, ...]]):

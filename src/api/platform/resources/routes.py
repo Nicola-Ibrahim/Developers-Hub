@@ -19,7 +19,7 @@ from api.core.pagination import (
     parse_cursor_timestamp,
 )
 from api.platform.resources.schemas import (
-    AcceptedOperation,
+    AcceptedWork,
     ActivityPage,
     ActivityView,
     ConnectionView,
@@ -51,16 +51,18 @@ from devops_platform.application.resource_management.submit_database_request.com
     DatabaseRequest,
     RequestTemporaryDatabase,
 )
-from devops_platform.domain import ResourceStatus
 
 router = APIRouter()
 
 
 @router.post(
     "/projects/{project_id}/resources",
-    response_model=AcceptedOperation,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["resources"],
 )
 @inject
@@ -74,7 +76,7 @@ async def request_database(
     idempotency_key: Annotated[
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
-) -> AcceptedOperation:
+) -> AcceptedWork:
     message = RequestTemporaryDatabase(
         access=access,
         request=DatabaseRequest(project_id=project_id, **command.model_dump()),
@@ -89,9 +91,12 @@ async def request_database(
         request.app.url_path_for("operation_events", operation_id=operation.operation_id)
     )
     response.headers["Location"] = status_url
-    return AcceptedOperation(
-        **asdict(operation),
-        status="pending",
+    return AcceptedWork(
+        work_id=operation.operation_id,
+        work_type="resource_operation",
+        resource_id=operation.resource_id,
+        operation_id=operation.operation_id,
+        status=operation.status,
         status_url=status_url,
         events_url=events_url,
     )
@@ -110,7 +115,7 @@ async def resources(
     module: FromDishka[DeveloperPlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
-    status: ResourceStatus | None = None,
+    status: str | None = None,
 ) -> ResourcePage:
     after = decode_cursor(cursor, UUID)
     message = ReadResources(
@@ -174,9 +179,12 @@ async def renew(
 
 @router.delete(
     "/resources/{resource_id}",
-    response_model=AcceptedOperation,
+    response_model=AcceptedWork,
     status_code=202,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    responses={
+        **error_responses(400, 401, 403, 404, 409, 422, 503),
+        202: {"headers": {"Location": {"schema": {"type": "string"}}}},
+    },
     tags=["resources"],
 )
 @inject
@@ -186,16 +194,20 @@ async def delete_resource(
     response: Response,
     access: TargetAccess,
     module: FromDishka[DeveloperPlatformModule],
-) -> AcceptedOperation:
+) -> AcceptedWork:
     message = DeleteDatabase(access=access, resource_id=resource_id)
     result = await module.execute(message)
     accepted = result.on_match(
-        lambda operation_id: AcceptedOperation(
-            resource_id=resource_id,
-            operation_id=operation_id,
-            status="pending",
-            status_url=str(request.app.url_path_for("operation", operation_id=operation_id)),
-            events_url=str(request.app.url_path_for("operation_events", operation_id=operation_id)),
+        lambda value: AcceptedWork(
+            work_id=value.operation_id,
+            work_type="resource_operation",
+            resource_id=value.resource_id,
+            operation_id=value.operation_id,
+            status=value.status,
+            status_url=str(request.app.url_path_for("operation", operation_id=value.operation_id)),
+            events_url=str(
+                request.app.url_path_for("operation_events", operation_id=value.operation_id)
+            ),
         ),
         raise_application_error,
     )

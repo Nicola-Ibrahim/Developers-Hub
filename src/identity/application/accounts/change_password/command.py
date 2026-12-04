@@ -2,8 +2,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from identity.domain.password_policy import validate_password
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class ChangePasswordCommand(BaseModel, Command[None]):
@@ -13,7 +12,3 @@ class ChangePasswordCommand(BaseModel, Command[None]):
     actor_name: str
     current_password: str = Field(repr=False)
     new_password: str = Field(repr=False)
-
-    def validate_new_password(self) -> None:
-        """Apply the policy after the current credential has been verified."""
-        validate_password(self.new_password)

@@ -3,9 +3,10 @@
 from devops_platform.application.applications.read_templates.query import ReadTemplates
 from devops_platform.application.interfaces.software_delivery import TemplateCatalog
 from devops_platform.application.software_delivery.shared.models import TemplateVersion
+from shared.mediator import QueryHandler
 
 
-class ReadTemplatesHandler:
+class ReadTemplatesHandler(QueryHandler[ReadTemplates]):
     def __init__(self, templates: TemplateCatalog) -> None:
         self.templates = templates
 

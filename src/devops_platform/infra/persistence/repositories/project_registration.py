@@ -7,7 +7,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_platform.application.interfaces.projects import ProjectRegistrationRepository
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
 from devops_platform.application.projects.result import (
     EnvironmentDetails,
     ProjectRegistrationDetails,
@@ -16,6 +15,7 @@ from devops_platform.application.shared.errors import (
     PlatformRequestError,
     ledger_unavailable,
 )
+from devops_platform.domain.value_objects.project_registration import ProjectRegistration
 from devops_platform.infra.persistence.models.project import (
     ProjectEnvironmentRow,
     ProjectRegistrationRow,
@@ -38,20 +38,20 @@ class SQLAlchemyProjectRegistrationRepository(ProjectRegistrationRepository):
             raise ledger_unavailable() from exc
 
     async def register_project(
-        self, command: RegisterProjectCommand, project_id: UUID, team_id: UUID
+        self, registration: ProjectRegistration, project_id: UUID, team_id: UUID
     ) -> ProjectRegistrationDetails:
         try:
             # Serialize registration by the stable identity project name, including the
             # absent-row case. The CLI has already created/validated the identity rows.
             await self._session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
-                {"name": command.name},
+                {"name": registration.name.value},
             )
             row = await self._session.get(ProjectRegistrationRow, project_id)
             if row is None:
                 by_name = await self._session.scalar(
                     select(ProjectRegistrationRow).where(
-                        ProjectRegistrationRow.name == command.name
+                        ProjectRegistrationRow.name == registration.name.value
                     )
                 )
                 if by_name is not None:
@@ -62,19 +62,19 @@ class SQLAlchemyProjectRegistrationRepository(ProjectRegistrationRepository):
                     )
                 row = ProjectRegistrationRow(
                     project_id=project_id,
-                    name=command.name,
+                    name=registration.name.value,
                     owning_team_id=team_id,
-                    owning_team_name=command.owning_team,
-                    repository=command.repository,
+                    owning_team_name=registration.owning_team.value,
+                    repository=registration.repository.value,
                     configured=True,
                 )
                 self._session.add(row)
             elif row.configured:
                 if (
-                    row.name != command.name
+                    row.name != registration.name.value
                     or row.owning_team_id != team_id
-                    or row.owning_team_name != command.owning_team
-                    or row.repository != command.repository
+                    or row.owning_team_name != registration.owning_team.value
+                    or row.repository != registration.repository.value
                 ):
                     raise PlatformRequestError(
                         "project_configuration_conflict",
@@ -88,21 +88,23 @@ class SQLAlchemyProjectRegistrationRepository(ProjectRegistrationRepository):
                         )
                     )
                 )
-                if existing_names != set(command.environments):
+                configured_names = {environment.value for environment in registration.environments}
+                if existing_names != configured_names:
                     raise PlatformRequestError(
                         "project_configuration_conflict",
                         "Project is already registered with different environments",
                         409,
                     )
             else:
-                row.name = command.name
+                row.name = registration.name.value
                 row.owning_team_id = team_id
-                row.owning_team_name = command.owning_team
-                row.repository = command.repository
+                row.owning_team_name = registration.owning_team.value
+                row.repository = registration.repository.value
                 row.configured = True
 
             await self._session.flush()
-            for name in command.environments:
+            for environment in registration.environments:
+                name = environment.value
                 existing = await self._session.scalar(
                     select(ProjectEnvironmentRow).where(
                         ProjectEnvironmentRow.project_id == project_id,

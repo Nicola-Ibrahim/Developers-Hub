@@ -7,10 +7,7 @@ from devops_platform.domain.aggregates.project_access import ProjectAccess
 from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
 from devops_platform.domain.entities.project_membership import ProjectMembership
 from devops_platform.domain.errors import DomainError, InvalidProjectRole
-from devops_platform.domain.services.resource_admission import (
-    CapacitySnapshot,
-    ResourceAdmissionPolicy,
-)
+from devops_platform.domain.value_objects.capacity import Capacity
 from devops_platform.domain.value_objects.project_role import ProjectRole
 from devops_platform.domain.value_objects.resource_name import ResourceName
 from devops_platform.domain.value_objects.resource_spec import ResourceSpec
@@ -19,28 +16,37 @@ from devops_platform.domain.value_objects.statuses import DesiredState, Resource
 
 
 def test_membership_role_change_preserves_identity_and_validates_role() -> None:
-    membership = ProjectMembership(uuid4(), uuid4(), ProjectRole.parse("developer"))
-    updated = membership.change_role("admin")
+    membership = ProjectMembership(uuid4(), uuid4(), ProjectRole("developer"))
+    updated = membership.change_role(ProjectRole("admin"))
     assert (updated.user_id, updated.project_id) == (membership.user_id, membership.project_id)
     assert updated.role.value == "admin"
     assert membership.role.value == "developer"
 
     with pytest.raises(InvalidProjectRole):
-        membership.change_role("owner")
+        ProjectRole("owner")
 
 
 def test_project_membership_change_preserves_admin_and_disallows_self_demotion() -> None:
     actor, member = uuid4(), uuid4()
     with pytest.raises(DomainError, match="retain at least one"):
         ProjectAccess(1).require_membership_change(
-            actor_id=actor, member_id=member, current_role="admin", role=None
+            actor_id=actor,
+            member_id=member,
+            current_role=ProjectRole("admin"),
+            role=None,
         )
     ProjectAccess(2).require_membership_change(
-        actor_id=actor, member_id=member, current_role="admin", role=None
+        actor_id=actor,
+        member_id=member,
+        current_role=ProjectRole("admin"),
+        role=None,
     )
     with pytest.raises(DomainError, match="Ask another"):
         ProjectAccess(2).require_membership_change(
-            actor_id=actor, member_id=actor, current_role="admin", role="developer"
+            actor_id=actor,
+            member_id=actor,
+            current_role=ProjectRole("admin"),
+            role=ProjectRole("developer"),
         )
 
 
@@ -88,8 +94,6 @@ def test_resource_renewal_is_revision_fenced_and_deletion_is_idempotent() -> Non
 
 def test_resource_admission_rejects_capacity_overrun() -> None:
     with pytest.raises(DomainError, match="quota"):
-        ResourceAdmissionPolicy.require_capacity(
-            CapacitySnapshot(2, 500, 1024, 2048),
-            CapacitySnapshot(2, 1000, 2048, 4096),
-            CapacitySnapshot(1, 100, 256, 512),
+        Capacity(2, 500, 1024, 2048).require_available(
+            Capacity(2, 1000, 2048, 4096), Capacity(1, 100, 256, 512)
         )

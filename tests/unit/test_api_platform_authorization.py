@@ -12,7 +12,7 @@ from api.platform.catalog.routes import catalog
 from devops_platform.application.shared.dto import AccessContext
 from devops_platform.infra.module import DeveloperPlatformModule
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 
 class RecordingModule:

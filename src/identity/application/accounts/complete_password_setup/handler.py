@@ -8,6 +8,7 @@ from identity.application.interfaces.identity_transactions import IdentityTransa
 from identity.application.interfaces.security import PasswordHasher, TokenHasher
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
+from identity.domain.value_objects.password import Password
 
 
 class CompletePasswordSetupHandler:
@@ -22,12 +23,16 @@ class CompletePasswordSetupHandler:
         self.hasher = hasher
 
     async def execute(self, command: CompletePasswordSetupCommand) -> bool:
-        encoded = await asyncio.to_thread(self.passwords.hash, command.new_password)
+        password = Password(command.new_password)
+        encoded = await asyncio.to_thread(self.passwords.hash, password.value)
 
         async def consume(users: UserRepository, sessions: SessionRepository) -> bool:
             now = datetime.now(UTC)
             user_id = await users.consume_password_setup(
-                digest=self.hasher.digest(command.secret), password_hash=encoded, now=now
+                digest=self.hasher.digest(command.secret),
+                password=password,
+                password_hash=encoded,
+                now=now,
             )
             if user_id is None:
                 return False

@@ -21,7 +21,11 @@ from devops_platform.application.resource_management.submit_database_request.com
 from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.shared.errors import PlatformRequestError
 from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
+from devops_platform.domain.value_objects.environment_name import EnvironmentName
 from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
+from devops_platform.domain.value_objects.project_identifier import ProjectIdentifier
+from devops_platform.domain.value_objects.project_registration import ProjectRegistration
+from devops_platform.domain.value_objects.repository_slug import RepositorySlug
 from devops_platform.domain.value_objects.resource_name import ResourceName
 from devops_platform.domain.value_objects.resource_spec import ResourceSpec
 from devops_platform.infra.persistence.models.project import (
@@ -78,8 +82,14 @@ def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
 
 async def register(database, command, project_id, team_id):
     async with AsyncSession(database) as session, session.begin():
+        registration = ProjectRegistration(
+            ProjectIdentifier(command.name),
+            ProjectIdentifier(command.owning_team),
+            RepositorySlug(command.repository),
+            tuple(EnvironmentName(name) for name in command.environments),
+        )
         return await SQLAlchemyProjectRegistrationRepository(session).register_project(
-            command, project_id, team_id
+            registration, project_id, team_id
         )
 
 

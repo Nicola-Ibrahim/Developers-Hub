@@ -142,6 +142,7 @@ def test_protected_http_reads_and_writes_use_guarded_dispatch():
         ("GET", "/api/v1/me/sessions", None),
         ("GET", "/api/v1/me/tokens", None),
         ("GET", "/api/v1/me/browser", None),
+        ("POST", "/api/v1/me/browser/csrf", None),
         ("POST", "/api/v1/auth/logout", None),
         ("POST", "/api/v1/auth/logout-all", None),
         ("POST", "/api/v1/auth/project", {"project_id": str(PROJECT)}),
@@ -164,8 +165,8 @@ def test_protected_http_reads_and_writes_use_guarded_dispatch():
                     headers={"X-CSRF-Token": "csrf", "Origin": "http://localhost:3000"},
                 )
                 assert response.status_code < 500, (method, path, response.text)
-        assert len(identity.guarded_calls) == len(cases)
-        assert len(identity.normal_calls) == len(cases)
+        assert len(identity.guarded_calls) == len(cases) - 1
+        assert len(identity.normal_calls) == len(cases) + 1
         assert all(isinstance(call, AuthenticateSessionQuery) for call in identity.normal_calls)
     finally:
         asyncio.run(container.close())
@@ -263,6 +264,29 @@ def test_login_is_available_without_authorization_provider_and_keeps_cookie_resp
         assert len(identity.commands) == 1
         assert isinstance(identity.commands[0], LoginCommand)
         assert not identity.guarded_calls
+    finally:
+        asyncio.run(container.close())
+
+
+def test_browser_identity_read_is_safe_and_csrf_rotation_is_explicit():
+    identity = Identity()
+    container = make_async_container(Bindings(identity), FastapiProvider())
+    try:
+        with TestClient(create_app(container=container)) as client:
+            client.cookies.set("devops_session", "private-session")
+            read = client.get("/api/v1/me/browser")
+            rotated = client.post(
+                "/api/v1/me/browser/csrf",
+                headers={"Origin": "http://localhost:3000"},
+            )
+
+        assert read.status_code == 200
+        assert "csrf_token" not in read.json()
+        assert "csrf_token" not in read.json()["principal"]
+        assert not any(isinstance(command, RotateCsrfCommand) for command in identity.commands)
+        assert rotated.status_code == 200
+        assert rotated.json()["csrf_token"] == "csrf"
+        assert any(isinstance(command, RotateCsrfCommand) for command in identity.guarded_calls)
     finally:
         asyncio.run(container.close())
 

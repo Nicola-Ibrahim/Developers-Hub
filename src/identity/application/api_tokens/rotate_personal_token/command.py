@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from identity.domain.records import PersonalApiToken
-from shared.dispatch import Command
+from shared.mediator import Command
 
 
 class RotatePersonalTokenCommand(BaseModel, Command[tuple[PersonalApiToken, str] | None]):

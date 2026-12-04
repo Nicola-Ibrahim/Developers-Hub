@@ -3,8 +3,8 @@
 from abc import ABC, abstractmethod
 from uuid import UUID
 
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
 from devops_platform.application.projects.result import ProjectRegistrationDetails
+from devops_platform.domain.value_objects.project_registration import ProjectRegistration
 
 
 class ProjectRegistrationRepository(ABC):
@@ -13,5 +13,5 @@ class ProjectRegistrationRepository(ABC):
 
     @abstractmethod
     async def register_project(
-        self, command: RegisterProjectCommand, project_id: UUID, team_id: UUID
+        self, registration: ProjectRegistration, project_id: UUID, team_id: UUID
     ) -> ProjectRegistrationDetails: ...

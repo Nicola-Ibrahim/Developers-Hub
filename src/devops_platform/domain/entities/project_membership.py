@@ -12,5 +12,5 @@ class ProjectMembership:
     project_id: UUID
     role: ProjectRole
 
-    def change_role(self, role: str) -> "ProjectMembership":
-        return replace(self, role=ProjectRole.parse(role))
+    def change_role(self, role: ProjectRole) -> "ProjectMembership":
+        return replace(self, role=role)

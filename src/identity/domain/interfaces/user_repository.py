@@ -4,12 +4,14 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from uuid import UUID
 
+from identity.domain.aggregates.user import User
 from identity.domain.records import (
     AccountCredentials,
     AccountProfile,
     AccountSessionDetails,
     SecurityActivity,
 )
+from identity.domain.value_objects.password import Password
 
 
 class UserRepository(ABC):
@@ -66,12 +68,17 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def change_password(
-        self, *, user_id: UUID, expected_version: int, password_hash: str, now: datetime
+        self,
+        *,
+        account: User,
+        expected_version: int,
+        password_hash: str,
+        now: datetime,
     ) -> bool: ...
 
     @abstractmethod
     async def create_user(
-        self, user_name: str, password_hash: str, actor_id: UUID | None, now: datetime
+        self, user: User, password_hash: str, actor_id: UUID | None, now: datetime
     ) -> UUID: ...
 
     @abstractmethod
@@ -81,5 +88,5 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def consume_password_setup(
-        self, *, digest: str, password_hash: str, now: datetime
+        self, *, digest: str, password: Password, password_hash: str, now: datetime
     ) -> UUID | None: ...

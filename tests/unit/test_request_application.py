@@ -5,6 +5,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from devops_platform.application.projects.get_project.handler import (
     ReadProjectHandler,
 )
@@ -58,6 +60,13 @@ from devops_platform.application.resource_management.submit_database_request.res
 )
 from devops_platform.application.shared.dto import AccessContext
 from devops_platform.application.shared.errors import PlatformRequestError
+from devops_platform.domain.errors import DomainError
+from devops_platform.domain.value_objects.environment_name import EnvironmentName
+from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
+from devops_platform.domain.value_objects.project_identifier import ProjectIdentifier
+from devops_platform.domain.value_objects.project_registration import ProjectRegistration
+from devops_platform.domain.value_objects.repository_slug import RepositorySlug
+from devops_platform.domain.value_objects.resource_name import ResourceName
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 OTHER_PROJECT_ID = UUID("22222222-2222-4222-8222-222222222222")
@@ -86,13 +95,13 @@ class FakePlatformLedgerRepository:
         self.calls.append(("register_project", command, project_id, team_id))
         return self.project or ProjectRegistrationDetails(
             project_id,
-            command.name,
+            command.name.value,
             team_id,
-            command.owning_team,
-            command.repository,
+            command.owning_team.value,
+            command.repository.value,
             True,
             tuple(
-                EnvironmentDetails(UUID(int=index + 1), name)
+                EnvironmentDetails(UUID(int=index + 1), name.value)
                 for index, name in enumerate(command.environments)
             ),
         )
@@ -161,23 +170,33 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ("demo", "team", "org/repo", ("Dev",)),
         )
         for values in invalid_values:
-            with self.subTest(values=values), self.assertRaises(PlatformRequestError) as caught:
+            with self.subTest(values=values), self.assertRaises(DomainError):
                 name, team, repository, environments = values
-                RegisterProjectCommand(
-                    name=name, owning_team=team, repository=repository, environments=environments
+                ProjectRegistration(
+                    ProjectIdentifier(name),
+                    ProjectIdentifier(team),
+                    RepositorySlug(repository),
+                    tuple(EnvironmentName(value) for value in environments),
                 )
-            self.assertEqual(caught.exception.status, 422)
 
     async def test_valid_registration_passes_canonical_project_and_team_references(self) -> None:
         repository = FakePlatformLedgerRepository()
         command = RegisterProjectCommand(
             name="demo", owning_team="platform", repository="org/demo", environments=("dev", "test")
         )
+        registration = ProjectRegistration(
+            ProjectIdentifier(command.name),
+            ProjectIdentifier(command.owning_team),
+            RepositorySlug(command.repository),
+            tuple(EnvironmentName(value) for value in command.environments),
+        )
 
-        result = await RegisterProjectHandler(repository).execute(command, PROJECT_ID, TEAM_ID)
+        result = await RegisterProjectHandler(repository).execute(registration, PROJECT_ID, TEAM_ID)
 
         self.assertTrue(result.configured)
-        self.assertEqual(repository.calls, [("register_project", command, PROJECT_ID, TEAM_ID)])
+        self.assertEqual(
+            repository.calls, [("register_project", registration, PROJECT_ID, TEAM_ID)]
+        )
 
     def test_request_rejects_malformed_key_or_display_name_at_construction(self) -> None:
         invalid = (
@@ -186,11 +205,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ("valid-key", _command(display_name=" " * 100 + "x")),
         )
         for key, command in invalid:
-            with self.subTest(key=key), self.assertRaises(PlatformRequestError) as caught:
-                RequestTemporaryDatabase(
-                    access=_access("resources:write"), request=command, idempotency_key=key, now=NOW
-                )
-            self.assertEqual(caught.exception.status, 422)
+            with self.subTest(key=key), self.assertRaises(DomainError):
+                IdempotencyKey(key) if key == "bad key" else ResourceName(command.display_name)
 
     async def test_default_catalog_is_unavailable_and_never_accepts_request(self) -> None:
         repository = FakePlatformLedgerRepository()
@@ -318,14 +334,13 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
     def test_resource_query_bounds_pagination(self) -> None:
         for invalid_limit in (False, True, 0, 101):
-            with self.assertRaises(PlatformRequestError) as caught:
+            with self.assertRaises(ValidationError):
                 ReadResources(
                     access=_access("resources:read"),
                     project_id=PROJECT_ID,
                     after=None,
                     limit=invalid_limit,
                 )
-            self.assertEqual(caught.exception.status, 422)
 
     async def test_project_and_resource_reads_hide_other_project_or_missing_records(self) -> None:
         repository = FakePlatformLedgerRepository()

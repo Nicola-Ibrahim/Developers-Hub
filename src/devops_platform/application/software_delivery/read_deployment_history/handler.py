@@ -7,9 +7,10 @@ from devops_platform.application.software_delivery.read_deployment_history.query
     ReadDeploymentHistory,
 )
 from devops_platform.application.software_delivery.shared.models import DeploymentDetails
+from shared.mediator import QueryHandler
 
 
-class ReadDeploymentHistoryHandler:
+class ReadDeploymentHistoryHandler(QueryHandler[ReadDeploymentHistory]):
     def __init__(self, repository: ApplicationReadRepository) -> None:
         self.repository = repository
 

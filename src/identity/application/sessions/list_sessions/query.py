@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from identity.application.sessions.list_sessions.result import SessionDetails
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ListSessionsQuery(BaseModel, Query[tuple[SessionDetails, ...]]):

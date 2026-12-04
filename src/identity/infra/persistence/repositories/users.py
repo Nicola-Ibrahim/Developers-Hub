@@ -7,6 +7,7 @@ from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.user_repository import UserRepository
@@ -16,6 +17,9 @@ from identity.domain.records import (
     AccountSessionDetails,
     SecurityActivity,
 )
+from identity.domain.value_objects.credential_version import CredentialVersion
+from identity.domain.value_objects.password import Password
+from identity.domain.value_objects.user_name import UserName
 from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import LoginThrottleRow
 from identity.infra.persistence.models.user import InternalUserRow, PasswordSetupRow
@@ -184,32 +188,44 @@ class SQLAlchemyUserRepository(UserRepository):
     async def change_password(
         self,
         *,
-        user_id: UUID,
+        account: User,
         expected_version: int,
         password_hash: str,
         now: datetime,
     ) -> bool:
-        user = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
+        row = await self._session.scalar(
+            select(InternalUserRow).where(InternalUserRow.id == account.id).with_for_update()
         )
-        if user is None or not user.active or user.credential_version != expected_version:
+        if (
+            row is None
+            or not row.active
+            or row.credential_version != expected_version
+            or not account.active
+        ):
             return False
-        user.password_hash = password_hash
-        user.credential_version += 1
-        await self._invalidate_password_setups(user_id, now)
-        await self._record_activity(user_id, user_id, None, "password_changed", "succeeded", now)
+        row.password_hash = password_hash
+        row.credential_version = account.credential_version.value
+        await self._invalidate_password_setups(account.id, now)
+        await self._record_activity(
+            account.id, account.id, None, "password_changed", "succeeded", now
+        )
         return True
 
     async def create_user(
-        self, user_name: str, password_hash: str, actor_id: UUID | None, now: datetime
+        self, user: User, password_hash: str, actor_id: UUID | None, now: datetime
     ) -> UUID:
-        user = InternalUserRow(
-            name=user_name, active=True, password_hash=password_hash, created_at=now
+        row = InternalUserRow(
+            id=user.id,
+            name=user.user_name.value,
+            active=user.active,
+            password_hash=password_hash,
+            credential_version=user.credential_version.value,
+            created_at=now,
         )
-        self._session.add(user)
+        self._session.add(row)
         await self._session.flush()
-        await self._record_activity(actor_id, user.id, None, "user_created", "succeeded", now)
-        return user.id
+        await self._record_activity(actor_id, row.id, None, "user_created", "succeeded", now)
+        return row.id
 
     async def set_user_active(
         self,
@@ -233,8 +249,9 @@ class SQLAlchemyUserRepository(UserRepository):
             conflict = await self._project_access.deactivation_conflict(user_id, project_ids)
             if conflict is not None:
                 raise IdentityValidationError(conflict)
-        user.active = active
-        user.credential_version += 1
+        updated = self._to_domain_user(user).set_active(active)
+        user.active = updated.active
+        user.credential_version = updated.credential_version.value
         await self._invalidate_password_setups(user_id, now)
         if not active:
             await self._project_access.demote_admin_memberships(user_id)
@@ -264,7 +281,7 @@ class SQLAlchemyUserRepository(UserRepository):
         )
 
     async def consume_password_setup(
-        self, *, digest: str, password_hash: str, now: datetime
+        self, *, digest: str, password: Password, password_hash: str, now: datetime
     ) -> UUID | None:
         user_id = await self._session.scalar(
             select(PasswordSetupRow.user_id).where(PasswordSetupRow.digest == digest)
@@ -282,8 +299,9 @@ class SQLAlchemyUserRepository(UserRepository):
         if setup is None or setup.consumed_at is not None or setup.expires_at <= now:
             return None
         await self._invalidate_password_setups(user_id, now)
+        updated = self._to_domain_user(user).change_credentials(password)
         user.password_hash = password_hash
-        user.credential_version += 1
+        user.credential_version = updated.credential_version.value
         await self._record_activity(
             user.id, user.id, None, "password_setup_consumed", "succeeded", now
         )
@@ -314,4 +332,13 @@ class SQLAlchemyUserRepository(UserRepository):
                 outcome=outcome,
                 created_at=now,
             )
+        )
+
+    @staticmethod
+    def _to_domain_user(row: InternalUserRow) -> User:
+        return User(
+            row.id,
+            UserName(row.name),
+            CredentialVersion(row.credential_version),
+            row.active,
         )

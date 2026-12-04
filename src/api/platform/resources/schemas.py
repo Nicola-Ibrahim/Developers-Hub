@@ -6,7 +6,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field
 
 from api.core.schemas import Contract
-from devops_platform.domain import DesiredState, ResourceStatus
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
@@ -26,12 +25,18 @@ class RenewRequest(Contract):
     expires_at: AwareDatetime
 
 
-class AcceptedOperation(Contract):
-    resource_id: UUID
-    operation_id: UUID
-    status: str = "pending"
+class AcceptedWork(Contract):
+    work_id: UUID
+    work_type: str
+    status: str
     status_url: str
-    events_url: str
+    events_url: str | None = None
+    resource_id: UUID | None = None
+    operation_id: UUID | None = None
+    application_id: UUID | None = None
+    step_id: UUID | None = None
+    deployment_id: UUID | None = None
+    replayed: bool = False
 
 
 class ResourceView(Contract):
@@ -43,8 +48,8 @@ class ResourceView(Contract):
     template_id: str
     target_id: str
     size_id: str
-    desired_state: DesiredState
-    status: ResourceStatus
+    desired_state: str
+    status: str
     revision: int
     created_at: AwareDatetime
     expires_at: AwareDatetime

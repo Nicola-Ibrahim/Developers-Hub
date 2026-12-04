@@ -3,9 +3,10 @@ from devops_platform.application.project_access.list_project_members.query impor
     ListProjectMembers,
     ProjectMemberDetails,
 )
+from shared.mediator import QueryHandler
 
 
-class ListProjectMembersHandler:
+class ListProjectMembersHandler(QueryHandler[ListProjectMembers]):
     def __init__(self, repository: ProjectAccessRepository) -> None:
         self.repository = repository
 

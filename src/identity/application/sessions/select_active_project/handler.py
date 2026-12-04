@@ -8,9 +8,10 @@ from identity.application.sessions.select_active_project.command import (
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
+from shared.mediator import CommandHandler
 
 
-class SelectActiveProjectHandler:
+class SelectActiveProjectHandler(CommandHandler[SelectActiveProjectCommand]):
     def __init__(
         self,
         repository: SessionRepository,

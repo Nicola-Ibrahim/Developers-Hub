@@ -8,9 +8,10 @@ from devops_platform.application.software_delivery.retry_delivery_step.command i
     RetryDeliveryStep,
 )
 from devops_platform.application.software_delivery.shared.models import DeliveryStepDetails
+from shared.mediator import CommandHandler
 
 
-class RetryDeliveryStepHandler:
+class RetryDeliveryStepHandler(CommandHandler[RetryDeliveryStep]):
     def __init__(self, repository: DeliveryRetryRepository) -> None:
         self.repository = repository
 

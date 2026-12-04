@@ -3,9 +3,10 @@ from datetime import UTC, datetime
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.interfaces.security import TokenHasher
 from identity.domain.interfaces.session_repository import SessionRepository
+from shared.mediator import CommandHandler
 
 
-class LogoutHandler:
+class LogoutHandler(CommandHandler[LogoutCommand]):
     def __init__(
         self,
         sessions: SessionRepository,

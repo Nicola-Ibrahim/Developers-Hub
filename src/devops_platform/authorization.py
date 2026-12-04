@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from devops_platform.application.projects.list_projects.query import ReadProjects
-from devops_platform.domain.value_objects.access_context import AccessContext
+from devops_platform.application.shared.dto import AccessContext
 from shared.authorization.models import AuthorizationRequest
 
 ALL_SCOPES = (

@@ -1,6 +1,7 @@
 """HTTP contract tests for platform resource request and read routes."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -85,6 +86,7 @@ class FakePlatformQueries:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.errors: dict[str, Exception] = {}
+        self.subscription_calls = 0
 
     def _authorize(self, access: AccessContext) -> None:
         if access.user_id != OWNER_ID:
@@ -274,7 +276,19 @@ class ApiOnlyPlatformProvider(Provider):
     def operation_progress_reader(self) -> OperationProgressReader:
         class Reader(OperationProgressReader):
             async def read(self, access, operation_id):
-                return Result.ok(await self.queries.operation(access, operation_id))
+                result = await self.queries.operation(access, operation_id)
+                return result if isinstance(result, Result) else Result.ok(result)
+
+            @asynccontextmanager
+            async def subscribe(self, operation_id):
+                self.queries.subscription_calls += 1
+
+                class Subscription:
+                    async def wait(self, timeout):
+                        await asyncio.sleep(timeout)
+                        return False
+
+                yield Subscription()
 
         reader = Reader()
         reader.queries = self.queries
@@ -326,11 +340,17 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
         assert response.status_code == 202
         assert response.headers["location"] == f"/api/v1/operations/{OPERATION_ID}"
         assert response.json() == {
+            "work_id": str(OPERATION_ID),
+            "work_type": "resource_operation",
             "resource_id": str(RESOURCE_ID),
             "operation_id": str(OPERATION_ID),
             "status": "pending",
             "status_url": f"/api/v1/operations/{OPERATION_ID}",
             "events_url": f"/api/v1/operations/{OPERATION_ID}/events",
+            "application_id": None,
+            "step_id": None,
+            "deployment_id": None,
+            "replayed": False,
         }
         name, token, command, forwarded_key = queries.calls[0]
         assert name == "request_database"
@@ -454,7 +474,7 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
     monkeypatch,
 ):
     queries = FakePlatformQueries()
-    statuses = iter(("running", "succeeded"))
+    statuses = iter(("running", "running", "succeeded"))
     transaction_open = False
 
     async def operation(access, operation_id):
@@ -494,7 +514,8 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
         assert "event: operation.terminal" in response.text
         assert response.text.count("id: ") == 2
         assert response.text.count(": keep-alive") == 1
-        assert len(queries.calls) == 2
+        assert len(queries.calls) == 3
+        assert queries.subscription_calls == 1
     finally:
         asyncio.run(container.close())
 
@@ -508,6 +529,30 @@ def test_operation_events_rejects_unauthenticated_requests_before_streaming():
 
         assert response.status_code == 401
         assert queries.calls == []
+    finally:
+        asyncio.run(container.close())
+
+
+def test_operation_events_authorizes_operation_before_opening_listener():
+    queries = FakePlatformQueries()
+
+    async def unauthorized_operation(access, operation_id):
+        queries._authorize(access)
+        queries.calls.append(("operation", access, operation_id))
+        return Result.fail(AuthenticationRejected())
+
+    queries.operation = unauthorized_operation
+    client, container = _client(queries)
+    try:
+        with client:
+            response = client.get(
+                f"/api/v1/operations/{OPERATION_ID}/events",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+
+        assert response.status_code == 401
+        assert queries.subscription_calls == 0
+        assert len(queries.calls) == 1
     finally:
         asyncio.run(container.close())
 

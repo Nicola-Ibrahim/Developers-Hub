@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from typing import TypeVar
 
-from shared.dispatch import Command, Query
+from shared.mediator import Command, Query
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")

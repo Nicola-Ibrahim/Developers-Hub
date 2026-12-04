@@ -15,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_platform.application.interfaces.project_access import ProjectAccessRepository
 from devops_platform.domain.aggregates.project_access import ProjectAccess
+from devops_platform.domain.entities.project_membership import ProjectMembership
 from devops_platform.domain.errors import DomainError
+from devops_platform.domain.value_objects.project_role import ProjectRole
 from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.infra.persistence.models.user import InternalUserRow
@@ -152,11 +154,9 @@ class SQLAlchemyProjectAccessRepository(ProjectAccessRepository):
         actor_id: UUID,
         user_id: UUID,
         project_id: UUID,
-        role: str | None,
+        role: ProjectRole | None,
         now: datetime,
     ) -> None:
-        if role not in {None, "developer", "admin"}:
-            raise self._validation_error("Unsupported project role")
         project_exists = await self.lock_project_membership_admin_scope(project_id)
         target = await self._session.scalar(
             select(self._user).where(self._user.id == user_id).with_for_update(read=True)
@@ -166,26 +166,32 @@ class SQLAlchemyProjectAccessRepository(ProjectAccessRepository):
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
         )
+        membership = ProjectMembership(user_id, project_id, role) if role is not None else None
+        current_membership = ProjectRole(row.role) if row is not None else None
         try:
             ProjectAccess(
                 await self._rules.active_admin_count(project_id)
             ).require_membership_change(
                 actor_id=actor_id,
                 member_id=user_id,
-                current_role=row.role if row is not None else None,
-                role=role,
+                current_role=current_membership,
+                role=membership.role if membership is not None else None,
             )
         except DomainError as error:
             raise self._validation_error(error.message) from error
         if role is None:
             if row is not None:
                 await self._session.delete(row)
-        elif row is None:
+        elif row is None and membership is not None:
             self._session.add(
-                ProjectMembershipRow(user_id=user_id, project_id=project_id, role=role)
+                ProjectMembershipRow(
+                    user_id=user_id,
+                    project_id=project_id,
+                    role=membership.role.value,
+                )
             )
-        else:
-            row.role = role
+        elif row is not None and membership is not None:
+            row.role = membership.role.value
         await self._record_activity(
             actor_id, user_id, project_id, "membership_changed", "succeeded", now
         )

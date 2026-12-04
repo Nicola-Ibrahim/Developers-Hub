@@ -1,6 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-from identity.domain.password_policy import validate_password
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CompletePasswordSetupCommand(BaseModel):
@@ -8,9 +6,3 @@ class CompletePasswordSetupCommand(BaseModel):
 
     secret: str = Field(repr=False)
     new_password: str = Field(repr=False)
-
-    @field_validator("new_password")
-    @classmethod
-    def check_password(cls, value: str) -> str:
-        validate_password(value)
-        return value

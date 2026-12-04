@@ -1,10 +1,19 @@
 """Transport-independent values exchanged with provisioning workflows."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
-from devops_platform.domain.value_objects.access_context import AccessContext as AccessContext
+
+@dataclass(frozen=True, slots=True)
+class AccessContext:
+    """Primitive authorization facts resolved by the application boundary."""
+
+    user_id: UUID
+    project_id: UUID
+    role: Literal["developer", "admin"]
+    scopes: frozenset[str]
+
 
 if TYPE_CHECKING:
     from devops_platform.application.resource_management.catalog.models import PostgresOption

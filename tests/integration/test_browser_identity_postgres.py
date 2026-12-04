@@ -53,7 +53,7 @@ from identity.infra.persistence.repositories.sessions import identity_repositori
 from identity.infra.security.jwt import JwtSessionTokens
 from identity.infra.security.opaque_secrets import PepperedTokenHasher, SecureTokenGenerator
 from identity.infra.security.passwords import Argon2idPasswordHasher
-from shared.infra.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 pytestmark = pytest.mark.postgres
 
@@ -176,7 +176,7 @@ class IdentityFixture:
 
     async def set_membership(self, actor_id, user_id, project_id, role):
         async with self.sessions() as session, session.begin():
-            validated_role = ProjectRole.parse(role).value if role is not None else None
+            validated_role = ProjectRole(role) if role is not None else None
             await _project_access_repository(session).set_membership(
                 actor_id=actor_id,
                 user_id=user_id,

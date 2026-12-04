@@ -24,9 +24,9 @@ from identity.application.authentication.login.handler import (
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.shared.principal import principal_for_project
 from identity.domain.errors import IdentityValidationError
-from identity.domain.password_policy import validate_password
 from identity.domain.records import AccountCredentials, MembershipDetails
 from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
 from identity.infra.module import IdentityModule
@@ -93,13 +93,13 @@ def request(headers=(), cookies=b""):
     return Request({"type": "http", "method": "GET", "path": "/", "headers": raw})
 
 
-def test_username_and_password_policy_is_normalized_and_bounded():
-    assert UserName.parse("  Alice.Dev ").value == "alice.dev"
+def test_username_and_password_values_are_normalized_and_bounded():
+    assert UserName("  Alice.Dev ").value == "alice.dev"
     with pytest.raises(IdentityValidationError):
-        UserName.parse("not a valid username")
-    validate_password("correct-horse-battery")
+        UserName("not a valid username")
+    Password("correct-horse-battery")
     with pytest.raises(IdentityValidationError):
-        validate_password("short")
+        Password("short")
 
 
 def test_argon2id_hash_verifies_only_matching_password_and_never_embeds_plaintext():

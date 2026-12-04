@@ -6,9 +6,10 @@ from devops_platform.application.resource_management.renew_lease.command import 
     RenewDatabase,
 )
 from devops_platform.application.shared.dto import require_resolved_access
+from shared.mediator import CommandHandler
 
 
-class RenewDatabaseLeaseHandler:
+class RenewDatabaseLeaseHandler(CommandHandler[RenewDatabase]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

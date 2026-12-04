@@ -8,7 +8,7 @@ from devops_platform.application.software_delivery.shared.models import (
     DeploymentDetails,
     DeploymentStatus,
 )
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ReadDeploymentHistory(BaseModel, Query[tuple[DeploymentDetails, ...]]):

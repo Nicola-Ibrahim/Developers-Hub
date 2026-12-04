@@ -3,7 +3,9 @@
 from dataclasses import dataclass, replace
 from uuid import UUID
 
+from identity.domain.errors import IdentityValidationError
 from identity.domain.value_objects.credential_version import CredentialVersion
+from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.user_name import UserName
 
 
@@ -14,20 +16,20 @@ class User:
     credential_version: CredentialVersion
     active: bool
 
+    @classmethod
+    def register(cls, user_id: UUID, user_name: UserName, password: Password) -> "User":
+        """Create a new account from already validated domain values."""
+        return cls(user_id, user_name, CredentialVersion(1), True)
+
     def accepts_credentials(self, *, password_matches: bool) -> bool:
         return self.active and password_matches
 
-    def login_fence(self) -> int:
-        return self.credential_version.value
-
-    def next_credential_version(self) -> CredentialVersion:
-        return self.credential_version.next()
-
-    def may_issue_token(self) -> bool:
-        return self.active
-
-    def change_credentials(self) -> "User":
-        return replace(self, credential_version=self.next_credential_version())
+    def change_credentials(self, password: Password) -> "User":
+        if not self.active:
+            raise IdentityValidationError("A disabled account cannot change credentials")
+        return replace(self, credential_version=self.credential_version.next())
 
     def set_active(self, active: bool) -> "User":
-        return replace(self, active=active, credential_version=self.next_credential_version())
+        if active == self.active:
+            return self
+        return replace(self, active=active, credential_version=self.credential_version.next())

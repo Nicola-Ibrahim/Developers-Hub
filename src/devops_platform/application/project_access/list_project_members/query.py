@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from devops_platform.application.shared.dto import AccessContext
-from shared.dispatch import Query
+from shared.mediator import Query
 
 type ProjectMemberDetails = tuple[UUID, str, str, bool]
 

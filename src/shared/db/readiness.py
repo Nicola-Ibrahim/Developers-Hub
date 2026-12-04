@@ -1,5 +1,9 @@
 """Database readiness without transport or business dependencies."""
 
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -8,9 +12,10 @@ from shared.application.interfaces.readiness import ReadinessProbe, ReadinessSta
 
 
 class SqlAlchemyReadinessProbe(ReadinessProbe):
-    def __init__(self, engine: AsyncEngine, revision: str) -> None:
+    def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
-        self.revision = revision
+        alembic_config = Config(str(Path(__file__).resolve().parents[3] / "alembic.ini"))
+        self.revision = ScriptDirectory.from_config(alembic_config).get_current_head()
 
     async def inspect(self) -> ReadinessStatus:
         try:

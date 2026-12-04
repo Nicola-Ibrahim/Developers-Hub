@@ -3,9 +3,10 @@ from devops_platform.application.project_access.bootstrap_first_admin.command im
     BootstrapFirstAdmin,
 )
 from shared.application.interfaces.unit_of_work import UnitOfWork
+from shared.mediator import CommandHandler
 
 
-class BootstrapFirstAdminHandler:
+class BootstrapFirstAdminHandler(CommandHandler[BootstrapFirstAdmin]):
     def __init__(self, repository: ProjectAccessRepository, unit: UnitOfWork) -> None:
         self.repository, self.unit = repository, unit
 

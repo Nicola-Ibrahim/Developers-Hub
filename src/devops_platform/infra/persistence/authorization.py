@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from devops_platform.domain.value_objects.access_context import AccessContext
+from devops_platform.application.shared.dto import AccessContext
 from devops_platform.infra.persistence.models.delivery import ApplicationRow
 from devops_platform.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest

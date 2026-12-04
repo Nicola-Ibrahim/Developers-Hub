@@ -83,12 +83,6 @@ class ApplicationDetail(Contract):
     steps: list[DeliveryStepView]
 
 
-class ApplicationAccepted(Contract):
-    application: ApplicationView
-    replayed: bool
-    status_url: str
-
-
 class DeploymentView(Contract):
     id: UUID
     application_id: UUID
@@ -97,7 +91,6 @@ class DeploymentView(Contract):
     status: DeploymentStatus
     url: str | None
     created_at: AwareDatetime
-    status_url: str | None = None
 
 
 class ApplicationPage(Contract):

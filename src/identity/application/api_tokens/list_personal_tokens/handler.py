@@ -1,9 +1,10 @@
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import PersonalApiToken
+from shared.mediator import QueryHandler
 
 
-class PersonalTokenQueryHandler:
+class PersonalTokenQueryHandler(QueryHandler[ListPersonalTokensQuery]):
     def __init__(self, tokens: ApiTokenRepository) -> None:
         self.tokens = tokens
 

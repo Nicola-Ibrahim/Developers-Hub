@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from identity.domain.errors import IdentityValidationError
+
 _IDLE = timedelta(minutes=30)
 _ABSOLUTE = timedelta(hours=8)
 
@@ -11,6 +13,17 @@ _ABSOLUTE = timedelta(hours=8)
 class SessionExpiry:
     idle_at: datetime
     absolute_at: datetime
+
+    def __post_init__(self) -> None:
+        if (
+            self.idle_at.tzinfo is None
+            or self.idle_at.utcoffset() is None
+            or self.absolute_at.tzinfo is None
+            or self.absolute_at.utcoffset() is None
+        ):
+            raise IdentityValidationError("Session expiry timestamps must be timezone-aware")
+        if self.idle_at > self.absolute_at:
+            raise IdentityValidationError("Idle session expiry cannot exceed absolute expiry")
 
     @classmethod
     def from_login(cls, now: datetime) -> "SessionExpiry":

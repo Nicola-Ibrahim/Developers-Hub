@@ -10,9 +10,10 @@ from devops_platform.application.resource_management.read_connection.query impor
 )
 from devops_platform.application.shared.dto import require_resolved_access
 from devops_platform.application.shared.errors import PlatformRequestError
+from shared.mediator import QueryHandler
 
 
-class GetDatabaseConnectionQueryHandler:
+class GetDatabaseConnectionQueryHandler(QueryHandler[ReadDatabaseConnection]):
     def __init__(
         self, repository: ResourceRepository, cipher: ResourceCredentialCipher | None
     ) -> None:

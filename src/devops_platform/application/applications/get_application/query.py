@@ -7,7 +7,7 @@ from devops_platform.application.software_delivery.shared.models import (
     ApplicationDetails,
     DeliveryStepDetails,
 )
-from shared.dispatch import Query
+from shared.mediator import Query
 
 
 class ReadApplication(BaseModel, Query[tuple[ApplicationDetails, tuple[DeliveryStepDetails, ...]]]):
