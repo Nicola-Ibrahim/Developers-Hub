@@ -1,8 +1,6 @@
 """Record database requests for application delivery in the Platform resource ledger."""
 
 import hashlib
-import json
-from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -11,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from devops_platform.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
+    RequestFingerprint,
     ResourceProvisioner,
 )
 from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
@@ -38,10 +37,12 @@ class LedgerApplicationResources(ResourceProvisioner):
         self,
         sessions: async_sessionmaker[AsyncSession],
         catalog: ApprovedPostgresCatalog,
+        fingerprint: RequestFingerprint,
         installation_id: UUID | None,
         authorizer: AuthorizationDecisionPort,
     ) -> None:
-        self.sessions, self.catalog, self.installation_id = sessions, catalog, installation_id
+        self.sessions, self.catalog = sessions, catalog
+        self.fingerprint, self.installation_id = fingerprint, installation_id
         self.authorizer = authorizer
 
     async def request(
@@ -82,9 +83,7 @@ class LedgerApplicationResources(ResourceProvisioner):
             handler = RequestTemporaryDatabaseHandler(
                 SQLAlchemyResourceRepository(session),
                 self.catalog,
-                lambda value: hashlib.sha256(
-                    json.dumps(asdict(value), sort_keys=True, default=str).encode()
-                ).hexdigest(),
+                self.fingerprint,
                 self.installation_id,
             )
             return (await handler.execute(message)).resource_id

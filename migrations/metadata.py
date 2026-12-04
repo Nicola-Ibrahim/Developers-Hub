@@ -12,6 +12,7 @@ from identity.infra.persistence.models import session as _identity_sessions
 from identity.infra.persistence.models import user as _identity_users
 from shared.infra.persistence import audit as _audit_models
 from shared.infra.persistence.base import Base
+from shared.outbox import model as _outbox_models
 
 
 def registered_metadata() -> MetaData:
@@ -27,5 +28,6 @@ def registered_metadata() -> MetaData:
         _project_models,
         _project_access_models,
         _delivery_models,
+        _outbox_models,
     )
     return Base.metadata

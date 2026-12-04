@@ -66,7 +66,7 @@ def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) ->
 
         async def get(self, kind, *, component=""):
             if kind is SqlAlchemyUnitOfWork:
-                assert component == "platform_action"
+                assert component == ""
                 return Unit()
             assert kind is ReadResourceHandler
 
@@ -137,7 +137,7 @@ def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(
 
         async def get(self, kind, *, component=""):
             if kind is SqlAlchemyUnitOfWork:
-                assert component == "platform_action"
+                assert component == ""
                 return Unit()
             assert kind is ReadResourceHandler
 

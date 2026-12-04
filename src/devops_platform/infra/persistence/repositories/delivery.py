@@ -70,6 +70,9 @@ from devops_platform.infra.persistence.models.project import (
 from devops_platform.infra.persistence.models.resources import (
     Resource,
 )
+from shared.outbox.repository import OutboxRepository
+
+DELIVERY_STEP_TASK = "devops_platform.applications.process_delivery_step"
 
 
 # SQL repository operations share the persistence module with their table mappings.
@@ -160,6 +163,15 @@ class SQLAlchemyApplicationDeliveryRepository(
 ):
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+        self.outbox = OutboxRepository()
+
+    async def _enqueue_step_wakeup(self, step_id: UUID, available_at: datetime) -> None:
+        await self.outbox.enqueue(
+            self.session,
+            DELIVERY_STEP_TASK,
+            {"step_id": str(step_id)},
+            available_at=available_at,
+        )
 
     async def create_application(
         self,
@@ -221,9 +233,10 @@ class SQLAlchemyApplicationDeliveryRepository(
                 created_at=now,
             )
         )
+        step_id = uuid4()
         self.session.add(
             ApplicationDeliveryStepRow(
-                id=uuid4(),
+                id=step_id,
                 application_id=row.id,
                 kind="repository",
                 status="pending",
@@ -235,6 +248,7 @@ class SQLAlchemyApplicationDeliveryRepository(
                 updated_at=now,
             )
         )
+        await self._enqueue_step_wakeup(step_id, now)
         return _application(row), False
 
     async def create_local_preview(
@@ -424,6 +438,7 @@ class SQLAlchemyApplicationDeliveryRepository(
         )
         self.session.add(row)
         await self.session.flush()
+        await self._enqueue_step_wakeup(row.id, now)
         await self._record_idempotency(
             access,
             f"applications:{application_id}:resource",
@@ -486,6 +501,7 @@ class SQLAlchemyApplicationDeliveryRepository(
             updated_at=now,
         )
         self.session.add(step)
+        await self._enqueue_step_wakeup(step.id, now)
         await self._record_idempotency(
             access, route, idempotency_key, request_hash, app.id, deployment.id, now
         )
@@ -581,6 +597,8 @@ class SQLAlchemyApplicationDeliveryRepository(
                 if deployment is not None:
                     deployment.status = "pending"
                     deployment.completed_at = None
+        if row.status == "pending":
+            await self._enqueue_step_wakeup(row.id, row.next_attempt_at)
         return _step(row)
 
     async def record_webhook(
@@ -697,9 +715,10 @@ class SQLAlchemyApplicationDeliveryRepository(
             )
             self.session.add(app)
             await self.session.flush()
+            step_id = uuid4()
             self.session.add(
                 ApplicationDeliveryStepRow(
-                    id=uuid4(),
+                    id=step_id,
                     application_id=app.id,
                     kind="resource",
                     status="pending",
@@ -719,6 +738,7 @@ class SQLAlchemyApplicationDeliveryRepository(
                     updated_at=now,
                 )
             )
+            await self._enqueue_step_wakeup(step_id, now)
         else:
             if app.status == "deleting":
                 raise PlatformRequestError(
@@ -731,9 +751,10 @@ class SQLAlchemyApplicationDeliveryRepository(
             if app.status == "deleted":
                 app.status = "pending"
                 app.resource_id = None
+                step_id = uuid4()
                 self.session.add(
                     ApplicationDeliveryStepRow(
-                        id=uuid4(),
+                        id=step_id,
                         application_id=app.id,
                         kind="resource",
                         status="pending",
@@ -753,6 +774,7 @@ class SQLAlchemyApplicationDeliveryRepository(
                         updated_at=now,
                     )
                 )
+                await self._enqueue_step_wakeup(step_id, now)
         if image_digest:
             existing_step = await self.session.scalar(
                 select(ApplicationDeliveryStepRow).where(
@@ -774,9 +796,10 @@ class SQLAlchemyApplicationDeliveryRepository(
                 )
                 self.session.add(deployment)
                 await self.session.flush()
+                step_id = uuid4()
                 self.session.add(
                     ApplicationDeliveryStepRow(
-                        id=uuid4(),
+                        id=step_id,
                         application_id=app.id,
                         kind="deployment",
                         status="pending",
@@ -795,6 +818,7 @@ class SQLAlchemyApplicationDeliveryRepository(
                         updated_at=now,
                     )
                 )
+                await self._enqueue_step_wakeup(step_id, now)
         return app.id
 
     async def close_preview(self, *, repository: str, pull_request: int, now: datetime) -> int:
@@ -860,6 +884,18 @@ class SQLAlchemyApplicationDeliveryRepository(
         return count
 
     async def claim_step(self, now: datetime, lease_seconds: int) -> DeliveryClaim | None:
+        return await self._claim_step(now, lease_seconds)
+
+    async def claim_step_by_id(
+        self, step_id: UUID, now: datetime, lease_seconds: int
+    ) -> DeliveryClaim | None:
+        """Claim a specific due step while applying the same dependency rules as polling."""
+        return await self._claim_step(now, lease_seconds, step_id=step_id)
+
+    async def due_step_ids(self, now: datetime, limit: int) -> list[tuple[UUID, int]]:
+        """Return bounded, currently eligible work for outbox recovery scans."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
         step_row = ApplicationDeliveryStepRow
         prerequisite = aliased(ApplicationDeliveryStepRow)
         blocked = (
@@ -896,14 +932,63 @@ class SQLAlchemyApplicationDeliveryRepository(
                 ),
             ),
         )
-        candidates = await self.session.scalars(
-            select(ApplicationDeliveryStepRow.id)
+        rows = await self.session.execute(
+            select(ApplicationDeliveryStepRow.id, ApplicationDeliveryStepRow.attempts)
             .where(due, ~blocked)
             .order_by(
                 ApplicationDeliveryStepRow.next_attempt_at, ApplicationDeliveryStepRow.created_at
             )
-            .limit(100)
+            .limit(limit)
         )
+        return [(step_id, attempts) for step_id, attempts in rows.all()]
+
+    async def _claim_step(
+        self, now: datetime, lease_seconds: int, *, step_id: UUID | None = None
+    ) -> DeliveryClaim | None:
+        step_row = ApplicationDeliveryStepRow
+        prerequisite = aliased(ApplicationDeliveryStepRow)
+        blocked = (
+            select(prerequisite.id)
+            .where(
+                prerequisite.application_id == step_row.application_id,
+                or_(
+                    and_(
+                        step_row.kind.in_(("deployment", "resource", "template_update")),
+                        prerequisite.kind == "repository",
+                        prerequisite.status != "succeeded",
+                    ),
+                    and_(
+                        step_row.kind == "deployment",
+                        prerequisite.kind == "resource",
+                        prerequisite.status != "succeeded",
+                    ),
+                    and_(
+                        step_row.kind == "preview_cleanup",
+                        prerequisite.kind != "preview_cleanup",
+                        prerequisite.status.in_(("pending", "running")),
+                    ),
+                ),
+            )
+            .exists()
+        )
+        due = and_(
+            ApplicationDeliveryStepRow.next_attempt_at <= now,
+            or_(
+                ApplicationDeliveryStepRow.status == "pending",
+                and_(
+                    ApplicationDeliveryStepRow.status == "running",
+                    ApplicationDeliveryStepRow.claim_expires_at <= now,
+                ),
+            ),
+        )
+        candidate_query = select(ApplicationDeliveryStepRow.id).where(due, ~blocked)
+        if step_id is not None:
+            candidate_query = candidate_query.where(ApplicationDeliveryStepRow.id == step_id)
+        else:
+            candidate_query = candidate_query.order_by(
+                ApplicationDeliveryStepRow.next_attempt_at, ApplicationDeliveryStepRow.created_at
+            ).limit(100)
+        candidates = await self.session.scalars(candidate_query)
         for step_id in candidates:
             # Lock order is application -> step across close, expiry, claim and
             # completion. The initial query only gathers IDs; both rows are
@@ -1059,6 +1144,7 @@ class SQLAlchemyApplicationDeliveryRepository(
                 # Keep deployments blocked until the durable resource row is ready.
                 step.status = "pending"
                 step.next_attempt_at = now + timedelta(seconds=5)
+                await self._enqueue_step_wakeup(step.id, step.next_attempt_at)
         elif claim.kind == "deployment":
             deployment_id = result.deployment_id
             if deployment_id is None:
@@ -1105,11 +1191,13 @@ class SQLAlchemyApplicationDeliveryRepository(
             step.status = "pending"
             step.next_attempt_at = now + timedelta(seconds=min(300, 2 ** min(step.attempts, 8)))
             app.status = "deleting"
+            await self._enqueue_step_wakeup(step.id, step.next_attempt_at)
         elif retryable and (
             step.attempts < 5 or error_code in {"application_busy", "authorization_unavailable"}
         ):
             step.status = "pending"
             step.next_attempt_at = now + timedelta(seconds=retry_after_seconds)
+            await self._enqueue_step_wakeup(step.id, step.next_attempt_at)
         else:
             step.status = "failed"
             if app.status != "deleting":
@@ -1260,10 +1348,14 @@ class SQLAlchemyApplicationDeliveryRepository(
             if existing_cleanup.status == "pending":
                 existing_cleanup.request_payload = {**existing_cleanup.request_payload, **payload}
                 existing_cleanup.updated_at = now
+                await self._enqueue_step_wakeup(
+                    existing_cleanup.id, existing_cleanup.next_attempt_at
+                )
             return
+        step_id = uuid4()
         self.session.add(
             ApplicationDeliveryStepRow(
-                id=uuid4(),
+                id=step_id,
                 application_id=app.id,
                 kind="preview_cleanup",
                 status="pending",
@@ -1275,3 +1367,4 @@ class SQLAlchemyApplicationDeliveryRepository(
                 updated_at=now,
             )
         )
+        await self._enqueue_step_wakeup(step_id, now)

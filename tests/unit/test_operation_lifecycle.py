@@ -318,7 +318,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
     sessions: list[FakeSession] = []
 
     class SessionOverride(Provider):
-        @provide(scope=Scope.REQUEST, provides=AsyncSession, override=True)
+        @provide(scope=Scope.ACTION, provides=AsyncSession, override=True)
         def session(self) -> AsyncSession:
             result = FakeSession()
             sessions.append(result)
@@ -331,13 +331,14 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
     async def resolve_request():
         async with container() as scope:
             module = await scope.get(IdentityModule)
-            unit = await scope.get(SqlAlchemyUnitOfWork)
-            repository = await scope.get(ApiTokenRepository)
             assert callable(module.query)
-            assert isinstance(repository, SQLAlchemyApiTokenRepository)
-            assert repository._session is unit.session
-            await unit.session.close()
-            return unit.session
+            async with scope(scope=Scope.ACTION) as action:
+                unit = await action.get(SqlAlchemyUnitOfWork)
+                repository = await action.get(ApiTokenRepository)
+                assert isinstance(repository, SQLAlchemyApiTokenRepository)
+                assert repository._session is unit.session
+                await unit.session.close()
+                return unit.session
 
     async def run():
         if scope_kind == "same":
@@ -371,7 +372,7 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
     )
     session = FakeSession(fail_commit=SQLAlchemyError("database detail"))
     monkeypatch.setattr(
-        "backend.SQLAlchemyApiTokenRepository",
+        "shared.backend.providers.SQLAlchemyApiTokenRepository",
         lambda active, access: repository,
     )
 

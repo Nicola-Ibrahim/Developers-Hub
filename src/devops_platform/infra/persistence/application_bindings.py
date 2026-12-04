@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from devops_platform.application.interfaces.resources import ResourceCredentialCipher
 from devops_platform.application.interfaces.software_delivery import (
     ApplicationDatabaseBindingResolver,
     ApplicationDeliveryFailure,
@@ -19,7 +20,6 @@ from devops_platform.infra.persistence.models.resources import Resource, Resourc
 from devops_platform.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
-from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 
 
 class SQLAlchemyApplicationDatabaseBindings(ApplicationDatabaseBindingResolver):
@@ -29,7 +29,7 @@ class SQLAlchemyApplicationDatabaseBindings(ApplicationDatabaseBindingResolver):
         self,
         sessions: async_sessionmaker[AsyncSession],
         installation_id: UUID,
-        cipher: FernetResourceCredentialCipher,
+        cipher: ResourceCredentialCipher,
     ) -> None:
         self.sessions = sessions
         self.installation_id = installation_id

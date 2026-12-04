@@ -41,12 +41,13 @@ class DatabaseProvider(Provider):
     def sessions(self, engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
         return async_sessionmaker(engine, expire_on_commit=False)
 
-    @provide(scope=Scope.REQUEST)
+    @provide(scope=Scope.ACTION)
     def session(self, sessions: async_sessionmaker[AsyncSession]) -> AsyncSession:
-        # The outer UoW closes this session before returning, not after HTTP emission.
+        # An action owns one database session; HTTP requests may open many actions,
+        # including short actions used before a long-lived SSE response begins.
         return sessions()
 
-    unit = provide(SqlAlchemyUnitOfWork, scope=Scope.REQUEST)
+    unit = provide(SqlAlchemyUnitOfWork, scope=Scope.ACTION)
 
     @provide(scope=Scope.APP)
     def readiness(self, engine: AsyncEngine) -> ReadinessProbe:

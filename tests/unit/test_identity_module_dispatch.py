@@ -125,7 +125,7 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
     asyncio.run(run())
 
 
-def test_logout_dispatch_resolves_from_fresh_identity_action_scope() -> None:
+def test_logout_dispatch_resolves_from_fresh_action_scope() -> None:
     from dishka import Scope
 
     scopes = []
@@ -196,8 +196,8 @@ def test_logout_dispatch_resolves_from_fresh_identity_action_scope() -> None:
 
     asyncio.run(run())
     assert scopes == [Scope.ACTION, Scope.ACTION]
-    assert resolutions.count((SqlAlchemyUnitOfWork, "identity_action")) == 2
-    assert resolutions.count((LogoutHandler, "identity_action")) == 2
+    assert resolutions.count((SqlAlchemyUnitOfWork, None)) == 2
+    assert resolutions.count((LogoutHandler, None)) == 2
     assert len(authorization_calls) == 2
     assert authorization_calls[0].action == (
         "identity.application.authentication.logout.command.LogoutCommand"

@@ -66,7 +66,8 @@ def test_packaged_stack():
         login_password = secrets.token_hex(24)
         (path / "password").write_text(login_password)
         (path / "password").chmod(0o600)
-        backend_env = path / "backend.env"
+        backend_env = path / ".env"
+        docker_socket_gid = str(Path(docker_url.removeprefix("unix://")).stat().st_gid)
         backend_env.write_text(
             "\n".join(
                 [
@@ -75,12 +76,25 @@ def test_packaged_stack():
                     "POSTGRES_PASSWORD=" + password,
                     "DATABASE_URL=" + values["platform_database_url"],
                     "BACKEND_TOKEN_PEPPER=" + values["platform_token_pepper"],
+                    "BACKEND_ENVIRONMENT=local",
                     "BACKEND_INSTALLATION_ID=" + installation,
                     "BACKEND_RESOURCE_KEY=" + values["platform_resource_encryption_key"],
                     "BACKEND_RESOURCE_KEY_ID=acceptance",
-                    "API_METRICS_TOKEN=" + values["platform_metrics_token"],
                     "BACKEND_OPA_URL=http://opa:8181",
                     "BACKEND_LOCAL_PROVIDER_ENABLED=true",
+                    "BACKEND_DOCKER_URL=unix:///var/run/docker.sock",
+                    "BACKEND_POSTGRES_IMAGE=postgres:16",
+                    "BACKEND_ADVERTISED_HOST=127.0.0.1",
+                    "DOCKER_SOCKET_PATH=" + docker_url.removeprefix("unix://"),
+                    "DOCKER_SOCKET_GID=" + docker_socket_gid,
+                    "API_IMAGE=devops-hub-api:local",
+                    "OPA_IMAGE=devops-hub-opa:local",
+                    "POSTGRES_IMAGE=postgres:16.6",
+                    "REDIS_IMAGE=redis:7.4-alpine",
+                    "API_PORT=8000",
+                    "TASKIQ_REDIS_MAX_MEMORY=256mb",
+                    "API_METRICS_TOKEN=" + values["platform_metrics_token"],
+                    "TASKIQ_REDIS_URL=redis://redis:6379/0",
                     "API_COOKIE_SECURE=false",
                     "API_ALLOWED_ORIGINS=http://127.0.0.1:8000",
                 ]
@@ -90,17 +104,19 @@ def test_packaged_stack():
         backend_env.chmod(0o600)
         env = acceptance_environment(docker_url)
         docker_cli = ["docker", "--host", docker_url]
-        env["PLATFORM_DOCKER_GID"] = str(Path(docker_url.removeprefix("unix://")).stat().st_gid)
+        env["DOCKER_SOCKET_GID"] = docker_socket_gid
         rendered = subprocess.run(
             [
                 *docker_cli,
                 "compose",
                 "--env-file",
-                os.devnull,
+                str(backend_env),
                 "-p",
                 project,
                 "-f",
                 str(root / "compose.yaml"),
+                "--profile",
+                "workers",
                 "config",
                 "--no-env-resolution",
                 "--format",
@@ -117,37 +133,20 @@ def test_packaged_stack():
                 "Cannot render isolated acceptance Compose model; private output suppressed"
             )
         model = json.loads(rendered.stdout)
-        # Provider acceptance owns its worker; it is not a local-stack service.
-        model["services"]["worker"] = {
-            **model["services"]["migrate"],
-            "command": [
-                "python",
-                "-m",
-                "devops_platform.infra.provisioning.workers.resource_worker",
-            ],
-            "restart": "unless-stopped",
-            "depends_on": {
-                "postgres": {"condition": "service_healthy"},
-                "migrate": {"condition": "service_completed_successfully"},
-            },
-            "volumes": [
-                {
-                    "type": "bind",
-                    "source": docker_url.removeprefix("unix://"),
-                    "target": "/var/run/docker.sock",
-                }
-            ],
-            "group_add": [env["PLATFORM_DOCKER_GID"]],
-        }
+        # Use the packaged Taskiq worker with the explicitly selected Docker
+        # socket; Redis remains private to this isolated Compose project.
+        model["services"]["task-worker"]["volumes"] = [
+            {
+                "type": "bind",
+                "source": docker_url.removeprefix("unix://"),
+                "target": "/var/run/docker.sock",
+            }
+        ]
+        assert model["services"]["task-worker"]["group_add"] == [docker_socket_gid]
         for name, service in model["services"].items():
             service.pop("build", None)
             service["pull_policy"] = "missing"
-            if name in {"postgres", "migrate", "api", "worker"}:
-                # The canonical Compose file uses interpolated environment
-                # fields; this isolated test supplies its own private env file.
-                service.pop("environment", None)
-                service["env_file"] = [str(backend_env)]
-            if name in {"migrate", "api", "worker"}:
+            if name in {"migrate", "api", "task-worker", "task-scheduler"}:
                 service["image"] = os.environ.get("PLATFORM_TEST_API_IMAGE", "devops-hub-api:local")
             if name == "opa":
                 service["image"] = os.environ.get("PLATFORM_TEST_OPA_IMAGE", "devops-hub-opa:local")
@@ -181,6 +180,8 @@ def test_packaged_stack():
             run(
                 compose
                 + [
+                    "--profile",
+                    "workers",
                     "up",
                     "-d",
                     "--no-build",
@@ -188,6 +189,8 @@ def test_packaged_stack():
                     "--wait-timeout",
                     "90",
                     "api",
+                    "task-worker",
+                    "task-scheduler",
                 ]
             )
             api = run(compose + ["ps", "-q", "api"])
@@ -357,7 +360,18 @@ async def probe():
 asyncio.run(probe())
             """
             checked_probe = subprocess.run(
-                compose + ["run", "--rm", "--no-deps", "-T", "worker", "python", "-"],
+                compose
+                + [
+                    "--profile",
+                    "workers",
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "-T",
+                    "task-worker",
+                    "python",
+                    "-",
+                ],
                 cwd=path,
                 env=env,
                 text=True,
@@ -367,7 +381,6 @@ asyncio.run(probe())
             )
             if checked_probe.returncode:
                 raise RuntimeError("Owned local-target probe failed; private details suppressed")
-            run(compose + ["up", "-d", "--no-build", "worker"])
             with httpx.Client(
                 base_url="http://127.0.0.1:8000", timeout=10, trust_env=False
             ) as client:
@@ -415,7 +428,10 @@ asyncio.run(probe())
                     print("Packaged sanitized resource state:", json.dumps(data))
                     print(
                         "Packaged sanitized worker events:",
-                        run(compose + ["logs", "--tail", "10", "worker"], check=False),
+                        run(
+                            compose + ["logs", "--tail", "10", "task-worker"],
+                            check=False,
+                        ),
                     )
                 assert data.get("status") == "ready", "Packaged worker did not provision"
                 assert (

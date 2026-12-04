@@ -67,6 +67,7 @@ from devops_platform.domain.value_objects.project_identifier import ProjectIdent
 from devops_platform.domain.value_objects.project_registration import ProjectRegistration
 from devops_platform.domain.value_objects.repository_slug import RepositorySlug
 from devops_platform.domain.value_objects.resource_name import ResourceName
+from devops_platform.infra.security.fingerprint import Sha256RequestFingerprint
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 OTHER_PROJECT_ID = UUID("22222222-2222-4222-8222-222222222222")
@@ -198,11 +199,11 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             repository.calls, [("register_project", registration, PROJECT_ID, TEAM_ID)]
         )
 
-    def test_request_rejects_malformed_key_or_display_name_at_construction(self) -> None:
+    def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
         invalid = (
             ("bad key", _command()),
             ("valid-key", _command(display_name="  ")),
-            ("valid-key", _command(display_name=" " * 100 + "x")),
+            ("valid-key", _command(display_name="x" * 101)),
         )
         for key, command in invalid:
             with self.subTest(key=key), self.assertRaises(DomainError):
@@ -213,7 +214,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         service = RequestTemporaryDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
-            lambda command: "fingerprint",
+            Sha256RequestFingerprint(),
             INSTALLATION_ID,
         )
 
@@ -242,7 +243,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         service = RequestTemporaryDatabaseHandler(
             repository,
             ApprovedPostgresCatalog((option,)),
-            lambda command: "stable-fingerprint",
+            Sha256RequestFingerprint(),
             INSTALLATION_ID,
         )
 
@@ -269,7 +270,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         service = RequestTemporaryDatabaseHandler(
             repository,
             ApprovedPostgresCatalog((option,)),
-            lambda command: "fingerprint",
+            Sha256RequestFingerprint(),
             INSTALLATION_ID,
         )
 
@@ -293,7 +294,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         service = RequestTemporaryDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
-            lambda command: "same-fingerprint",
+            Sha256RequestFingerprint(),
             INSTALLATION_ID,
         )
 
@@ -315,7 +316,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         service = RequestTemporaryDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
-            lambda command: "different-fingerprint",
+            Sha256RequestFingerprint(),
             INSTALLATION_ID,
         )
 
@@ -400,7 +401,9 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 class CatalogApplicationTests(unittest.TestCase):
     def test_catalog_exposes_default_postgres_as_not_requestable(self) -> None:
         result = asyncio.run(
-            ReadCatalogQueryHandler().execute(ReadCatalog(access=_access("catalog:read")))
+            ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
+                ReadCatalog(access=_access("catalog:read"))
+            )
         )
 
         self.assertEqual(result.project_id, PROJECT_ID)

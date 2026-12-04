@@ -1,0 +1,17 @@
+"""Adapt outbox topics to task definitions owned by their bounded contexts."""
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+
+class TaskiqOutboxPublisher:
+    def __init__(self, tasks: Mapping[str, Any]) -> None:
+        self._tasks = dict(tasks)
+
+    async def publish(self, topic: str, payload: Mapping[str, Any], message_id: UUID) -> None:
+        task = self._tasks.get(topic)
+        if task is None:
+            raise ValueError("Unsupported outbox task topic")
+        kicker = await task.kicker()
+        await kicker.with_task_id(str(message_id)).kiq(**dict(payload))

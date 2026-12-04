@@ -113,8 +113,8 @@ class _SessionFactoryOverride(Provider):
 
 
 class _ActionOverrides(Provider):
-    def __init__(self, reads: _ResourceReadTracker, *, component: str) -> None:
-        super().__init__(component=component)
+    def __init__(self, reads: _ResourceReadTracker) -> None:
+        super().__init__()
         self._reads = reads
 
     @provide(scope=Scope.ACTION, provides=ResourceRepository, override=True)
@@ -134,7 +134,7 @@ def _container(sessions: _SessionFactory, reads: _ResourceReadTracker) -> AsyncC
         database_settings,
         overrides=(
             _SessionFactoryOverride(sessions),
-            _ActionOverrides(reads, component="platform_action"),
+            _ActionOverrides(reads),
             _AuthorizerOverride(),
         ),
     ).combined()

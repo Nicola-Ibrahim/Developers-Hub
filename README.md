@@ -25,10 +25,11 @@ The frontend is an external system that consumes the API. Its source and deploym
 
 Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, and Python 3.
 
-From the repository root, `scripts/dev.sh up` initializes private credentials
-and builds the API and OPA images from the current checkout before starting
-the stack. The canonical `compose.yaml` contains image references only and
-uses `pull_policy: missing`; the development script owns local image builds.
+Copy `.env.example` to `.env` and fill in the required settings, or provide
+them through the environment or a secret provider. From the repository root,
+`scripts/dev.sh up` builds the API and OPA images from the current checkout
+before starting the stack. The canonical `compose.yaml` uses image references
+with `pull_policy: missing`; the development script owns local image builds.
 PostgreSQL stores data in `devops-hub_control_plane_data`. Alembic completes
 before the API starts. The API and OPA run without source or policy mounts.
 
@@ -47,26 +48,32 @@ scripts/db.sh host upgrade
 scripts/dev.sh backend
 ```
 
-Workers use the optional Compose `workers` profile, or can run as native
-processes with host-accessible PostgreSQL and OPA:
+FastAPI, the Taskiq worker, and the single Taskiq scheduler are separate Compose
+services that use the same backend image. The optional `workers` profile starts
+the worker and scheduler. The API receives database, backend, and HTTP settings;
+the worker receives database, backend, and Taskiq settings plus the Docker socket
+needed for provider effects; the scheduler receives only Taskiq settings.
+Set `DOCKER_SOCKET_GID` to the host socket's group when the worker needs it;
+Compose defaults to the unprivileged application group. The API and scheduler
+do not receive Docker socket access. Redis is private to the Compose network and persists its stream
+data on a named volume:
 
 ```sh
-uv run python -m devops_platform.infra.provisioning.workers.resource_worker
-uv run python -m devops_platform.infra.provisioning.workers.application_worker
+docker compose --profile workers up -d task-worker task-scheduler
 ```
 
-The local Docker providers require a reachable Unix socket specified by
-`BACKEND_DOCKER_URL`. Compose leaves the Docker socket unmounted. If you
-intentionally grant Docker access to a container, pass it to the worker only
-and give the worker process permission to use it. Resource provisioning
-requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID and the
-resource encryption key. The application Docker adapter also uses an
-operator-approved image allowlist.
+Resource provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an
+installation ID and the resource encryption key. The application Docker adapter
+also uses an operator-approved image allowlist.
 
 Runtime configuration is separated by owner: `DATABASE_*` configures the
-database connection, `BACKEND_*` configures backend services and workers, and
-`API_*` configures HTTP behavior. The API and workers receive only the settings
-they need through Compose.
+database connection, `BACKEND_*` configures backend services and workers, `API_*`
+configures HTTP behavior, and `TASKIQ_*` configures task transport. Compose reads
+values from the root `.env` and invoking system environment, and each service
+receives only its required variables. `POSTGRES_*` initialization credentials
+are isolated to PostgreSQL; API and worker receive only `DATABASE_URL`. API
+cookie/metrics secrets are not passed to background services. Environment values
+from an external secret provider can override `.env` values in the Compose process.
 
 Run checks with:
 
@@ -89,17 +96,17 @@ release tag and authenticate to GHCR first if the packages are private.
 version=v1.0.0
 project=devops-hub
 curl --fail --silent --show-error --location \
-  "https://raw.githubusercontent.com/Nicola-Ibrahim/Devops-Hub/${version}/scripts/helpers/init_env.py" \
-  --output init_env.py
-python3 init_env.py . --project-name "$project"
+  "https://raw.githubusercontent.com/Nicola-Ibrahim/Devops-Hub/${version}/.env.example" \
+  --output .env.example
+cp .env.example .env
+# Fill required values, or inject them through the environment/secret provider.
 docker compose --env-file .env --project-name "$project" \
   -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" up -d --wait
 ```
 
 The versioned Compose OCI artifact references immutable image digests and
-loads credentials from your local `.env`. Keep that file private and retain
-it for the lifetime of the project volume. The initializer refuses to
-generate replacement credentials when the volume already exists. On a
+loads values from your local `.env` and the invoking environment. Keep the
+file private and retain matching database credentials for the project volume. On a
 machine with an existing checkout stack, stop it first to free port 8000
 and choose a distinct project name for a separate database. Use the same
 Compose arguments with `down` to stop the stack and preserve its data.

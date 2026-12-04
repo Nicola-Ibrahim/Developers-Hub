@@ -1,12 +1,11 @@
 """Accept an idempotent temporary database request."""
 
-from collections.abc import Callable
 from uuid import UUID, uuid4
 
 from devops_platform.application.interfaces.resources import ResourceRepository
+from devops_platform.application.interfaces.software_delivery import RequestFingerprint
 from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
 from devops_platform.application.resource_management.submit_database_request.command import (
-    DatabaseRequest,
     RequestTemporaryDatabase,
 )
 from devops_platform.application.resource_management.submit_database_request.result import (
@@ -25,7 +24,7 @@ class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
         self,
         repository: ResourceRepository,
         catalog: ApprovedPostgresCatalog,
-        fingerprint: Callable[[DatabaseRequest], str],
+        fingerprint: RequestFingerprint,
         installation_id: UUID | None,
     ) -> None:
         self.repository = repository
@@ -36,7 +35,7 @@ class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
     async def execute(self, message: RequestTemporaryDatabase) -> AcceptedDatabaseRequest:
         access, command = message.access, message.request
         idempotency_key = IdempotencyKey(message.idempotency_key)
-        request_hash = self.fingerprint(command)
+        request_hash = self.fingerprint.for_value(command)
         replay = await self.repository.replay_request(access, idempotency_key, request_hash)
         if replay is not None:
             return AcceptedDatabaseRequest(replay.resource_id, replay.operation_id, replay.status)

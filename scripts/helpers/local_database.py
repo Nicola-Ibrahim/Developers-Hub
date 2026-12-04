@@ -118,6 +118,8 @@ def _configured_url(values: dict[str, str], target: str) -> str:
         raise InvalidConfiguration("Set DATABASE_URL or DATABASE_URL_FILE")
     if any(key.endswith("_FILE") for key in values):
         raise InvalidConfiguration("Compose database _FILE settings are unsupported")
+    if "DATABASE_URL_FILE" in os.environ:
+        raise InvalidConfiguration("Compose requires DATABASE_URL as a direct environment value")
     if any(name in values for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR")):
         raise InvalidConfiguration("Compose configuration refuses libpq redirection variables")
     value = values.get("DATABASE_URL")
@@ -181,6 +183,16 @@ def main() -> int:
             if any(key != key.upper() and key.upper() in relevant for key in os.environ):
                 raise InvalidConfiguration("Local commands require uppercase configuration names")
         values = _dotenv(args.root / ".env") if args.target == "compose" else {}
+        if args.target == "compose":
+            for name in (
+                "DATABASE_URL",
+                "POSTGRES_DB",
+                "POSTGRES_USER",
+                "POSTGRES_PASSWORD",
+                "BACKEND_ENVIRONMENT",
+            ):
+                if name in os.environ:
+                    values[name] = os.environ[name]
         environment = (
             os.environ.get("BACKEND_ENVIRONMENT", "local")
             if args.target == "host"

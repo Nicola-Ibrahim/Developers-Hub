@@ -2,12 +2,12 @@
 # Local Compose operations and interactive service routing.
 
 docker_start() {
+  local api_image=devops-hub-api:local opa_image=devops-hub-opa:local
   [[ $# -eq 0 ]] || { fail 'up takes no options' 2; return $?; }
   require_local_docker || return 1
-  python3 "${REPO_ROOT}/scripts/helpers/init_env.py" --project-name "${DEVOPS_HUB_PROJECT:-devops-hub}" || return 1
   python3 "${REPO_ROOT}/scripts/helpers/local_database.py" --target compose --root "$REPO_ROOT" || return 1
-  docker build --tag devops-hub-api:local --file "${REPO_ROOT}/Dockerfile" "${REPO_ROOT}" || { fail 'Could not build the local API image.'; return 1; }
-  docker build --tag devops-hub-opa:local --file "${REPO_ROOT}/infrastructure/policies/Dockerfile" "${REPO_ROOT}/infrastructure/policies" || { fail 'Could not build the local OPA image.'; return 1; }
+  docker build --tag "$api_image" --file "${REPO_ROOT}/Dockerfile" "${REPO_ROOT}" || { fail 'Could not build the local API image.'; return 1; }
+  docker build --tag "$opa_image" --file "${REPO_ROOT}/infrastructure/policies/Dockerfile" "${REPO_ROOT}/infrastructure/policies" || { fail 'Could not build the local OPA image.'; return 1; }
   if ! local_compose up -d --wait postgres; then
     local_compose stop postgres >/dev/null 2>&1 || true
     fail 'PostgreSQL did not accept the credentials in .env. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'

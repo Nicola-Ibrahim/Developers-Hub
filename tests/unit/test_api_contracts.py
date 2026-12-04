@@ -15,6 +15,7 @@ from api.platform.resources.schemas import RenewRequest, ResourceRequest, Resour
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
+from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
 from devops_platform.application.resource_management.catalog.handler import ReadCatalogQueryHandler
 from devops_platform.application.resource_management.catalog.query import ReadCatalog
 from devops_platform.application.software_delivery.shared.models import WebhookResult
@@ -417,7 +418,9 @@ def test_http_transport_works_with_fake_application_ports():
     class FakePlatformModule:
         async def query(self, message):
             assert isinstance(message, ReadCatalog)
-            return Result.ok(await ReadCatalogQueryHandler().execute(message))
+            return Result.ok(
+                await ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(message)
+            )
 
     class FakeCapabilities(Provider):
         @provide(scope=Scope.REQUEST)

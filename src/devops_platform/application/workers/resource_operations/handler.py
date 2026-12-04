@@ -30,9 +30,9 @@ class ResourceWorkerHandler:
             if not await self.queue.heartbeat(job):
                 return
 
-    async def tick(self) -> bool:
+    async def process(self, operation_id: UUID | None = None) -> bool:
         await self.queue.sweep()
-        job = await self.queue.claim()
+        job = await self.queue.claim(operation_id)
         if job is None:
             return False
         pulse = asyncio.create_task(self._heartbeat(job))
@@ -58,3 +58,7 @@ class ResourceWorkerHandler:
             pulse.cancel()
             await asyncio.gather(pulse, return_exceptions=True)
         return True
+
+    async def tick(self) -> bool:
+        """Claim any due operation; retained for recovery and focused tests."""
+        return await self.process()

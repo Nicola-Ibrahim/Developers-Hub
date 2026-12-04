@@ -38,6 +38,7 @@ from devops_platform.infra.persistence.repositories.worker_queue import (
 )
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from identity.infra.persistence.models.user import InternalUserRow
+from shared.outbox.model import OutboxMessage
 
 pytestmark = pytest.mark.postgres
 KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
@@ -215,6 +216,25 @@ def test_stale_failure_cannot_overwrite_new_generation_or_clear_uncertainty(post
             assert (resource.status, resource.failure_code, resource.desired_state) == before
             assert operation.status == "cancelled"
             assert operation.provider_outcome_uncertain is True
+    finally:
+        asyncio.run(database.dispose())
+
+
+def test_retry_schedule_and_outbox_wakeup_commit_together(postgres_engine):
+    installation_id, _, operation_id, _ = seed_resource(postgres_engine)
+    database, queue = queue_for(postgres_engine, installation_id)
+    try:
+        job = asyncio.run(queue.claim(operation_id))
+        assert job is not None
+        asyncio.run(queue.failed(job, ProviderFailure("temporary_failure", uncertain=False)))
+        with Session(postgres_engine) as session:
+            operation = session.get(Operation, operation_id)
+            message = session.scalar(select(OutboxMessage))
+            assert operation is not None and operation.status == "pending"
+            assert message is not None
+            assert message.topic == "devops_platform.resources.process_operation"
+            assert message.payload == {"operation_id": str(operation_id)}
+            assert message.available_at == operation.next_attempt_at
     finally:
         asyncio.run(database.dispose())
 

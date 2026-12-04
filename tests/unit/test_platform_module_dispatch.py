@@ -45,8 +45,7 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
         container = BackendContainer(backend_settings, database_settings).combined()
         try:
             async with container() as request_scope, request_scope(scope=Scope.ACTION) as scope:
-                component = "platform_action"
-                repository = await scope.get(ResourceRepository, component=component)
+                repository = await scope.get(ResourceRepository)
                 for handler in (
                     RequestTemporaryDatabaseHandler,
                     RenewDatabaseLeaseHandler,
@@ -54,14 +53,14 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
                     ListResourceActivityQueryHandler,
                     ReadResourcesHandler,
                 ):
-                    assert (await scope.get(handler, component=component)).repository is repository
+                    assert (await scope.get(handler)).repository is repository
                 handlers = (
                     *PLATFORM_HANDLER_REGISTRY.commands.values(),
                     *PLATFORM_HANDLER_REGISTRY.queries.values(),
                 )
                 for handler in handlers:
-                    assert isinstance(await scope.get(handler, component=component), handler)
-                await (await scope.get(AsyncSession, component=component)).close()
+                    assert isinstance(await scope.get(handler), handler)
+                await (await scope.get(AsyncSession)).close()
         finally:
             await container.close()
 

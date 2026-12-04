@@ -137,7 +137,7 @@ class IdentityModule(IdentityModuleContract):
         ) -> SessionPrincipal:
             token_id = None
             target = None
-            if isinstance(message, (RotatePersonalTokenCommand, RevokePersonalTokenCommand)):
+            if isinstance(message, RotatePersonalTokenCommand | RevokePersonalTokenCommand):
                 token_id = message.token_id
                 if tokens is None:
                     raise SessionAuthenticationRejected()
@@ -163,16 +163,14 @@ class IdentityModule(IdentityModuleContract):
             project_id = principal.project_id
             role = principal.role
             denied = AuthorizationDenied()
-            if isinstance(message, (ProfileQuery, SecurityHistoryQuery, UpdateProfileCommand)):
+            if isinstance(message, ProfileQuery | SecurityHistoryQuery | UpdateProfileCommand):
                 kind = "profile"
             if isinstance(
                 message,
-                (
-                    CreatePersonalTokenCommand,
-                    ListPersonalTokensQuery,
-                    RotatePersonalTokenCommand,
-                    RevokePersonalTokenCommand,
-                ),
+                CreatePersonalTokenCommand
+                | ListPersonalTokensQuery
+                | RotatePersonalTokenCommand
+                | RevokePersonalTokenCommand,
             ):
                 kind = "token"
             if token_id is not None:
@@ -227,20 +225,14 @@ class IdentityModule(IdentityModuleContract):
         async with self._container(scope=Scope.ACTION) as action_container:
             mediator = Mediator(
                 IDENTITY_HANDLER_REGISTRY,
-                lambda handler_type: action_container.get(
-                    handler_type, component="identity_action"
-                ),
+                action_container.get,
             )
-            unit = await action_container.get(SqlAlchemyUnitOfWork, component="identity_action")
+            unit = await action_container.get(SqlAlchemyUnitOfWork)
 
             async def run() -> ResultT:
                 if precondition is not None:
-                    sessions = await action_container.get(
-                        SessionRepository, component="identity_action"
-                    )
-                    tokens = await action_container.get(
-                        ApiTokenRepository, component="identity_action"
-                    )
+                    sessions = await action_container.get(SessionRepository)
+                    tokens = await action_container.get(ApiTokenRepository)
                     await precondition(sessions, tokens)
                 return await dispatch(mediator)
 

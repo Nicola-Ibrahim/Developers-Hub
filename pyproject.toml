@@ -16,6 +16,8 @@ dependencies = [
     "pydantic-settings>=2.8,<3",
     "pyjwt>=2.10,<3",
     "sqlalchemy[asyncio]>=2.0,<2.1",
+    "taskiq>=0.12,<1",
+    "taskiq-redis>=1.2.4,<2",
     "uvicorn>=0.34,<1",
 ]
 
@@ -30,7 +32,15 @@ build-backend = "hatchling.build"
 entrypoint = "api.asgi:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+only-include = [
+    "src/api",
+    "src/backend.py",
+    "src/backend_settings.py",
+    "src/devops_platform",
+    "src/identity",
+    "src/shared",
+]
+sources = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

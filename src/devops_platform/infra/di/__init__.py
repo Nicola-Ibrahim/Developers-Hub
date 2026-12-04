@@ -1,1 +1,0 @@
-"""Dishka providers for DeveloperPlatform."""

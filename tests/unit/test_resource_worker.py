@@ -36,8 +36,8 @@ class Queue:
     async def sweep(self) -> None:
         self.calls.append(("sweep",))
 
-    async def claim(self) -> ProvisioningJob | None:
-        self.calls.append(("claim",))
+    async def claim(self, operation_id=None) -> ProvisioningJob | None:
+        self.calls.append(("claim", operation_id))
         return self.claimed
 
     async def heartbeat(self, claimed: ProvisioningJob) -> bool:
@@ -106,6 +106,17 @@ def test_tick_sweeps_and_provisions_only_after_claim_and_fence():
     ]
     assert [call[0] for call in provider.calls] == ["provision"]
     assert queue.calls[-1][2] == provider.endpoint
+
+
+def test_process_claims_only_the_requested_operation():
+    claimed = job()
+    queue = Queue(claimed)
+    provider = Provider()
+
+    assert asyncio.run(
+        ResourceWorkerHandler(queue, provider, allow_guard()).process(claimed.operation_id)
+    )
+    assert queue.calls[1] == ("claim", claimed.operation_id)
 
 
 def test_reconcile_is_observational_and_delete_records_provider_observation():

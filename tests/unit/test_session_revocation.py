@@ -6,7 +6,6 @@ from uuid import uuid4
 from dishka import Provider, Scope, make_async_container, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend import IdentityActionProvider as IdentityActionIntegrationProvider
 from backend_settings import BackendSettings
 from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
 from identity.application.authentication.authenticate_session.handler import (
@@ -15,7 +14,6 @@ from identity.application.authentication.authenticate_session.handler import (
 from identity.application.authentication.logout import handler as logout_module
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.authentication.logout.handler import LogoutHandler
-from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.sessions.list_sessions.handler import ListSessionsHandler
 from identity.application.sessions.revoke_all_sessions import handler as revoke_all_sessions_module
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
@@ -28,9 +26,15 @@ from identity.application.sessions.select_active_project.handler import SelectAc
 from identity.domain.aggregates.session import Session
 from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.infra.di.action_provider import IdentityActionProvider
-from identity.infra.di.providers import IdentityTokenScopePolicy
-from shared.db.settings import DatabaseSettings
+from identity.infra.providers import (
+    IdentityProvider,
+    IdentityTokenScopePolicy,
+)
+from shared.authorization.credentials import RequestCredentials
+from shared.backend.providers import (
+    IdentityApiTransactionProvider,
+    IdentityPlatformIntegrationProvider,
+)
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 
@@ -142,7 +146,7 @@ def test_logout_and_revoke_all_write_using_prevalidated_session_context(monkeypa
     ]
 
 
-def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None:
+def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None:
     created_sessions = []
 
     class FakeSession:
@@ -157,14 +161,6 @@ def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session(
 
     session_factory = SessionFactory()
     backend_settings = BackendSettings(token_pepper="t" * 40)
-    database_settings = DatabaseSettings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
-    )
-
-    class Hasher:
-        @staticmethod
-        def digest(value: str) -> str:
-            return value
 
     class RootProvider(Provider):
         @provide(scope=Scope.APP)
@@ -172,34 +168,29 @@ def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session(
             return session_factory
 
         @provide(scope=Scope.APP)
-        def hasher(self) -> TokenHasher:
-            return Hasher()
-
-        @provide(scope=Scope.APP)
-        def generator(self) -> TokenGenerator:
-            class Generator:
-                def generate(self) -> str:
-                    return "generated"
-
-            return Generator()
-
-        @provide(scope=Scope.APP)
         def backend_settings(self) -> BackendSettings:
             return backend_settings
-
-        @provide(scope=Scope.APP)
-        def database_settings(self) -> DatabaseSettings:
-            return database_settings
 
         @provide(scope=Scope.APP)
         def token_scope_policy(self) -> IdentityTokenScopePolicy:
             return IdentityTokenScopePolicy(("catalog:read",))
 
+        @provide(scope=Scope.REQUEST)
+        def request_credentials(self) -> RequestCredentials:
+            return RequestCredentials()
+
+        @provide(scope=Scope.ACTION)
+        def action_session(self, sessions: async_sessionmaker[AsyncSession]) -> AsyncSession:
+            return sessions()
+
+        unit = provide(SqlAlchemyUnitOfWork, scope=Scope.ACTION)
+
     async def verify() -> None:
         container = make_async_container(
             RootProvider(),
-            IdentityActionIntegrationProvider(component="identity_action"),
-            IdentityActionProvider(component="identity_action"),
+            IdentityProvider(),
+                IdentityApiTransactionProvider(),
+            IdentityPlatformIntegrationProvider(),
         )
         try:
             for handler_type in (
@@ -213,9 +204,9 @@ def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session(
                 CreatePersonalTokenHandler,
             ):
                 async with container(scope=Scope.ACTION) as action:
-                    handler = await action.get(handler_type, component="identity_action")
+                    handler = await action.get(handler_type)
                     session = created_sessions[-1]
-                    unit = await action.get(SqlAlchemyUnitOfWork, component="identity_action")
+                    unit = await action.get(SqlAlchemyUnitOfWork)
                     if handler_type in (
                         LogoutHandler,
                         RevokeAllSessionsHandler,

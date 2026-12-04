@@ -262,7 +262,7 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
             ),
         )
         assert isinstance(prepared, PreparedPasswordChange)
-        assert prepared.credential_version == 7
+        assert prepared.expected_version == 7
         assert hasher.verify("new-password-value", prepared.encoded_password)
         assert "new-password-value" not in repr(prepared)
         with pytest.raises(SessionAuthenticationRejected):

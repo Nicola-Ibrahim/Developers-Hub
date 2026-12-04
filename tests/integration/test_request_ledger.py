@@ -45,6 +45,7 @@ from devops_platform.infra.persistence.repositories.project_registration import 
 )
 from devops_platform.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from identity.infra.persistence.models.user import InternalUserRow
+from shared.outbox.model import OutboxMessage
 
 pytestmark = pytest.mark.postgres
 
@@ -265,6 +266,10 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
             assert session.scalar(select(func.count()).select_from(Reservation)) == 1
             assert session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 1
             assert session.scalar(select(func.count()).select_from(ResourceActivityRow)) == 1
+            outbox_message = session.scalar(select(OutboxMessage))
+            assert outbox_message is not None
+            assert outbox_message.topic == "devops_platform.resources.process_operation"
+            assert outbox_message.payload == {"operation_id": str(first.operation_id)}
         with pytest.raises(PlatformRequestError) as conflict:
             asyncio.run(request(database, user_id, project_id, environment_id, digest="b" * 64))
         assert conflict.value.code == "idempotency_conflict"
@@ -655,7 +660,14 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
         with pytest.raises(RuntimeError):
             asyncio.run(rolled_back())
         with Session(postgres_engine) as session:
-            for model in (Resource, Operation, Reservation, IdempotencyRecord, ResourceActivityRow):
+            for model in (
+                Resource,
+                Operation,
+                Reservation,
+                IdempotencyRecord,
+                ResourceActivityRow,
+                OutboxMessage,
+            ):
                 assert session.scalar(select(func.count()).select_from(model)) == 0
     finally:
         asyncio.run(database.dispose())

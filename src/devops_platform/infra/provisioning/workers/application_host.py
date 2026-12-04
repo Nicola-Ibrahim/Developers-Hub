@@ -55,31 +55,51 @@ class ApplicationDeliveryHost:
         self.resources = resources
         self.deployer = deployer
 
-    async def tick(self) -> bool:
+    async def process_step(self, step_id: UUID) -> bool:
+        """Claim and process one durable delivery step by its stable identifier."""
         now = datetime.now(UTC)
         claim = await self._worker_transaction(
-            lambda repo: self._claim(repo, now), lambda result: result
+            lambda repo: repo.claim_step_by_id(step_id, now, 30), lambda result: result
         )
         if claim is None:
             return False
+        await self._process_claim(claim)
+        return True
+
+    async def due_delivery_step_ids(self, limit: int = 100) -> list[tuple[UUID, int]]:
+        """List bounded eligible work so the scheduler can restore missing tasks."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        now = datetime.now(UTC)
+
+        async def recover(
+            repository: SQLAlchemyApplicationDeliveryRepository,
+        ) -> list[tuple[UUID, int]]:
+            # Preview expiry may create cleanup work; scan it in the same committed
+            # transaction so the scheduler can enqueue the new durable step.
+            await repository.expire_previews(now, limit)
+            return await repository.due_step_ids(now, limit)
+
+        return await self._worker_transaction(recover, list)
+
+    async def _process_claim(self, claim: DeliveryClaim) -> None:
         heartbeat = asyncio.create_task(self._heartbeat(claim))
         try:
             async with self.effect_guard(claim.application_id) as acquired:
                 if not acquired:
                     await self._record_failure(claim, "application_busy", True)
-                    return True
+                    return
                 current = await self._worker_transaction(
                     lambda repo: repo.effect_is_current(claim, datetime.now(UTC)), bool
                 )
                 if not current:
-                    return True
+                    return
                 # Keep ownership through completion writes, so another deployment
                 # cannot remove this effect while its result is still uncertain.
                 await self._execute_and_complete(claim)
         finally:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
-        return True
 
     async def _execute_and_complete(self, claim: DeliveryClaim) -> None:
         try:
@@ -94,12 +114,6 @@ class ApplicationDeliveryHost:
             await self._record_failure(claim, "delivery_provider_failure", True)
         else:
             await self._record_success(claim, result)
-
-    async def _claim(
-        self, repository: SQLAlchemyApplicationDeliveryRepository, now: datetime
-    ) -> DeliveryClaim | None:
-        await repository.expire_previews(now, 100)
-        return await repository.claim_step(now, 30)
 
     async def _heartbeat(self, claim: DeliveryClaim) -> None:
         while True:
@@ -145,14 +159,3 @@ class ApplicationDeliveryHost:
             self.resources,
             self.deployer,
         )
-
-
-async def run_application_worker(
-    service: ApplicationDeliveryHost, *, once: bool = False, poll_seconds: float = 1
-) -> None:
-    while True:
-        worked = await service.tick()
-        if once:
-            return
-        if not worked:
-            await asyncio.sleep(poll_seconds)

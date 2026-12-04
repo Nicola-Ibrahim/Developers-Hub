@@ -51,6 +51,20 @@ from devops_platform.infra.persistence.models.resources import (
     ResourceActivityRow,
     ResourceSecret,
 )
+from shared.outbox.repository import OutboxRepository
+
+_RESOURCE_OPERATION_TOPIC = "devops_platform.resources.process_operation"
+
+
+async def _enqueue_resource_operation(
+    session: AsyncSession, operation: Operation, available_at: datetime
+) -> None:
+    await OutboxRepository().enqueue(
+        session,
+        _RESOURCE_OPERATION_TOPIC,
+        {"operation_id": str(operation.id)},
+        available_at=available_at,
+    )
 
 
 def _require_project(access: AccessContext, resource: Resource) -> None:
@@ -247,6 +261,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             )
             self._session.add(operation)
             await self._session.flush()
+            await _enqueue_resource_operation(self._session, operation, now)
             self._session.add(
                 ResourceActivityRow(
                     actor_id=actor_id,
@@ -260,6 +275,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         elif operation.status in {"failed", "cancelled"}:
             operation.status = "pending"
             operation.next_attempt_at = now
+            await _enqueue_resource_operation(self._session, operation, now)
         return operation
 
     async def connection(
@@ -589,6 +605,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             await self._session.flush()
             self._session.add(operation)
             await self._session.flush()
+            await _enqueue_resource_operation(self._session, operation, now)
             self._session.add_all(
                 [
                     Reservation(

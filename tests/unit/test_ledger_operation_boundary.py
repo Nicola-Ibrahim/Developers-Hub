@@ -43,15 +43,9 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
                 snapshots = []
                 for _ in range(2):
                     async with scope(scope=Scope.ACTION) as action_scope:
-                        request = await action_scope.get(
-                            RequestTemporaryDatabaseHandler, component="platform_action"
-                        )
-                        read = await action_scope.get(
-                            ReadResourcesHandler, component="platform_action"
-                        )
-                        unit = await action_scope.get(
-                            SqlAlchemyUnitOfWork, component="platform_action"
-                        )
+                        request = await action_scope.get(RequestTemporaryDatabaseHandler)
+                        read = await action_scope.get(ReadResourcesHandler)
+                        unit = await action_scope.get(SqlAlchemyUnitOfWork)
                         assert request.repository._session is read.repository._session
                         assert read.repository._session is unit.session
                         snapshots.append((request.repository, read.repository, unit.session))
@@ -151,7 +145,7 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
         database_settings,
         overrides=(
             Override(),
-            ActionOverride(component="platform_action"),
+            ActionOverride(),
             AuthorizationOverride(),
         ),
     ).combined()

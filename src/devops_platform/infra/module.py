@@ -89,7 +89,6 @@ _DELIVERY_MESSAGES = (
     ReadDeploymentHistory,
     ProcessGithubPreviewWebhook,
 )
-_ACTION_COMPONENT = "platform_action"
 
 
 def _target_not_found(*, application: bool) -> PlatformRequestError:
@@ -138,7 +137,7 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
 
     async def _run_signed_webhook(self, command: ProcessGithubPreviewWebhook) -> WebhookResult:
         async with self._container(scope=Scope.ACTION) as action_container:
-            unit = await action_container.get(SqlAlchemyUnitOfWork, component=_ACTION_COMPONENT)
+            unit = await action_container.get(SqlAlchemyUnitOfWork)
             handler = cast(
                 ProcessGithubPreviewWebhookHandler,
                 await self._mediator(action_container).resolve(command),
@@ -164,7 +163,7 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
         ):
             raise TypeError("Platform message lacks access context")
         async with self._container(scope=Scope.ACTION) as action_container:
-            unit = await action_container.get(SqlAlchemyUnitOfWork, component=_ACTION_COMPONENT)
+            unit = await action_container.get(SqlAlchemyUnitOfWork)
             mediator = self._mediator(action_container)
 
             async def authorized() -> ResultT:
@@ -285,7 +284,7 @@ class DeveloperPlatformModule(DeveloperPlatformModuleContract):
     def _mediator(container: AsyncContainer) -> Mediator:
         return Mediator(
             PLATFORM_HANDLER_REGISTRY,
-            lambda handler_type: container.get(handler_type, component=_ACTION_COMPONENT),
+            lambda handler_type: container.get(handler_type),
         )
 
     @staticmethod

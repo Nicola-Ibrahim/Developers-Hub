@@ -6,6 +6,9 @@
 !README.md
 !alembic.ini
 !docker-entrypoint.sh
+!scripts/
+!scripts/helpers/
+!scripts/helpers/check_wheel_imports.py
 !src/
 !src/**
 !migrations/

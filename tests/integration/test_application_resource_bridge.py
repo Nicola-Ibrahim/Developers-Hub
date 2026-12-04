@@ -37,6 +37,7 @@ from devops_platform.infra.provisioning.workers.application_resources import (
     LedgerApplicationResources,
 )
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
+from devops_platform.infra.security.fingerprint import ResourceLedgerRequestFingerprint
 from shared.authorization.models import AuthorizationDecision
 
 pytestmark = pytest.mark.postgres
@@ -219,6 +220,7 @@ def test_attachment_replays_and_cleanup_keeps_reservation_until_worker_confirms(
     adapter = LedgerApplicationResources(
         async_sessionmaker(database, expire_on_commit=False),
         ApprovedPostgresCatalog((PostgresOption(requestable=True, unavailable_reason=None),)),
+        ResourceLedgerRequestFingerprint(),
         uuid4(),
         authorizer,
     )
@@ -235,6 +237,7 @@ def test_attachment_replays_and_cleanup_keeps_reservation_until_worker_confirms(
         denied_adapter = LedgerApplicationResources(
             async_sessionmaker(database, expire_on_commit=False),
             adapter.catalog,
+            ResourceLedgerRequestFingerprint(),
             adapter.installation_id,
             deny_authorizer,
         )

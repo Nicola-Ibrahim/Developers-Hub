@@ -31,14 +31,17 @@ class DeveloperCommandTests(unittest.TestCase):
             source = SOURCE / "shell" / name
             if source.exists():
                 shutil.copy(source, self.root / "scripts/shell" / name)
-        shutil.copy(SOURCE / "helpers/init_env.py", self.root / "scripts/helpers/init_env.py")
         self.log = self.root / "docker.calls"
         self.command_log = self.root / "commands.calls"
         mock = self.root / "bin/docker"
         mock.write_text(
             '#!/bin/sh\nprintf "%s\\n" "$*" >> "$DOCKER_TEST_LOG"\n'
             'if [ "$1" = info ]; then exit "${DOCKER_TEST_INFO:-0}"; fi\n'
-            'if [ "$1" = volume ]; then exit 0; fi\nexit 0\n'
+            'if [ "$1" = volume ]; then exit 0; fi\n'
+            'case " $* " in *" config --format json "*) '
+            'printf \'{"services":{"api":{"image":"devops-hub-api:local"},'
+            '"opa":{"image":"devops-hub-opa:local"}}}\\n\';; esac\n'
+            'exit 0\n'
         )
         mock.chmod(0o755)
         for name in ("uv", "npm", "python3"):
@@ -124,7 +127,8 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertIsNotNone(services)
         names = re.findall(r"^  ([a-z][a-z0-9-]*):\s*$", services.group(1), re.MULTILINE)
         self.assertEqual(
-            names, ["postgres", "migrate", "api", "opa", "resource-worker", "application-worker"]
+            names,
+            ["postgres", "redis", "migrate", "api", "opa", "task-worker", "task-scheduler"],
         )
         self.assertIn("profiles: [workers]", compose)
         self.assertIn("control_plane_data:/var/lib/postgresql/data", compose)
@@ -136,8 +140,31 @@ class DeveloperCommandTests(unittest.TestCase):
             r"(?ms)^  migrate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
         )
         self.assertIsNotNone(migration)
-        self.assertIn("env_file: .env", migration.group(1))
-        self.assertNotIn("environment:", compose)
+        self.assertIn("DATABASE_URL: ${DATABASE_URL}", migration.group(1))
+        self.assertIn("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}", compose)
+        self.assertIn("environment:", compose)
+        worker = re.search(
+            r"(?ms)^  task-worker:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
+        )
+        scheduler = re.search(
+            r"(?ms)^  task-scheduler:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
+        )
+        self.assertIsNotNone(worker)
+        self.assertIsNotNone(scheduler)
+        self.assertIn("BACKEND_GITHUB_TOKEN:", worker.group(1))
+        self.assertNotIn("BACKEND_TOKEN_PEPPER:", worker.group(1))
+        self.assertIn("group_add:", worker.group(1))
+        self.assertIn("DOCKER_SOCKET_GID", worker.group(1))
+        self.assertIn("TASKIQ_REDIS_URL:", scheduler.group(1))
+        self.assertNotIn("DATABASE_URL:", scheduler.group(1))
+        self.assertNotIn("BACKEND_", scheduler.group(1))
+        self.assertNotIn("/var/run/docker.sock", scheduler.group(1))
+        self.assertNotIn("group_add:", scheduler.group(1))
+        api = re.search(r"(?ms)^  api:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose)
+        self.assertIsNotNone(api)
+        self.assertIn("BACKEND_TOKEN_PEPPER:", api.group(1))
+        self.assertNotIn("group_add:", api.group(1))
+        self.assertNotIn("DOCKER_SOCKET_GID", api.group(1))
         self.assertIn('PGPASSWORD=\\"$${POSTGRES_PASSWORD}\\" psql --no-password', compose)
         self.assertIn('published: "${API_PORT:-8000}"', compose)
         self.assertIn("host_ip: 127.0.0.1", compose)
@@ -145,6 +172,11 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertNotIn("pull_policy: build", compose)
         self.assertIn("pull_policy: missing", compose)
         self.assertIn("${API_IMAGE:-devops-hub-api:local}", compose)
+        self.assertIn("${POSTGRES_IMAGE:-postgres:16.6}", compose)
+        self.assertIn("${OPA_IMAGE:-devops-hub-opa:local}", compose)
+        self.assertIn('command: ["taskiq", "worker", "shared.taskiq.worker:broker"]', compose)
+        self.assertIn('"taskiq",\n        "scheduler",', compose)
+        self.assertIn('"--appendonly",\n        "yes"', compose)
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
         cache = self.root / ".pytest_cache"
@@ -161,7 +193,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertNotEqual(self.run_command("clean", "--apply").returncode, 0)
         self.assertTrue(outside.is_dir())
         self.assertEqual(self.run_command("logs", "arbitrary").returncode, 2)
-        for service in ("worker", "application-worker"):
+        for service in ("task-worker", "resource-worker", "application-worker"):
             self.assertEqual(self.run_command("logs", service).returncode, 2)
 
     def test_no_arguments_is_help_without_tty(self):
@@ -286,6 +318,7 @@ class DeveloperCommandTests(unittest.TestCase):
             + str(self.root)
             + " --project-name devops-hub up -d --wait --remove-orphans",
             self.log.read_text(),
+            self.command_log.read_text() + result.stderr,
         )
         self.assertIn("build --tag devops-hub-api:local", self.log.read_text())
         self.assertIn("build --tag devops-hub-opa:local", self.log.read_text())

@@ -51,6 +51,20 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_compose_system_environment_overrides_root_env_file(self) -> None:
+        result = self.run_helper(
+            "compose",
+            "POSTGRES_USER=file-user\nPOSTGRES_PASSWORD=file-password\nPOSTGRES_DB=file-db\n"
+            "DATABASE_URL=postgresql+psycopg://file-user:file-password@postgres:5432/file-db\n",
+            env={
+                "POSTGRES_USER": "system-user",
+                "POSTGRES_PASSWORD": "system-password",
+                "POSTGRES_DB": "system-db",
+                "DATABASE_URL": "postgresql+psycopg://system-user:system-password@postgres:5432/system-db",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_compose_rejects_split_database_credentials_without_echoing_them(self) -> None:
         result = self.run_helper(
             "compose",
@@ -224,7 +238,6 @@ class DatabaseCommandTests(unittest.TestCase):
             }
         )
         for key in (
-            "DATABASE_URL",
             "DATABASE_URL_FILE",
             "PGSERVICE",
             "PGSERVICEFILE",
@@ -236,12 +249,22 @@ class DatabaseCommandTests(unittest.TestCase):
         self.temp.cleanup()
 
     def invoke(self, *args: str, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+        environment = dict(self.env)
+        if args and args[0] == "compose":
+            environment.update(
+                {
+                    "DATABASE_URL": "postgresql+psycopg://fake:synthetic@postgres:5432/local",
+                    "POSTGRES_USER": "fake",
+                    "POSTGRES_PASSWORD": "synthetic",
+                    "POSTGRES_DB": "local",
+                }
+            )
         return subprocess.run(
             [str(self.entrypoint), *args],
             text=True,
             input=input_text,
             capture_output=True,
-            env=self.env,
+            env=environment,
             check=False,
         )
 

@@ -1,10 +1,11 @@
-"""Cold-process host wiring must not rely on migration/test import side effects."""
+"""Worker jobs are registered as Taskiq tasks, not polling entrypoints."""
 
-import inspect
+from devops_platform.infra.provisioning.workers.resource_tasks import (
+    RESOURCE_OPERATION_TASK,
+    process_resource_operation,
+)
+from shared.taskiq.broker import broker
 
-from devops_platform.infra.provisioning.workers import resource_worker
 
-
-def test_worker_does_not_register_migration_metadata_at_runtime():
-    assert "registered_metadata" not in vars(resource_worker)
-    assert "registered_metadata" not in inspect.getsource(resource_worker.run_worker)
+def test_resource_operation_task_is_registered_with_the_shared_broker():
+    assert broker.find_task(RESOURCE_OPERATION_TASK) is process_resource_operation

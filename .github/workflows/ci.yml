@@ -137,4 +137,16 @@ jobs:
           PLATFORM_TEST_OPA_IMAGE: devops-hub-opa:local
         run: uv run --frozen pytest -q tests/acceptance
       - name: Start source-independent stack from a clean directory
+        env:
+          POSTGRES_DB: platform
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: ci-test-password
+          DATABASE_URL: postgresql+psycopg://platform:ci-test-password@postgres:5432/platform
+          BACKEND_ENVIRONMENT: local
+          BACKEND_TOKEN_PEPPER: ci-test-token-pepper-at-least-32-characters
+          BACKEND_INSTALLATION_ID: 00000000-0000-0000-0000-000000000001
+          BACKEND_RESOURCE_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          BACKEND_RESOURCE_KEY_ID: ci
+          BACKEND_OPA_URL: http://opa:8181
+          API_COOKIE_SECURE: "false"
         run: bash scripts/smoke_stack.sh

@@ -134,7 +134,7 @@ def test_template_file_symlink_is_rejected(tmp_path: Path) -> None:
 
 
 def test_disabled_repository_adapter_does_not_claim_success() -> None:
-    from devops_platform.infra.providers.github import GitHubRepositoryAdapter
+    from devops_platform.infra.github import GitHubRepositoryAdapter
 
     adapter = GitHubRepositoryAdapter("", None)
 
@@ -158,7 +158,7 @@ def test_template_update_pr_preserves_user_changes_and_uses_owned_branch(monkeyp
     import httpx
 
     from devops_platform.application.interfaces.software_delivery import GeneratedFile
-    from devops_platform.infra.providers.github import GitHubRepositoryAdapter
+    from devops_platform.infra.github import GitHubRepositoryAdapter
 
     def digest(value):
         return hashlib.sha256(value).hexdigest()

@@ -61,6 +61,28 @@ PROJECT_ACCESS_IMPORTS = {
     },
 }
 
+# These Taskiq modules are worker-process composition points. They connect the
+# shared transport to subdomain-owned task definitions, so they may import the
+# task modules without granting shared infrastructure general domain knowledge.
+TASKIQ_HOST_COMPOSITION_MODULES = {
+    "shared.taskiq.provider",
+    "shared.taskiq.scheduler",
+    "shared.taskiq.worker",
+}
+
+# These exact shared modules compose providers across bounded contexts. They may
+# depend on context infrastructure, but may never import the API composition.
+BACKEND_COMPOSITION_MODULES = {
+    "shared.backend.composition",
+    "shared.backend.providers",
+}
+BACKEND_RUNTIME_IMPORTS = {
+    "shared.backend.runtime": {
+        "devops_platform.infra.worker_provider",
+        "devops_platform.infra.worker_provider.ApplicationWorkerProvider",
+    }
+}
+
 
 def imports(source, module, is_package=False):
     package = module if is_package else module.rpartition(".")[0]
@@ -87,12 +109,25 @@ def context_name(module):
 def violation(module, target):
     if target in PROJECT_ACCESS_IMPORTS.get(module, ()):
         return False
+    if module in BACKEND_COMPOSITION_MODULES:
+        if target.split(".")[0] == "api":
+            return True
+        if context_name(target) is not None:
+            return False
+    if target in BACKEND_RUNTIME_IMPORTS.get(module, ()):
+        return False
+    if module == "shared.backend.runtime" and target.split(".")[0] == "api":
+        return True
     root = module.split(".")[0]
     other = target.split(".")[0]
     target_parts = target.split(".")
     module_parts = module.split(".")
     module_context = context_name(module)
     target_context = context_name(target)
+    if module == "shared.taskiq.worker" and (target == "backend" or target.startswith("backend.")):
+        return True
+    if module in TASKIQ_HOST_COMPOSITION_MODULES and target_context is not None:
+        return False
     if other in RETIRED_ROOTS:
         return True
     if target == "shared.authorization" or target.startswith("shared.authorization."):
@@ -138,7 +173,12 @@ def violation(module, target):
             }:
                 return True
             if other == "shared":
-                return len(target_parts) > 1 and target_parts[1] not in {"infra", "db"}
+                return len(target_parts) > 1 and target_parts[1] not in {
+                    "infra",
+                    "db",
+                    "outbox",
+                    "taskiq",
+                }
             return False
         return False
     if root == "shared":
@@ -160,18 +200,32 @@ def violation(module, target):
             return False
         api_adapters = {
             "api.app",
+            "api.core.providers",
             "api.health.metrics_adapter",
         }
         if module in api_adapters:
             is_context_infrastructure = target_context is not None and "infra" in target_parts
             if is_context_infrastructure or target.startswith("shared.infra."):
                 return False
+            if module == "api.app" and target in {
+                "shared.db.settings",
+                "shared.db.settings.DatabaseSettings",
+            }:
+                return False
+            if module == "api.core.providers" and target in {
+                "sqlalchemy.ext.asyncio",
+                "sqlalchemy.ext.asyncio.AsyncSession",
+                "sqlalchemy.ext.asyncio.async_sessionmaker",
+            }:
+                return False
+            if module == "api.app" and target in {
+                "sqlalchemy.ext.asyncio",
+                "sqlalchemy.ext.asyncio.AsyncEngine",
+            }:
+                return False
             if module == "api.app" and other == "backend":
                 return False
-            if (module in {"api.app", "api.health.metrics_adapter"}) and other in {
-                "dishka",
-                "sqlalchemy",
-            }:
+            if module == "api.health.metrics_adapter" and other in {"dishka", "sqlalchemy"}:
                 return False
         return (
             other
@@ -187,7 +241,12 @@ def violation(module, target):
             or "infra" in target_parts[1:]
         )
     if root == "backend":
-        http_bindings = ("api.health.metrics", "api.health.metrics_adapter", "api.settings.config")
+        http_bindings = (
+            "api.core.providers",
+            "api.health.metrics",
+            "api.health.metrics_adapter",
+            "api.settings.config",
+        )
         return other in {"containers", "entrypoints"} or (
             other == "api"
             and (
@@ -301,9 +360,50 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ("identity.infra.persistence", "import sqlalchemy", False),
         ("identity.infra.persistence", "from datetime import datetime", False),
         ("identity.infra.persistence", "import shared", False),
+        ("identity.infra.persistence", "from shared.outbox import OutboxRepository", False),
+        ("identity.application.flow", "from shared.outbox import OutboxRepository", True),
         ("identity.infra.persistence", "from shared.domain import value", True),
         ("identity.infra.persistence", "from api import errors", True),
         ("identity.infra.persistence", "from backend import settings", True),
+        (
+            "shared.taskiq.scheduler",
+            "from devops_platform.infra.provisioning.workers import resource_tasks",
+            False,
+        ),
+        (
+            "shared.infra.database",
+            "from devops_platform.infra.provisioning.workers import resource_tasks",
+            True,
+        ),
+        ("shared.taskiq.worker", "from backend import BackendRuntime", True),
+        (
+            "shared.taskiq.worker",
+            "from shared.backend.runtime import WorkerBackendRuntime",
+            False,
+        ),
+        (
+            "shared.backend.composition",
+            "from devops_platform.infra.providers import DeveloperPlatformProvider",
+            False,
+        ),
+        (
+            "shared.backend.providers",
+            "from identity.infra.providers import IdentityProvider",
+            False,
+        ),
+        (
+            "shared.backend.runtime",
+            "from devops_platform.infra.worker_provider import ApplicationWorkerProvider",
+            False,
+        ),
+        ("shared.backend.composition", "from api.core.providers import APIProvider", True),
+        ("shared.backend.runtime", "from api.app import create_app", True),
+        (
+            "shared.application.interfaces.example",
+            "from devops_platform.infra.providers import DeveloperPlatformProvider",
+            True,
+        ),
+        ("shared.taskiq.scheduler", "from backend import BackendRuntime", True),
     ],
 )
 def test_checker_resolves_relative_imports_and_reexports(module, source, forbidden):
@@ -352,13 +452,25 @@ def test_public_openapi_matches_versioned_ledger_contract():
 
 
 def test_initial_migration_is_explicit_snapshot():
-    migration_paths = tuple((BACKEND / "migrations/versions").glob("*.py"))
-    assert len(migration_paths) == 1
-    source = migration_paths[0].read_text()
-    assert "down_revision: str | Sequence[str] | None = None" in source
-    assert source.count("op.create_table(") == 25
-    assert "op.drop_table(" in source
-    assert "CREATE TRIGGER operations_state_changed" in source
-    assert "create_all(" not in source
-    assert "drop_all(" not in source
-    assert "registered_metadata" not in source
+    migration_paths = {
+        path.name: path.read_text()
+        for path in (BACKEND / "migrations/versions").glob("*.py")
+    }
+    assert set(migration_paths) == {
+        "c240d991a1c6_initial_schema.py",
+        "47e65e985b56_add_transactional_outbox.py",
+    }
+
+    initial = migration_paths["c240d991a1c6_initial_schema.py"]
+    assert "down_revision: str | Sequence[str] | None = None" in initial
+    assert initial.count("op.create_table(") == 25
+    assert "op.drop_table(" in initial
+    assert "CREATE TRIGGER operations_state_changed" in initial
+    assert "create_all(" not in initial
+    assert "drop_all(" not in initial
+    assert "registered_metadata" not in initial
+
+    outbox = migration_paths["47e65e985b56_add_transactional_outbox.py"]
+    assert "revision: str = '47e65e985b56'" in outbox
+    assert "down_revision: str | Sequence[str] | None = 'c240d991a1c6'" in outbox
+    assert "op.create_table('outbox_messages'" in outbox
