@@ -18,6 +18,7 @@ from test_foundation_postgres import (
     issue,
 )
 
+from backend_settings import BackendSettings
 from devops_platform.application.workers.resource_operations.handler import ResourceWorkerHandler
 from devops_platform.infra.persistence.models.resources import (
     Operation,
@@ -32,7 +33,7 @@ from devops_platform.infra.persistence.repositories.worker_queue import (
 )
 from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres
 
@@ -45,14 +46,16 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
     assert socket.startswith("unix://")
     installation = uuid4()
     key = Fernet.generate_key().decode()
-    config = Settings(
-        database_url=postgres_engine.url.render_as_string(hide_password=False),
-        token_pepper=PEPPER,
-        installation_id=installation,
-        resource_key=key,
-        resource_key_id="acceptance",
-        local_provider_enabled=True,
-        docker_url=socket,
+    config = (
+        BackendSettings(
+            token_pepper=PEPPER,
+            installation_id=installation,
+            resource_key=key,
+            resource_key_id="acceptance",
+            local_provider_enabled=True,
+            docker_url=socket,
+        ),
+        DatabaseSettings(database_url=postgres_engine.url.render_as_string(hide_password=False)),
     )
     _, token = issue(postgres_engine)
     _, foreign_token = issue(postgres_engine, user="foreign", project="foreign")

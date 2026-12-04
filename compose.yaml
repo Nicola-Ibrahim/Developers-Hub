@@ -5,10 +5,7 @@ services:
     image: ${POSTGRES_IMAGE:-postgres:16.6}
     pull_policy: missing
     restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-platform}
-      POSTGRES_USER: ${POSTGRES_USER:-platform}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    env_file: .env
     volumes:
       - control_plane_data:/var/lib/postgresql/data
     networks: [control]
@@ -25,8 +22,7 @@ services:
   migrate:
     image: ${API_IMAGE:-devops-hub-api:local}
     pull_policy: missing
-    environment:
-      PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:-}
+    env_file: .env
     command: ["alembic", "upgrade", "head"]
     networks: [control]
     depends_on:
@@ -37,21 +33,7 @@ services:
   api:
     image: ${API_IMAGE:-devops-hub-api:local}
     pull_policy: missing
-    environment: &backend_environment
-      PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:-}
-      PLATFORM_TOKEN_PEPPER: ${PLATFORM_TOKEN_PEPPER:-}
-      PLATFORM_INSTALLATION_ID: ${PLATFORM_INSTALLATION_ID:-}
-      PLATFORM_RESOURCE_KEY: ${PLATFORM_RESOURCE_KEY:-}
-      PLATFORM_RESOURCE_KEY_ID: ${PLATFORM_RESOURCE_KEY_ID:-local}
-      PLATFORM_METRICS_TOKEN: ${PLATFORM_METRICS_TOKEN:-}
-      PLATFORM_ENVIRONMENT: ${PLATFORM_ENVIRONMENT:-local}
-      PLATFORM_OPA_URL: ${PLATFORM_OPA_URL:-http://opa:8181}
-      PLATFORM_LOCAL_PROVIDER_ENABLED: ${PLATFORM_LOCAL_PROVIDER_ENABLED:-false}
-      PLATFORM_COOKIE_SECURE: ${PLATFORM_COOKIE_SECURE:-true}
-      PLATFORM_ADVERTISED_HOST: ${PLATFORM_ADVERTISED_HOST:-127.0.0.1}
-      PLATFORM_APPROVED_LOCAL_IMAGES: ${PLATFORM_APPROVED_LOCAL_IMAGES:-}
-      PLATFORM_DOCKER_URL: ${PLATFORM_DOCKER_URL:-unix:///var/run/docker.sock}
-      PLATFORM_BROWSER_ALLOWED_ORIGINS: ${PLATFORM_BROWSER_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    env_file: .env
     ports:
       - target: 8000
         published: "${API_PORT:-8000}"
@@ -66,7 +48,13 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; [urllib.request.urlopen('http://127.0.0.1:8000/health/' + path, timeout=3) for path in ('ready', 'authorization')]"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; [urllib.request.urlopen('http://127.0.0.1:8000/health/' + path, timeout=3) for path in ('ready', 'authorization')]",
+        ]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -78,7 +66,16 @@ services:
     pull_policy: missing
     networks: [control]
     healthcheck:
-      test: ["CMD", "/opa", "eval", "--fail", "--data", "/policies", "data.devops.authorization.decision.policy_revision == \"authorization-v1\""]
+      test:
+        [
+          "CMD",
+          "/opa",
+          "eval",
+          "--fail",
+          "--data",
+          "/policies",
+          'data.devops.authorization.decision.policy_revision == "authorization-v1"',
+        ]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -87,7 +84,7 @@ services:
   resource-worker:
     image: ${API_IMAGE:-devops-hub-api:local}
     pull_policy: missing
-    environment: *backend_environment
+    env_file: .env
     command: ["python", "-m", "devops_platform.infra.provisioning.workers.resource_worker"]
     profiles: [workers]
     networks: [control]
@@ -102,7 +99,7 @@ services:
   application-worker:
     image: ${API_IMAGE:-devops-hub-api:local}
     pull_policy: missing
-    environment: *backend_environment
+    env_file: .env
     command: ["python", "-m", "devops_platform.infra.provisioning.workers.application_worker"]
     profiles: [workers]
     networks: [control]

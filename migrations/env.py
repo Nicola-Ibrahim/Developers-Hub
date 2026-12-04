@@ -7,7 +7,7 @@ from sqlalchemy import engine_from_config, pool
 from sqlalchemy.engine import Connection, make_url
 
 from migrations.metadata import registered_metadata
-from shared.infra.settings import DatabaseSettings
+from shared.db.settings import DatabaseSettings
 
 config = context.config
 if config.config_file_name is not None and config.file_config.has_section("formatters"):

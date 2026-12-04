@@ -136,8 +136,8 @@ class DeveloperCommandTests(unittest.TestCase):
             r"(?ms)^  migrate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
         )
         self.assertIsNotNone(migration)
-        self.assertIn("PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:-}", migration.group(1))
-        self.assertNotIn("PLATFORM_TOKEN_PEPPER", migration.group(1))
+        self.assertIn("env_file: .env", migration.group(1))
+        self.assertNotIn("environment:", compose)
         self.assertIn('PGPASSWORD=\\"$${POSTGRES_PASSWORD}\\" psql --no-password', compose)
         self.assertIn('published: "${API_PORT:-8000}"', compose)
         self.assertIn("host_ip: 127.0.0.1", compose)
@@ -262,7 +262,8 @@ class DeveloperCommandTests(unittest.TestCase):
         calls = self.command_log.read_text()
         self.assertIn("python3 ", calls)
         self.assertIn(
-            "uv run --offline --frozen --no-sync --no-env-file fastapi dev --host 127.0.0.1 --port 8000",
+            "uv run --offline --frozen --no-sync --no-env-file fastapi dev "
+            "--host 127.0.0.1 --port 8000",
             calls,
         )
         self.assertNotIn("uv sync --frozen", calls)

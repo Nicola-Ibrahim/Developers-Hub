@@ -19,6 +19,7 @@ from sqlalchemy.pool import NullPool
 from api.app import create_app
 from api.core.errors import APIError
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.projects.register_project.command import RegisterProjectCommand
 from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 from devops_platform.infra.persistence.models.resources import Resource
@@ -37,17 +38,18 @@ from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiToke
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from migrations.metadata import registered_metadata
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.persistence.audit import AuditEvent
-from shared.infra.settings import Settings
 
 pytestmark = pytest.mark.postgres
 PEPPER = "test-only-token-pepper-" * 3
 
 
 def settings():
-    return Settings(
-        database_url="postgresql+psycopg://localhost/devops_hub_test", token_pepper=PEPPER
+    return (
+        BackendSettings(token_pepper=PEPPER),
+        DatabaseSettings(database_url="postgresql+psycopg://localhost/devops_hub_test"),
     )
 
 
@@ -69,7 +71,17 @@ def async_engine_for(sync_engine) -> AsyncEngine:
 def client_for(sync_engine, config=None):
     database = async_engine_for(sync_engine)
     try:
-        with TestClient(create_app(config or settings(), engine=database)) as client:
+        runtime_settings = config or settings()
+        backend_settings, database_settings = runtime_settings[:2]
+        api_settings = runtime_settings[2] if len(runtime_settings) == 3 else None
+        with TestClient(
+            create_app(
+                backend_settings,
+                database_settings=database_settings,
+                api_settings=api_settings,
+                engine=database,
+            )
+        ) as client:
             yield client
     finally:
         asyncio.run(database.dispose())
@@ -86,7 +98,7 @@ async def dispatch_browser(dispatch, credentials, session, message):
 async def issue_with_container(
     database: AsyncEngine, config, actor_id, project_id, session_token, csrf_token, **kwargs
 ):
-    container = BackendContainer(config, engine=database).combined()
+    container = BackendContainer(*config, engine=database).combined()
     try:
         async with container() as scope:
             module = await scope.get(IdentityModule)
@@ -109,7 +121,7 @@ async def issue_with_container(
 
 
 async def register_project_with_container(database: AsyncEngine, config, project):
-    container = BackendContainer(config, engine=database).combined()
+    container = BackendContainer(*config, engine=database).combined()
     try:
         async with container() as scope:
             handler = await scope.get(RegisterProjectCommandHandler)
@@ -185,7 +197,7 @@ def issue(sync_engine, user="developer", project="project", **kwargs):
 
 
 async def revoke_with_container(database: AsyncEngine, token_id, config):
-    container = BackendContainer(config, engine=database).combined()
+    container = BackendContainer(*config, engine=database).combined()
     try:
         async with container() as scope:
             service = await scope.get(RevokeApiTokenHandler)
@@ -332,8 +344,9 @@ def test_pre_refactor_token_digest_still_authenticates(postgres_engine):
     legacy_digest = "c61fc8cd60f22172e5a3dacc20bb3c56c23ce79b1b6cf8fc8f7f20a99e582d66"
     with Session(postgres_engine) as session, session.begin():
         session.get(ApiAccessTokenRow, token_id).digest = legacy_digest
-    config = Settings(
-        database_url="postgresql+psycopg://localhost/devops_hub_test", token_pepper=legacy_pepper
+    config = (
+        BackendSettings(token_pepper=legacy_pepper),
+        DatabaseSettings(database_url="postgresql+psycopg://localhost/devops_hub_test"),
     )
     with client_for(postgres_engine, config) as client:
         assert (

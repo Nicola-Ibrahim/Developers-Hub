@@ -10,6 +10,7 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
 from devops_platform.application.interfaces.resources import ResourceRepository
 from devops_platform.application.resource_management.get_resource.query import ReadResource
@@ -17,7 +18,7 @@ from devops_platform.application.resource_management.read_models import Resource
 from devops_platform.application.shared.dto import AccessContext
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 
 class _Session:
@@ -124,12 +125,13 @@ class _ActionOverrides(Provider):
 
 
 def _container(sessions: _SessionFactory, reads: _ResourceReadTracker) -> AsyncContainer:
-    settings = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="test-token-pepper-" * 3,
+    backend_settings = BackendSettings(token_pepper="test-token-pepper-" * 3)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
     return BackendContainer(
-        settings,
+        backend_settings,
+        database_settings,
         overrides=(
             _SessionFactoryOverride(sessions),
             _ActionOverrides(reads, component="platform_action"),

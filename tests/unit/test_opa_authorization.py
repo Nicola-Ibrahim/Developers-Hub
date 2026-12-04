@@ -12,6 +12,7 @@ from dishka import Scope
 from dishka.exceptions import NoFactoryError
 
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.applications.create_application.command import (
     ApplicationRegistration,
     CreateApplication,
@@ -52,7 +53,7 @@ from shared.authorization.interfaces import (
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.authorization.opa_client import OpaAuthorizationClient
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 from shared.mediator import Command
 
 EXEMPT_OPERATIONS = {
@@ -358,9 +359,9 @@ def test_all_protected_operations_stop_at_the_policy_boundary(
 
 
 def test_platform_protected_handlers_are_not_injectable_in_request_scope():
-    settings = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="test-only-auth-pepper-" * 3,
+    backend_settings = BackendSettings(token_pepper="test-only-auth-pepper-" * 3)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
     handlers = {
         handler
@@ -370,7 +371,7 @@ def test_platform_protected_handlers_are_not_injectable_in_request_scope():
     }
 
     async def verify():
-        container = BackendContainer(settings).api()
+        container = BackendContainer(backend_settings, database_settings).api()
         try:
             async with container() as request_scope:
                 for handler in handlers:
@@ -383,13 +384,13 @@ def test_platform_protected_handlers_are_not_injectable_in_request_scope():
 
 
 def test_credentials_are_isolated_to_one_request_scope():
-    settings = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="test-only-auth-pepper-" * 3,
+    backend_settings = BackendSettings(token_pepper="test-only-auth-pepper-" * 3)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
 
     async def verify():
-        container = BackendContainer(settings).api()
+        container = BackendContainer(backend_settings, database_settings).api()
         try:
             async with container() as first, container() as second:
                 credentials = await first.get(RequestCredentials)

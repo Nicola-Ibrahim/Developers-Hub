@@ -7,6 +7,7 @@ from dishka import Provider, Scope, make_async_container, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend import IdentityActionProvider as IdentityActionIntegrationProvider
+from backend_settings import BackendSettings
 from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
@@ -29,8 +30,8 @@ from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.infra.di.action_provider import IdentityActionProvider
 from identity.infra.di.providers import IdentityTokenScopePolicy
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.settings import Settings
 
 
 def test_session_revocation_is_idempotent_and_keeps_first_timestamp() -> None:
@@ -155,8 +156,9 @@ def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session(
             return session
 
     session_factory = SessionFactory()
-    config = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test", token_pepper="t" * 40
+    backend_settings = BackendSettings(token_pepper="t" * 40)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
 
     class Hasher:
@@ -182,8 +184,12 @@ def test_identity_action_handlers_get_fresh_sessions_and_share_each_uow_session(
             return Generator()
 
         @provide(scope=Scope.APP)
-        def settings(self) -> Settings:
-            return config
+        def backend_settings(self) -> BackendSettings:
+            return backend_settings
+
+        @provide(scope=Scope.APP)
+        def database_settings(self) -> DatabaseSettings:
+            return database_settings
 
         @provide(scope=Scope.APP)
         def token_scope_policy(self) -> IdentityTokenScopePolicy:

@@ -96,10 +96,10 @@ def _validate_compose_database(values: dict[str, str], value: str) -> None:
         raise InvalidConfiguration(".env must configure POSTGRES_PASSWORD")
     if username != postgres_user or database != postgres_database:
         raise InvalidConfiguration(
-            "PLATFORM_DATABASE_URL user/database must match POSTGRES_USER and POSTGRES_DB"
+            "DATABASE_URL user/database must match POSTGRES_USER and POSTGRES_DB"
         )
     if password != postgres_password:
-        raise InvalidConfiguration("PLATFORM_DATABASE_URL password must match POSTGRES_PASSWORD")
+        raise InvalidConfiguration("DATABASE_URL password must match POSTGRES_PASSWORD")
 
 
 def _configured_url(values: dict[str, str], target: str) -> str:
@@ -107,50 +107,48 @@ def _configured_url(values: dict[str, str], target: str) -> str:
         for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR"):
             if name in os.environ:
                 raise InvalidConfiguration("Host execution refuses libpq redirection variables")
-        file_path = os.environ.get("PLATFORM_DATABASE_URL_FILE") or os.environ.get(
-            "DATABASE_URL_FILE"
-        )
-        direct = os.environ.get("PLATFORM_DATABASE_URL") or os.environ.get("DATABASE_URL")
+        file_path = os.environ.get("DATABASE_URL_FILE")
+        direct = os.environ.get("DATABASE_URL")
         if file_path and direct:
             raise InvalidConfiguration("Choose a database URL value or private file, not both")
         if file_path:
             return _read_secret_file(file_path)
         if direct:
             return direct
-        raise InvalidConfiguration("Set PLATFORM_DATABASE_URL or PLATFORM_DATABASE_URL_FILE")
+        raise InvalidConfiguration("Set DATABASE_URL or DATABASE_URL_FILE")
     if any(key.endswith("_FILE") for key in values):
         raise InvalidConfiguration("Compose database _FILE settings are unsupported")
     if any(name in values for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR")):
         raise InvalidConfiguration("Compose configuration refuses libpq redirection variables")
-    value = values.get("PLATFORM_DATABASE_URL") or values.get("DATABASE_URL")
+    value = values.get("DATABASE_URL")
     if not value:
-        raise InvalidConfiguration(".env must configure PLATFORM_DATABASE_URL")
+        raise InvalidConfiguration(".env must configure DATABASE_URL")
     return value
 
 
 def _native(values: dict[str, str], target: str) -> None:
     if target != "host":
         raise InvalidConfiguration("Native validation is only available for host execution")
-    environment = os.environ.get("PLATFORM_ENVIRONMENT", "local")
+    environment = os.environ.get("BACKEND_ENVIRONMENT", "local")
     if environment != "local":
-        raise InvalidConfiguration("Host execution requires PLATFORM_ENVIRONMENT=local")
-    pepper_file = os.environ.get("PLATFORM_TOKEN_PEPPER_FILE")
-    if pepper_file and os.environ.get("PLATFORM_TOKEN_PEPPER"):
+        raise InvalidConfiguration("Host execution requires BACKEND_ENVIRONMENT=local")
+    pepper_file = os.environ.get("BACKEND_TOKEN_PEPPER_FILE")
+    if pepper_file and os.environ.get("BACKEND_TOKEN_PEPPER"):
         raise InvalidConfiguration("Choose a token pepper value or private file, not both")
     pepper = (
-        _read_secret_file(pepper_file) if pepper_file else os.environ.get("PLATFORM_TOKEN_PEPPER")
+        _read_secret_file(pepper_file) if pepper_file else os.environ.get("BACKEND_TOKEN_PEPPER")
     )
     if not pepper or len(pepper) < 32:
         raise InvalidConfiguration(
             "Host execution requires a token pepper of at least 32 characters"
         )
-    opa = os.environ.get("PLATFORM_OPA_URL", "http://127.0.0.1:8181")
+    opa = os.environ.get("BACKEND_OPA_URL", "http://127.0.0.1:8181")
     try:
         parsed = urlsplit(opa)
         host = parsed.hostname
         _ = parsed.port
     except ValueError:
-        raise InvalidConfiguration("PLATFORM_OPA_URL must be a loopback HTTP URL") from None
+        raise InvalidConfiguration("BACKEND_OPA_URL must be a loopback HTTP URL") from None
     if (
         parsed.scheme not in {"http", "https"}
         or parsed.username is not None
@@ -160,7 +158,7 @@ def _native(values: dict[str, str], target: str) -> None:
         or parsed.fragment
     ):
         raise InvalidConfiguration(
-            "PLATFORM_OPA_URL must be a loopback URL without userinfo or query"
+            "BACKEND_OPA_URL must be a loopback URL without userinfo or query"
         )
 
 
@@ -173,25 +171,23 @@ def main() -> int:
     try:
         if args.target == "host":
             relevant = {
-                "PLATFORM_DATABASE_URL",
                 "DATABASE_URL",
-                "PLATFORM_DATABASE_URL_FILE",
                 "DATABASE_URL_FILE",
-                "PLATFORM_ENVIRONMENT",
-                "PLATFORM_TOKEN_PEPPER",
-                "PLATFORM_TOKEN_PEPPER_FILE",
-                "PLATFORM_OPA_URL",
+                "BACKEND_ENVIRONMENT",
+                "BACKEND_TOKEN_PEPPER",
+                "BACKEND_TOKEN_PEPPER_FILE",
+                "BACKEND_OPA_URL",
             }
             if any(key != key.upper() and key.upper() in relevant for key in os.environ):
                 raise InvalidConfiguration("Local commands require uppercase configuration names")
         values = _dotenv(args.root / ".env") if args.target == "compose" else {}
         environment = (
-            os.environ.get("PLATFORM_ENVIRONMENT", "local")
+            os.environ.get("BACKEND_ENVIRONMENT", "local")
             if args.target == "host"
-            else values.get("PLATFORM_ENVIRONMENT", "local")
+            else values.get("BACKEND_ENVIRONMENT", "local")
         )
         if environment != "local":
-            raise InvalidConfiguration("Local database commands require PLATFORM_ENVIRONMENT=local")
+            raise InvalidConfiguration("Local database commands require BACKEND_ENVIRONMENT=local")
         url = _configured_url(values, args.target)
         _local_postgres(url, args.target)
         if args.target == "compose":

@@ -45,7 +45,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         result = self.run_helper(
             "compose",
             "POSTGRES_USER=tester\nPOSTGRES_PASSWORD=do-not-print\nPOSTGRES_DB=app\n"
-            f"PLATFORM_DATABASE_URL={secret}\n",
+            f"DATABASE_URL={secret}\n",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(secret, result.stdout + result.stderr)
@@ -55,7 +55,7 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         result = self.run_helper(
             "compose",
             "POSTGRES_USER=platform\nPOSTGRES_PASSWORD=expected-secret\nPOSTGRES_DB=platform\n"
-            "PLATFORM_DATABASE_URL=postgresql+psycopg://platform:other-secret@postgres:5432/platform\n",
+            "DATABASE_URL=postgresql+psycopg://platform:other-secret@postgres:5432/platform\n",
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must match POSTGRES_PASSWORD", result.stderr)
@@ -64,8 +64,8 @@ class LocalDatabaseHelperTests(unittest.TestCase):
 
     def test_compose_rejects_interpolation_and_file_configuration(self) -> None:
         for value in (
-            "PLATFORM_DATABASE_URL=${DATABASE_URL}\n",
-            "PLATFORM_DATABASE_URL_FILE=/run/secrets/db\n",
+            "DATABASE_URL=${DATABASE_URL}\n",
+            "DATABASE_URL_FILE=/run/secrets/db\n",
         ):
             with self.subTest(value=value):
                 result = self.run_helper("compose", value)
@@ -77,14 +77,14 @@ class LocalDatabaseHelperTests(unittest.TestCase):
             "postgresql+psycopg://u:p@remote:5432/db",
             "postgresql+psycopg://u:p@postgres:5432/db?host=remote",
         ):
-            result = self.run_helper("compose", f"PLATFORM_DATABASE_URL={url}\n")
+            result = self.run_helper("compose", f"DATABASE_URL={url}\n")
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(url, result.stderr)
 
     def test_compose_refuses_libpq_redirect_and_server_environment(self) -> None:
         cases = (
-            "PLATFORM_DATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db\nPGSERVICE=remote\n",
-            "PLATFORM_DATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db\nPLATFORM_ENVIRONMENT=server\n",
+            "DATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db\nPGSERVICE=remote\n",
+            "DATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db\nBACKEND_ENVIRONMENT=server\n",
         )
         for content in cases:
             result = self.run_helper("compose", content)
@@ -96,8 +96,8 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         result = self.run_helper(
             "host",
             env={
-                "PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/db",
-                "PLATFORM_DATABASE_URL_FILE": str(private),
+                "DATABASE_URL": "postgresql+psycopg://u:p@localhost:5432/db",
+                "DATABASE_URL_FILE": str(private),
             },
         )
         self.assertNotEqual(result.returncode, 0)
@@ -109,8 +109,8 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         result = self.run_helper(
             "host",
             env={
-                "PLATFORM_DATABASE_URL_FILE": str(private),
-                "PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@remote.invalid/db",
+                "DATABASE_URL_FILE": str(private),
+                "DATABASE_URL": "postgresql+psycopg://u:p@remote.invalid/db",
             },
         )
         self.assertNotEqual(result.returncode, 0)
@@ -120,52 +120,50 @@ class LocalDatabaseHelperTests(unittest.TestCase):
         result = self.run_helper(
             "host",
             env={
-                "PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@localhost/db",
-                "platform_database_url": "postgresql+psycopg://u:p@remote.invalid/db",
+                "DATABASE_URL": "postgresql+psycopg://u:p@localhost/db",
+                "database_url": "postgresql+psycopg://u:p@remote.invalid/db",
             },
         )
         self.assertNotEqual(result.returncode, 0)
 
     def test_host_requires_loopback_and_rejects_libpq_redirection(self) -> None:
         local = "postgresql+psycopg://u:secret@localhost:5432/db"
-        result = self.run_helper("host", env={"PLATFORM_DATABASE_URL": local})
+        result = self.run_helper("host", env={"DATABASE_URL": local})
         self.assertEqual(result.returncode, 0, result.stderr)
-        redirected = self.run_helper(
-            "host", env={"PLATFORM_DATABASE_URL": local, "PGHOSTADDR": "192.0.2.8"}
-        )
+        redirected = self.run_helper("host", env={"DATABASE_URL": local, "PGHOSTADDR": "192.0.2.8"})
         self.assertNotEqual(redirected.returncode, 0)
         self.assertNotIn("secret", redirected.stderr)
         remote = self.run_helper(
             "host",
-            env={"PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@example.com:5432/db"},
+            env={"DATABASE_URL": "postgresql+psycopg://u:p@example.com:5432/db"},
         )
         self.assertNotEqual(remote.returncode, 0)
         nonstandard = self.run_helper(
             "host",
-            env={"PLATFORM_DATABASE_URL": "postgresql+psycopg://u:p@localhost:5544/db"},
+            env={"DATABASE_URL": "postgresql+psycopg://u:p@localhost:5544/db"},
         )
         self.assertEqual(nonstandard.returncode, 0, nonstandard.stderr)
 
     def test_host_reads_private_url_file_without_echoing(self) -> None:
         private = self.root / "url"
         private.write_text("postgresql+psycopg://u:private-value@[::1]:5432/db\n", encoding="utf-8")
-        result = self.run_helper("host", env={"PLATFORM_DATABASE_URL_FILE": str(private)})
+        result = self.run_helper("host", env={"DATABASE_URL_FILE": str(private)})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("private-value", result.stdout + result.stderr)
 
     def test_native_requires_local_runtime_pepper_and_loopback_opa(self) -> None:
         url = "postgresql+psycopg://u:p@localhost:5432/db"
         valid = {
-            "PLATFORM_DATABASE_URL": url,
-            "PLATFORM_TOKEN_PEPPER": "x" * 32,
-            "PLATFORM_ENVIRONMENT": "local",
-            "PLATFORM_OPA_URL": "http://127.0.0.1:8181",
+            "DATABASE_URL": url,
+            "BACKEND_TOKEN_PEPPER": "x" * 32,
+            "BACKEND_ENVIRONMENT": "local",
+            "BACKEND_OPA_URL": "http://127.0.0.1:8181",
         }
         self.assertEqual(self.run_helper("host", env=valid, native=True).returncode, 0)
         for changes in (
-            {"PLATFORM_TOKEN_PEPPER": "short"},
-            {"PLATFORM_ENVIRONMENT": "server"},
-            {"PLATFORM_OPA_URL": "http://user:pass@opa:8181"},
+            {"BACKEND_TOKEN_PEPPER": "short"},
+            {"BACKEND_ENVIRONMENT": "server"},
+            {"BACKEND_OPA_URL": "http://user:pass@opa:8181"},
         ):
             env = dict(valid)
             env.update(changes)
@@ -185,7 +183,7 @@ class DatabaseCommandTests(unittest.TestCase):
         shutil.copy(HELPER, self.root / "scripts/helpers/local_database.py")
         self.entrypoint = self.root / "scripts/db.sh"
         (self.root / ".env").write_text(
-            "PLATFORM_ENVIRONMENT=local\nPOSTGRES_USER=fake\nPOSTGRES_PASSWORD=synthetic\nPOSTGRES_DB=local\nPLATFORM_DATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
+            "BACKEND_ENVIRONMENT=local\nPOSTGRES_USER=fake\nPOSTGRES_PASSWORD=synthetic\nPOSTGRES_DB=local\nDATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
         )
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()
@@ -220,15 +218,14 @@ class DatabaseCommandTests(unittest.TestCase):
                 "PATH": f"{self.bin}:{self.env['PATH']}",
                 "DB_TEST_LOG": str(self.log),
                 "DOCKER_HOST": "unix:///var/run/docker.sock",
-                "PLATFORM_DATABASE_URL": "postgresql+psycopg://tester:secret@127.0.0.1:5432/local",
-                "PLATFORM_ENVIRONMENT": "local",
-                "PLATFORM_TOKEN_PEPPER": "p" * 32,
+                "DATABASE_URL": "postgresql+psycopg://tester:secret@127.0.0.1:5432/local",
+                "BACKEND_ENVIRONMENT": "local",
+                "BACKEND_TOKEN_PEPPER": "p" * 32,
             }
         )
         for key in (
             "DATABASE_URL",
             "DATABASE_URL_FILE",
-            "PLATFORM_DATABASE_URL_FILE",
             "PGSERVICE",
             "PGSERVICEFILE",
             "PGHOSTADDR",

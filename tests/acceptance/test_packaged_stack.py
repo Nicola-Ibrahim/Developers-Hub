@@ -30,10 +30,10 @@ def acceptance_environment(socket):
 def test_packaged_environment_excludes_developer_context(monkeypatch):
     monkeypatch.setenv("DOCKER_CONTEXT", "unintended-server")
     monkeypatch.setenv("COMPOSE_FILE", "unintended.yaml")
-    monkeypatch.setenv("PLATFORM_DATABASE_URL", "synthetic-do-not-inherit")
+    monkeypatch.setenv("DATABASE_URL", "synthetic-do-not-inherit")
     environment = acceptance_environment("unix:///tmp/acceptance.sock")
     assert environment["DOCKER_HOST"] == "unix:///tmp/acceptance.sock"
-    assert not {"DOCKER_CONTEXT", "COMPOSE_FILE", "PLATFORM_DATABASE_URL"} & environment.keys()
+    assert not {"DOCKER_CONTEXT", "COMPOSE_FILE", "DATABASE_URL"} & environment.keys()
 
 
 @pytest.mark.skipif(
@@ -73,16 +73,16 @@ def test_packaged_stack():
                     "POSTGRES_DB=platform",
                     "POSTGRES_USER=platform",
                     "POSTGRES_PASSWORD=" + password,
-                    "PLATFORM_DATABASE_URL=" + values["platform_database_url"],
-                    "PLATFORM_TOKEN_PEPPER=" + values["platform_token_pepper"],
-                    "PLATFORM_INSTALLATION_ID=" + installation,
-                    "PLATFORM_RESOURCE_KEY=" + values["platform_resource_encryption_key"],
-                    "PLATFORM_RESOURCE_KEY_ID=acceptance",
-                    "PLATFORM_METRICS_TOKEN=" + values["platform_metrics_token"],
-                    "PLATFORM_OPA_URL=http://opa:8181",
-                    "PLATFORM_LOCAL_PROVIDER_ENABLED=true",
-                    "PLATFORM_COOKIE_SECURE=false",
-                    "PLATFORM_BROWSER_ALLOWED_ORIGINS=http://127.0.0.1:8000",
+                    "DATABASE_URL=" + values["platform_database_url"],
+                    "BACKEND_TOKEN_PEPPER=" + values["platform_token_pepper"],
+                    "BACKEND_INSTALLATION_ID=" + installation,
+                    "BACKEND_RESOURCE_KEY=" + values["platform_resource_encryption_key"],
+                    "BACKEND_RESOURCE_KEY_ID=acceptance",
+                    "API_METRICS_TOKEN=" + values["platform_metrics_token"],
+                    "BACKEND_OPA_URL=http://opa:8181",
+                    "BACKEND_LOCAL_PROVIDER_ENABLED=true",
+                    "API_COOKIE_SECURE=false",
+                    "API_ALLOWED_ORIGINS=http://127.0.0.1:8000",
                 ]
             )
             + "\n"
@@ -234,12 +234,12 @@ from devops_platform.application.project_access.bootstrap_first_admin.handler im
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
 from devops_platform.application.projects.register_project.command import RegisterProjectCommand
-from shared.infra.settings import Settings
+from backend_settings import BackendSettings
+from shared.db.settings import DatabaseSettings
 
 
 async def seed():
-    settings = Settings()
-    container = BackendContainer(settings).combined()
+    container = BackendContainer(BackendSettings(), DatabaseSettings()).combined()
     try:
         async with container() as scope:
             registration = await scope.get(RegisterProjectCommandHandler)
@@ -296,22 +296,25 @@ from devops_platform.application.interfaces.resources import (
 )
 from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from devops_platform.infra.persistence.models.resources import QuotaBudget
-from shared.infra.settings import Settings
+from backend_settings import BackendSettings
+from shared.db.settings import DatabaseSettings
 from shared.db.engine import create_async_database_engine
 
 
 async def probe():
-    settings = Settings()
-    if settings.installation_id is None or settings.resource_key is None:
+    backend_settings = BackendSettings()
+    database_settings = DatabaseSettings()
+    if backend_settings.installation_id is None or backend_settings.resource_key is None:
         raise RuntimeError("Acceptance target configuration is incomplete")
     engine = create_async_database_engine(
-        settings.database_url.get_secret_value(), settings.database_connect_timeout
+        database_settings.database_url.get_secret_value(),
+        database_settings.database_connect_timeout,
     )
     try:
         job = ProvisioningJob(
             uuid4(),
             uuid4(),
-            settings.installation_id,
+            backend_settings.installation_id,
             1,
             uuid4(),
             "provision",
@@ -325,7 +328,9 @@ async def probe():
             ),
         )
         provider = DockerPostgresProvider(
-            settings.docker_url, settings.postgres_image, settings.advertised_host
+            backend_settings.docker_url,
+            backend_settings.postgres_image,
+            backend_settings.advertised_host,
         )
         try:
             await provider.provision(job)

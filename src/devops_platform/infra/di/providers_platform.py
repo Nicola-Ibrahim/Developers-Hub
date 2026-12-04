@@ -2,6 +2,7 @@
 
 from dishka import Provider, Scope, provide
 
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.module import DeveloperPlatformModule as PlatformModule
 from devops_platform.application.interfaces.operation_progress import OperationProgressReader
 from devops_platform.application.interfaces.projects import ProjectRegistrationRepository
@@ -30,7 +31,6 @@ from devops_platform.infra.project_registration import (
 )
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from shared.application.interfaces.unit_of_work import UnitOfWork
-from shared.infra.settings import Settings
 
 
 class PlatformProvider(Provider):
@@ -65,7 +65,7 @@ class PlatformProvider(Provider):
     register_project = provide(RegisterProjectCommandHandler, scope=Scope.REQUEST)
 
     @provide(scope=Scope.REQUEST)
-    def credential_cipher(self, settings: Settings) -> ResourceCredentialCipher | None:
+    def credential_cipher(self, settings: BackendSettings) -> ResourceCredentialCipher | None:
         if settings.resource_key is None:
             return None
         return FernetResourceCredentialCipher(
@@ -73,7 +73,7 @@ class PlatformProvider(Provider):
         )
 
     @provide(scope=Scope.APP)
-    def approved_catalog(self, settings: Settings) -> ApprovedPostgresCatalog:
+    def approved_catalog(self, settings: BackendSettings) -> ApprovedPostgresCatalog:
         # Register the planned option without claiming an implemented provider.
         from devops_platform.application.resource_management.catalog.models import PostgresOption
 

@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from api.app import create_app
-from shared.infra.settings import Settings
+from backend_settings import BackendSettings
+from shared.db.settings import DatabaseSettings
 
 BACKEND = Path(__file__).parents[2]
 SRC = BACKEND / "src"
@@ -218,7 +219,10 @@ def test_source_import_contracts():
     for context in CONTEXTS:
         assert not (SRC / context / "infra" / "composition").exists()
         assert (SRC / context / "infra" / "module.py").is_file()
-    sources = {"backend": ((SRC / "backend.py").read_text(), False)}
+    sources = {
+        "backend": ((SRC / "backend.py").read_text(), False),
+        "backend_settings": ((SRC / "backend_settings.py").read_text(), False),
+    }
     for root in ROOTS:
         for path in (SRC / root).rglob("*.py"):
             parts = path.relative_to(SRC).with_suffix("").parts
@@ -340,11 +344,11 @@ else:
 
 def test_public_openapi_matches_versioned_ledger_contract():
     expected = json.loads((BACKEND / "tests/contracts/openapi.json").read_text())
-    settings = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="baseline-test-pepper-" * 3,
+    backend_settings = BackendSettings(token_pepper="baseline-test-pepper-" * 3)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
-    assert create_app(settings).openapi() == expected
+    assert create_app(backend_settings, database_settings=database_settings).openapi() == expected
 
 
 def test_initial_migration_is_explicit_snapshot():

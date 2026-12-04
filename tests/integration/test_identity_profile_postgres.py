@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
+from api.settings.config import APISettings
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.profile.read_profile.query import ProfileQuery
@@ -20,7 +22,7 @@ from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres
 
@@ -31,15 +33,16 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
     first_user_id, _first_project_id, first_user_name = seed_user(postgres_engine)
     second_user_id, _second_project_id, second_user_name = seed_user(postgres_engine)
     database = async_engine_for(postgres_engine)
-    config = Settings(
-        database_url="postgresql+psycopg://localhost/devops_hub_test",
-        token_pepper=PEPPER,
-        browser_allowed_origins=(ORIGIN,),
-        cookie_secure=False,
+    backend_settings = BackendSettings(token_pepper=PEPPER)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost/devops_hub_test"
     )
+    api_settings = APISettings(allowed_origins=(ORIGIN,), cookie_secure=False)
 
     async def exercise() -> None:
-        container = BackendContainer(config, engine=database).combined()
+        container = BackendContainer(
+            backend_settings, database_settings, api_settings=api_settings, engine=database
+        ).combined()
         try:
             async with container() as scope:
                 identity = await scope.get(IdentityModule)

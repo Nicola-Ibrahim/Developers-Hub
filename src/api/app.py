@@ -26,7 +26,8 @@ from api.core.middlewares.request_boundary import request_boundary
 from api.router import router as api_router
 from api.settings.config import APISettings, get_api_settings
 from backend import BackendRuntime
-from shared.infra.settings import Settings
+from backend_settings import BackendSettings
+from shared.db.settings import DatabaseSettings
 
 
 def _create_http_app(
@@ -51,10 +52,10 @@ def _create_http_app(
             TrustedHostMiddleware,
             allowed_hosts=list(settings.trusted_hosts),
         )
-    if settings.cors_allowed_origins:
+    if settings.allowed_origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=list(settings.cors_allowed_origins),
+            allow_origins=list(settings.allowed_origins),
             allow_credentials=True,
             allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=[
@@ -85,15 +86,18 @@ def _create_http_app(
 
 
 def create_app(
-    settings: Settings | None = None,
+    backend_settings: BackendSettings | None = None,
     *,
+    database_settings: DatabaseSettings | None = None,
     engine: AsyncEngine | None = None,
     container: AsyncContainer | None = None,
     api_settings: APISettings | None = None,
 ) -> FastAPI:
     """Build the HTTP app and its process composition; injected resources stay caller-owned."""
     runtime = BackendRuntime(
-        settings,
+        backend_settings,
+        database_settings=database_settings,
+        api_settings=api_settings or get_api_settings(),
         engine=engine,
         container=container,
     )

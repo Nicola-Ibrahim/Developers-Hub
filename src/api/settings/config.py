@@ -1,13 +1,17 @@
 """Validated API settings and HTTP-only browser cookie policy."""
 
 import json
+import os
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEFAULT_ALLOWED_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
 
 
 class APISettings(BaseSettings):
@@ -28,6 +32,19 @@ class APISettings(BaseSettings):
         populate_by_name=True,
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def private_file_configuration(cls, data: object) -> object:
+        values = dict(data) if isinstance(data, dict) else {}
+        path = os.environ.get("API_METRICS_TOKEN_FILE")
+        if path and not values.get("metrics_token"):
+            with Path(path).open() as source:
+                value = source.read(4097).strip()
+            if not value or len(value) > 4096:
+                raise ValueError("Invalid private API configuration file")
+            values["metrics_token"] = value
+        return values
+
     title: str = Field(default="DevOps Hub API", min_length=1, max_length=120)
     version: str = Field(default="0.1.0", min_length=1, max_length=32)
     description: str = Field(
@@ -40,16 +57,18 @@ class APISettings(BaseSettings):
     openapi_url: str | None = "/openapi.json"
     docs_url: str | None = "/docs"
     redoc_url: str | None = "/redoc"
-    cors_allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = DEFAULT_ALLOWED_ORIGINS
     trusted_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+    cookie_secure: bool = True
+    metrics_token: SecretStr | None = None
 
-    @field_validator("cors_allowed_origins", mode="before")
+    @field_validator("allowed_origins", mode="before")
     @classmethod
-    def parse_cors_allowed_origins(cls, value: object) -> tuple[str, ...]:
+    def parse_allowed_origins(cls, value: object) -> tuple[str, ...]:
         origins = _parse_values(value)
         normalized = tuple(origin.rstrip("/") for origin in origins)
         if any(not _is_http_origin(origin) for origin in normalized):
-            raise ValueError("CORS origins must be absolute HTTP(S) origins without paths")
+            raise ValueError("Allowed origins must be absolute HTTP(S) origins without paths")
         return normalized
 
     @field_validator("trusted_hosts", mode="before")
@@ -101,7 +120,4 @@ def get_api_settings() -> APISettings:
 @dataclass(frozen=True, slots=True)
 class BrowserCookiePolicy:
     secure: bool
-    allowed_origins: tuple[str, ...] = (
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    )
+    allowed_origins: tuple[str, ...] = DEFAULT_ALLOWED_ORIGINS

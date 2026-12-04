@@ -60,8 +60,8 @@ db_validate_local() {
 
 db_host_alembic() (
   cd "$REPO_ROOT" || exit 1
-  if [[ -n "${PLATFORM_DATABASE_URL_FILE:-}${DATABASE_URL_FILE:-}" ]]; then
-    unset PLATFORM_DATABASE_URL DATABASE_URL
+  if [[ -n "${DATABASE_URL_FILE:-}" ]]; then
+    unset DATABASE_URL
   fi
   UV_PYTHON_DOWNLOADS=never uv run --offline --no-env-file --frozen --no-sync alembic "$@"
 )

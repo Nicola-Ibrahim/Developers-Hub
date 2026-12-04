@@ -13,6 +13,7 @@ from api.app import create_app
 from api.platform.application_delivery.schemas import ApplicationCreate, DeploymentView
 from api.platform.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
 from devops_platform.application.resource_management.catalog.handler import ReadCatalogQueryHandler
 from devops_platform.application.resource_management.catalog.query import ReadCatalog
@@ -29,7 +30,7 @@ from shared.application.interfaces.readiness import ReadinessProbe
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 from shared.result import Result
 
 
@@ -44,10 +45,21 @@ class AllowAuthorization:
 
 
 def settings():
-    return Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="unit-test-pepper-" * 3,
-        database_connect_timeout=1,
+    return (
+        BackendSettings(token_pepper="unit-test-pepper-" * 3),
+        DatabaseSettings(
+            database_url="postgresql+psycopg://localhost:1/devops_hub_test",
+            database_connect_timeout=1,
+        ),
+    )
+
+
+def configured_app(*, api_settings=None):
+    backend_settings, database_settings = settings()
+    return create_app(
+        backend_settings,
+        database_settings=database_settings,
+        api_settings=api_settings,
     )
 
 
@@ -77,7 +89,7 @@ def test_deployment_response_includes_deleted_persisted_status():
 
 
 def test_liveness_and_openapi_do_not_connect_or_migrate():
-    with TestClient(create_app(settings())) as client:
+    with TestClient(configured_app()) as client:
         assert client.get("/health/live").json() == {"status": "alive"}
         spec = client.get("/openapi.json").json()
         assert spec["paths"]["/api/v1/me"]["get"]["security"] == [{"HTTPBearer": []}]
@@ -113,9 +125,7 @@ def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatc
     monkeypatch.setenv("API_TITLE", "Internal Developer Platform")
     monkeypatch.setenv("API_VERSION", "2.3.0")
     monkeypatch.setenv("API_OPENAPI_URL", "/schema.json")
-    monkeypatch.setenv(
-        "API_CORS_ALLOWED_ORIGINS", "https://dashboard.example,https://preview.example"
-    )
+    monkeypatch.setenv("API_ALLOWED_ORIGINS", "https://dashboard.example,https://preview.example")
     monkeypatch.setenv("API_TRUSTED_HOSTS", "testserver,api.example")
     get_api_settings.cache_clear()
     try:
@@ -123,13 +133,13 @@ def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatc
         assert loaded.title == "Internal Developer Platform"
         assert loaded.version == "2.3.0"
         assert loaded.openapi_url == "/schema.json"
-        assert loaded.cors_allowed_origins == (
+        assert loaded.allowed_origins == (
             "https://dashboard.example",
             "https://preview.example",
         )
         assert loaded.trusted_hosts == ("testserver", "api.example")
 
-        app = create_app(settings(), api_settings=loaded)
+        app = configured_app(api_settings=loaded)
         assert app.title == loaded.title
         assert app.version == loaded.version
         assert app.openapi_url == "/schema.json"
@@ -156,36 +166,33 @@ def test_api_settings_validate_required_metadata():
 
 def test_api_settings_reject_wildcard_credentials_origin():
     with pytest.raises(ValidationError):
-        APISettings(cors_allowed_origins="*")
+        APISettings(allowed_origins="*")
 
 
 def test_database_settings_accept_runtime_environment_and_cloud_database_alias(monkeypatch):
-    monkeypatch.delenv("PLATFORM_DATABASE_URL", raising=False)
-    monkeypatch.delenv("PLATFORM_DATABASE_URL_FILE", raising=False)
     monkeypatch.setenv("DATABASE_URL", "postgresql://platform:private@db.example/platform")
-    monkeypatch.setenv("PLATFORM_TOKEN_PEPPER", "runtime-secret-pepper-value-123456")
-    monkeypatch.setenv("PLATFORM_DATABASE_POOL_SIZE", "12")
+    monkeypatch.setenv("BACKEND_TOKEN_PEPPER", "runtime-secret-pepper-value-123456")
+    monkeypatch.setenv("DATABASE_POOL_SIZE", "12")
 
-    config = Settings()
+    database_settings = DatabaseSettings()
+    backend_settings = BackendSettings()
 
-    assert config.database_url.get_secret_value().startswith(
+    assert database_settings.database_url.get_secret_value().startswith(
         "postgresql+psycopg://platform:private@db.example/platform"
     )
-    assert config.database_pool_size == 12
-    assert "private" not in repr(config)
+    assert database_settings.database_pool_size == 12
+    assert "private" not in repr(database_settings)
+    assert "runtime-secret" not in repr(backend_settings)
 
 
 def test_database_settings_accept_vault_rendered_secret_file(monkeypatch, tmp_path):
     secret_file = tmp_path / "database-url"
     secret_file.write_text("postgresql+psycopg://platform:private@db.example/platform\n")
-    monkeypatch.delenv("PLATFORM_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("PLATFORM_DATABASE_URL_FILE", raising=False)
     monkeypatch.setenv("DATABASE_URL_FILE", str(secret_file))
-    monkeypatch.setenv("PLATFORM_TOKEN_PEPPER", "runtime-secret-pepper-value-123456")
 
     assert (
-        Settings()
+        DatabaseSettings()
         .database_url.get_secret_value()
         .startswith("postgresql+psycopg://platform:private@db.example/platform")
     )
@@ -193,7 +200,7 @@ def test_database_settings_accept_vault_rendered_secret_file(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("header", [None, "Bearer short", "Basic not-a-token"])
 def test_missing_or_malformed_identity_fails_before_database_access(header):
-    with TestClient(create_app(settings())) as client:
+    with TestClient(configured_app()) as client:
         response = client.get("/api/v1/me", headers={"Authorization": header} if header else {})
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == "Bearer"
@@ -202,12 +209,12 @@ def test_missing_or_malformed_identity_fails_before_database_access(header):
 
 
 def test_database_errors_do_not_echo_credentials_or_internals():
-    config = Settings(
+    backend_settings = BackendSettings(token_pepper="test-pepper-" * 4)
+    database_settings = DatabaseSettings(
         database_url="postgresql+psycopg://private_user:private_password@localhost:1/private_db",
-        token_pepper="test-pepper-" * 4,
         database_connect_timeout=1,
     )
-    with TestClient(create_app(config)) as client:
+    with TestClient(create_app(backend_settings, database_settings=database_settings)) as client:
         response = client.get("/api/v1/me", headers={"Authorization": "Bearer " + "a" * 43})
         assert response.status_code == 503
         assert "private_" not in response.text
@@ -215,7 +222,7 @@ def test_database_errors_do_not_echo_credentials_or_internals():
 
 
 def test_validation_and_unexpected_errors_are_sanitized():
-    app = create_app(settings())
+    app = configured_app()
 
     @app.get("/test-validation")
     def validate(value: int = Query()):
@@ -237,7 +244,7 @@ def test_validation_and_unexpected_errors_are_sanitized():
 def test_http_exception_headers_are_preserved():
     from fastapi import HTTPException
 
-    app = create_app(settings())
+    app = configured_app()
 
     @app.get("/test-headers")
     def fail():
@@ -255,7 +262,7 @@ def test_http_exception_headers_are_preserved():
 
 
 def test_unexpected_error_log_is_request_correlated_and_secret_safe(caplog):
-    app = create_app(settings())
+    app = configured_app()
 
     @app.get("/test-secret-error")
     def fail():
@@ -360,13 +367,13 @@ def test_renew_contract_requires_timezone_and_public_views_omit_secrets():
 
 
 def test_config_and_token_fingerprints_do_not_expose_secrets():
-    config = settings()
-    assert config.token_pepper.get_secret_value() not in repr(config)
-    assert config.database_url.get_secret_value() not in repr(config)
+    backend_settings, database_settings = settings()
+    assert backend_settings.token_pepper.get_secret_value() not in repr(backend_settings)
+    assert database_settings.database_url.get_secret_value() not in repr(database_settings)
     assert token_digest("token", "pepper-one") != token_digest("token", "pepper-two")
     with pytest.raises(ValidationError) as error:
-        Settings(database_url="sqlite:///secret", token_pepper="x" * 40)
-    assert "sqlite:///secret" not in str(error.value)
+        DatabaseSettings(database_url="sqlite:///secret")
+        assert "sqlite:///secret" not in str(error.value)
 
 
 def test_http_transport_works_with_fake_application_ports():

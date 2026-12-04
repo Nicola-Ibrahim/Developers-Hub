@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from shared.application.interfaces.readiness import ReadinessProbe
 from shared.db.engine import create_async_database_engine
 from shared.db.readiness import SqlAlchemyReadinessProbe
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class ExternalDatabase:
 class DatabaseProvider(Provider):
     @provide(scope=Scope.APP)
     async def engine(
-        self, settings: Settings, external: ExternalDatabase
+        self, settings: DatabaseSettings, external: ExternalDatabase
     ) -> AsyncIterator[AsyncEngine]:
         engine = external.engine or create_async_database_engine(
             settings.database_url.get_secret_value(),

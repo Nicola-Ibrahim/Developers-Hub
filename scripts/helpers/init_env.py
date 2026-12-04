@@ -20,12 +20,14 @@ LEGACY_NAMES = (
     "platform_resource_encryption_key",
     "platform_resource_key_id",
 )
-BACKEND_REQUIRED = (
+REQUIRED_ENVIRONMENT = (
+    "POSTGRES_DB",
+    "POSTGRES_USER",
     "POSTGRES_PASSWORD",
-    "PLATFORM_DATABASE_URL",
-    "PLATFORM_TOKEN_PEPPER",
-    "PLATFORM_INSTALLATION_ID",
-    "PLATFORM_RESOURCE_KEY",
+    "DATABASE_URL",
+    "BACKEND_TOKEN_PEPPER",
+    "BACKEND_INSTALLATION_ID",
+    "BACKEND_RESOURCE_KEY",
 )
 
 
@@ -75,7 +77,8 @@ def control_plane_volume_exists(project_name: str = "devops-hub") -> bool:
         != 0
     ):
         raise RuntimeError(
-            "Cannot verify the existing control-plane volume because the Docker daemon is unavailable"
+            "Cannot verify the existing control-plane volume because "
+            "the Docker daemon is unavailable"
         )
     result = subprocess.run(
         [docker, "volume", "ls", "--format", "{{.Name}}"],
@@ -95,20 +98,21 @@ def initialize(root: Path, project_name: str = "devops-hub") -> None:
     for directory in (root, root / ".local"):
         if directory.is_symlink():
             raise RuntimeError("Refusing symlink in local configuration directories")
-    backend = root / ".env"
+    environment_file = root / ".env"
     legacy = root / ".local/secrets"
     if legacy.is_symlink():
         raise RuntimeError(f"Refusing symlink at {legacy}")
     present = [
         name for name in LEGACY_NAMES if (legacy / name).exists() or (legacy / name).is_symlink()
     ]
-    if not backend.exists() and not present and control_plane_volume_exists(project_name):
+    if not environment_file.exists() and not present and control_plane_volume_exists(project_name):
         raise RuntimeError(
-            "Existing local database volume found; restore .env instead of generating new credentials"
+            "Existing local database volume found; restore .env instead of "
+            "generating new credentials"
         )
     if any((legacy / name).is_symlink() for name in present):
         raise RuntimeError("Refusing symlink in legacy local secrets")
-    if present and len(present) != len(LEGACY_NAMES) and not backend.exists():
+    if present and len(present) != len(LEGACY_NAMES) and not environment_file.exists():
         raise RuntimeError(
             "Incomplete legacy local secret set; refusing to generate new credentials"
         )
@@ -132,20 +136,20 @@ def initialize(root: Path, project_name: str = "devops-hub") -> None:
         "POSTGRES_DB": "platform",
         "POSTGRES_USER": "platform",
         "POSTGRES_PASSWORD": private["postgres_password"],
-        "PLATFORM_DATABASE_URL": private["platform_database_url"],
-        "PLATFORM_TOKEN_PEPPER": private["platform_token_pepper"],
-        "PLATFORM_INSTALLATION_ID": private["platform_installation_id"],
-        "PLATFORM_RESOURCE_KEY": private["platform_resource_encryption_key"],
-        "PLATFORM_RESOURCE_KEY_ID": private["platform_resource_key_id"],
-        "PLATFORM_METRICS_TOKEN": secrets.token_hex(48),
-        "PLATFORM_ENVIRONMENT": "local",
-        "PLATFORM_OPA_URL": "http://opa:8181",
-        "PLATFORM_LOCAL_PROVIDER_ENABLED": "false",
-        "PLATFORM_COOKIE_SECURE": "true",
-        "PLATFORM_ADVERTISED_HOST": "127.0.0.1",
-        "PLATFORM_APPROVED_LOCAL_IMAGES": "",
+        "DATABASE_URL": private["platform_database_url"],
+        "BACKEND_TOKEN_PEPPER": private["platform_token_pepper"],
+        "BACKEND_INSTALLATION_ID": private["platform_installation_id"],
+        "BACKEND_RESOURCE_KEY": private["platform_resource_encryption_key"],
+        "BACKEND_RESOURCE_KEY_ID": private["platform_resource_key_id"],
+        "API_METRICS_TOKEN": secrets.token_hex(48),
+        "BACKEND_ENVIRONMENT": "local",
+        "BACKEND_OPA_URL": "http://opa:8181",
+        "BACKEND_LOCAL_PROVIDER_ENABLED": "false",
+        "API_COOKIE_SECURE": "true",
+        "BACKEND_ADVERTISED_HOST": "127.0.0.1",
+        "BACKEND_APPROVED_LOCAL_IMAGES": "",
     }
-    private_file(backend, backend_values, BACKEND_REQUIRED)
+    private_file(environment_file, backend_values, REQUIRED_ENVIRONMENT)
 
 
 def main() -> int:
@@ -166,7 +170,7 @@ def main() -> int:
     except (OSError, RuntimeError, UnicodeError) as error:
         print(f"Local environment initialization failed: {error}", file=sys.stderr)
         return 1
-    print("Local backend env file is present; values were not printed.")
+    print("Local Compose environment file is present; values were not printed.")
     return 0
 
 

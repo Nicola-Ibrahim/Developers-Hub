@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from dishka import AsyncContainer, Provider, Scope, alias, provide
 
+from backend_settings import BackendSettings
 from identity.application.accounts.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
@@ -24,7 +25,6 @@ from identity.infra.security.opaque_secrets import PepperedTokenHasher, SecureTo
 from identity.infra.security.passwords import Argon2idPasswordHasher
 from shared.authorization.credentials import RequestCredentials
 from shared.infra.dispatch import register_handlers
-from shared.infra.settings import Settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +46,7 @@ class IdentityProvider(Provider):
     password_hasher = provide(Argon2idPasswordHasher, provides=PasswordHasher, scope=Scope.APP)
 
     @provide(scope=Scope.APP)
-    def session_tokens(self, settings: Settings) -> JwtSessionTokens:
+    def session_tokens(self, settings: BackendSettings) -> JwtSessionTokens:
         return JwtSessionTokens(settings.token_pepper.get_secret_value())
 
     @provide(scope=Scope.APP)
@@ -88,7 +88,7 @@ class IdentityProvider(Provider):
         return RequestIdentityModule(container, credentials)
 
     @provide(scope=Scope.APP)
-    def hasher(self, settings: Settings) -> TokenHasher:
+    def hasher(self, settings: BackendSettings) -> TokenHasher:
         return PepperedTokenHasher(settings.token_pepper.get_secret_value())
 
     @provide(scope=Scope.APP)

@@ -9,6 +9,7 @@ from test_operation_lifecycle import CapturedResponses, FakeSession
 
 from api.app import create_app
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
@@ -24,16 +25,17 @@ from identity.application.interfaces.dispatch import IdentityModule
 from identity.contracts import AuthenticatedPrincipal
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.settings import Settings
 from shared.result import Result
 
 
 def test_platform_di_binds_both_context_repositories_to_one_operation_session():
-    config = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test", token_pepper="p" * 40
+    backend_settings = BackendSettings(token_pepper="p" * 40)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
-    container = BackendContainer(config).combined()
+    container = BackendContainer(backend_settings, database_settings).combined()
 
     async def run():
         try:
@@ -140,11 +142,13 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
 
             return Allow()
 
-    config = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test", token_pepper="p" * 40
+    backend_settings = BackendSettings(token_pepper="p" * 40)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
     container = BackendContainer(
-        config,
+        backend_settings,
+        database_settings,
         overrides=(
             Override(),
             ActionOverride(component="platform_action"),

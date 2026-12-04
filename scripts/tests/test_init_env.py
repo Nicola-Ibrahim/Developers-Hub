@@ -29,12 +29,14 @@ class InitEnvTests(unittest.TestCase):
         init_env.initialize(self.root)
         backend = self.root / ".env"
         self.assertEqual(backend.stat().st_mode & 0o777, 0o600)
-        self.assertIn("PLATFORM_DATABASE_URL=", backend.read_text())
+        self.assertIn("DATABASE_URL=", backend.read_text())
 
     def test_existing_complete_files_are_preserved_and_made_private(self):
         backend = self.root / ".env"
         backend.write_text(
-            "POSTGRES_PASSWORD=old\nPLATFORM_DATABASE_URL=db\nPLATFORM_TOKEN_PEPPER=x\nPLATFORM_INSTALLATION_ID=id\nPLATFORM_RESOURCE_KEY=key\n"
+            "POSTGRES_DB=platform\nPOSTGRES_USER=platform\nPOSTGRES_PASSWORD=old\n"
+            "DATABASE_URL=db\nBACKEND_TOKEN_PEPPER=x\nBACKEND_INSTALLATION_ID=id\n"
+            "BACKEND_RESOURCE_KEY=key\n"
         )
         backend.chmod(0o644)
         init_env.initialize(self.root)

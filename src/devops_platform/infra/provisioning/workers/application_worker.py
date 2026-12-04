@@ -4,16 +4,19 @@ import argparse
 import asyncio
 
 from backend import BackendRuntime
+from backend_settings import BackendSettings
 from devops_platform.infra.provisioning.workers.application_host import (
     ApplicationDeliveryHost,
     run_application_worker,
 )
 from shared.application.interfaces.readiness import ReadinessProbe
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 
-async def run(config: Settings, once: bool = False) -> None:
-    runtime = BackendRuntime(config, process="worker")
+async def run(
+    config: BackendSettings, database_settings: DatabaseSettings, once: bool = False
+) -> None:
+    runtime = BackendRuntime(config, database_settings=database_settings, process="worker")
     try:
         await runtime.start()
         if await (await runtime.container.get(ReadinessProbe)).inspect() != "ready":
@@ -30,7 +33,7 @@ def main() -> None:
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     try:
-        asyncio.run(run(Settings(), args.once))  # type: ignore[call-arg]
+        asyncio.run(run(BackendSettings(), DatabaseSettings(), args.once))  # type: ignore[call-arg]
     except KeyboardInterrupt:
         pass
     except Exception:

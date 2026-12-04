@@ -10,24 +10,25 @@ from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, client_for
 
 from api.app import create_app
+from api.settings.config import APISettings
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.resource_management.catalog.query import ReadCatalog
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.authorization.dispatch import operation_id
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres
 
 
 def config():
-    return Settings(
-        database_url="postgresql+psycopg://localhost/devops_hub_test",
-        token_pepper=PEPPER,
-        cookie_secure=False,
-        browser_allowed_origins=(ORIGIN,),
+    return (
+        BackendSettings(token_pepper=PEPPER),
+        DatabaseSettings(database_url="postgresql+psycopg://localhost/devops_hub_test"),
+        APISettings(cookie_secure=False, allowed_origins=(ORIGIN,)),
     )
 
 
@@ -182,10 +183,24 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
             return Decisions()
 
     engine = async_engine_for(postgres_engine)
-    settings = config()
-    container = BackendContainer(settings, engine=engine, overrides=(Bindings(),)).api()
+    backend_settings, database_settings, api_settings = config()
+    container = BackendContainer(
+        backend_settings,
+        database_settings,
+        api_settings=api_settings,
+        engine=engine,
+        overrides=(Bindings(),),
+    ).api()
     try:
-        with TestClient(create_app(settings, engine=engine, container=container)) as client:
+        with TestClient(
+            create_app(
+                backend_settings,
+                database_settings=database_settings,
+                api_settings=api_settings,
+                engine=engine,
+                container=container,
+            )
+        ) as client:
             assert client.get("/api/v1/templates").status_code == 200
             headers = login(client, name, project_id)
             assert calls == []

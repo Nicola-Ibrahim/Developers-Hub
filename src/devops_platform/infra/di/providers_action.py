@@ -8,6 +8,7 @@ from typing import Annotated
 from dishka import FromComponent, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.applications import (
     ApplicationCreationRepository,
     ApplicationReadRepository,
@@ -52,7 +53,6 @@ from devops_platform.infra.persistence.repositories.resource import SQLAlchemyRe
 from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.dispatch import register_handlers
-from shared.infra.settings import Settings
 
 
 class PlatformActionProvider(Provider):
@@ -166,7 +166,7 @@ class PlatformActionProvider(Provider):
 
     @provide(scope=Scope.ACTION)
     def credential_cipher(
-        self, settings: Annotated[Settings, FromComponent("")]
+        self, settings: Annotated[BackendSettings, FromComponent("")]
     ) -> ResourceCredentialCipher | None:
         if settings.resource_key is None:
             return None
@@ -181,7 +181,7 @@ class PlatformActionProvider(Provider):
         self,
         repository: ResourceRepository,
         catalog: ApprovedPostgresCatalog,
-        settings: Annotated[Settings, FromComponent("")],
+        settings: Annotated[BackendSettings, FromComponent("")],
     ) -> RequestTemporaryDatabaseHandler:
         def fingerprint(command: DatabaseRequest) -> str:
             payload = json.dumps(
@@ -198,7 +198,7 @@ class PlatformActionProvider(Provider):
         repository: PreviewWebhookRepository,
         images: ApprovedImageCatalog,
         verifier: WebhookSignatureVerifier | None,
-        settings: Annotated[Settings, FromComponent("")],
+        settings: Annotated[BackendSettings, FromComponent("")],
     ) -> ProcessGithubPreviewWebhookHandler:
         return ProcessGithubPreviewWebhookHandler(
             repository,

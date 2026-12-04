@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from api.health.metrics import OperationalMetrics
 from api.health.metrics_adapter import DatabaseOperationalMetrics
-from api.settings.config import BrowserCookiePolicy
+from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.project_access import ProjectAccessRepository
 from devops_platform.authorization import ALL_SCOPES
 from devops_platform.infra.di.container import DeveloperPlatformContainer
@@ -31,12 +32,13 @@ from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiToke
 from identity.infra.persistence.repositories.sessions import identity_repositories_for_session
 from shared.authorization.credentials import RequestCredentials
 from shared.db.providers import DatabaseProvider, ExternalDatabase
+from shared.db.settings import DatabaseSettings
 from shared.infra.authorization.provider import AuthorizationProvider
-from shared.infra.settings import Settings
 
 
 class RuntimeContext(Provider):
-    settings = from_context(Settings, scope=Scope.APP)
+    backend_settings = from_context(BackendSettings, scope=Scope.APP)
+    database_settings = from_context(DatabaseSettings, scope=Scope.APP)
     database = from_context(ExternalDatabase, scope=Scope.APP)
     identity_token_scopes = from_context(IdentityTokenScopePolicy, scope=Scope.APP)
 
@@ -46,14 +48,25 @@ class RuntimeContext(Provider):
 
 
 class HttpProvider(Provider):
-    metrics = provide(DatabaseOperationalMetrics, provides=OperationalMetrics, scope=Scope.APP)
+    @provide(scope=Scope.APP, provides=OperationalMetrics)
+    def operational_metrics(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        api_settings: APISettings,
+        backend_settings: BackendSettings,
+    ) -> DatabaseOperationalMetrics:
+        return DatabaseOperationalMetrics(sessions, api_settings, backend_settings)
 
     @provide(scope=Scope.APP)
-    def browser_cookie_policy(self, settings: Settings) -> BrowserCookiePolicy:
+    def browser_cookie_policy(self, settings: APISettings) -> BrowserCookiePolicy:
         return BrowserCookiePolicy(
             secure=settings.cookie_secure,
-            allowed_origins=settings.browser_allowed_origins,
+            allowed_origins=settings.allowed_origins,
         )
+
+
+class HttpRuntimeContext(Provider):
+    api_settings = from_context(APISettings, scope=Scope.APP)
 
 
 class ProjectAccessProvider(Provider):
@@ -117,35 +130,53 @@ class BackendContainer:
 
     def __init__(
         self,
-        settings: Settings,
+        backend_settings: BackendSettings,
+        database_settings: DatabaseSettings,
         *,
+        api_settings: APISettings | None = None,
         engine: AsyncEngine | None = None,
         overrides: tuple[Provider, ...] = (),
     ) -> None:
-        self._settings = settings
+        self._backend_settings = backend_settings
+        self._database_settings = database_settings
+        self._api_settings = api_settings
         self._database = ExternalDatabase(engine)
         self._overrides = overrides
         self._identity = IdentityContainer(tuple(ALL_SCOPES))
         self._platform = DeveloperPlatformContainer()
 
     def api(self) -> AsyncContainer:
-        return self._compose(HttpProvider(), FastapiProvider())
+        api_settings = self._api_settings or get_api_settings()
+        return self._compose(
+            HttpRuntimeContext(),
+            HttpProvider(),
+            FastapiProvider(),
+            api_settings=api_settings,
+        )
 
     def worker(self) -> AsyncContainer:
         return self._compose(*self._platform.worker_providers())
 
     def combined(self) -> AsyncContainer:
+        api_settings = self._api_settings or get_api_settings()
         return self._compose(
+            HttpRuntimeContext(),
             HttpProvider(),
             FastapiProvider(),
             *self._platform.worker_providers(),
+            api_settings=api_settings,
         )
 
-    def _compose(self, *host_providers: Provider) -> AsyncContainer:
+    def _compose(
+        self, *host_providers: Provider, api_settings: APISettings | None = None
+    ) -> AsyncContainer:
         context: dict[type[object], object] = {
-            Settings: self._settings,
+            BackendSettings: self._backend_settings,
+            DatabaseSettings: self._database_settings,
             ExternalDatabase: self._database,
         }
+        if api_settings is not None:
+            context[APISettings] = api_settings
         context.update(self._identity.context())
         return make_async_container(
             RuntimeContext(),
@@ -169,15 +200,19 @@ class BackendRuntime:
 
     def __init__(
         self,
-        settings: Settings | None,
+        backend_settings: BackendSettings | None = None,
         *,
+        database_settings: DatabaseSettings | None = None,
+        api_settings: APISettings | None = None,
         engine: AsyncEngine | None = None,
         container: AsyncContainer | None = None,
         process: Literal["api", "worker"] = "api",
     ) -> None:
         if container is None:
             containers = BackendContainer(
-                settings if settings is not None else Settings(),  # type: ignore[call-arg]
+                backend_settings or BackendSettings(),  # type: ignore[call-arg]
+                database_settings or DatabaseSettings(),  # type: ignore[call-arg]
+                api_settings=api_settings,
                 engine=engine,
             )
             self.container = containers.api() if process == "api" else containers.worker()

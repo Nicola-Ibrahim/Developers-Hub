@@ -17,14 +17,16 @@ from devops_platform.application.interfaces.operation_progress import (
 from devops_platform.application.resource_management.get_operation.query import ReadOperation
 from devops_platform.application.resource_management.read_models import OperationDetails
 from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 from shared.result import Result
 
 
 class CurrentOperationProgressReader(OperationProgressReader):
     """Read authorized snapshots and wait on committed PostgreSQL notifications."""
 
-    def __init__(self, module: PlatformModule, engine: AsyncEngine, settings: Settings) -> None:
+    def __init__(
+        self, module: PlatformModule, engine: AsyncEngine, settings: DatabaseSettings
+    ) -> None:
         self._module = module
         self._engine = engine
         self._connect_timeout = settings.database_connect_timeout

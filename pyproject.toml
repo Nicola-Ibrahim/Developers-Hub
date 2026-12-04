@@ -30,13 +30,7 @@ build-backend = "hatchling.build"
 entrypoint = "api.asgi:app"
 
 [tool.hatch.build.targets.wheel]
-packages = [
-    "src/api",
-    "src/identity",
-    "src/devops_platform",
-    "src/shared",
-    "src/backend.py",
-]
+packages = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

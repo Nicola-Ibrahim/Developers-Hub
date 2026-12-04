@@ -56,12 +56,17 @@ uv run python -m devops_platform.infra.provisioning.workers.application_worker
 ```
 
 The local Docker providers require a reachable Unix socket specified by
-`PLATFORM_DOCKER_URL`. Compose leaves the Docker socket unmounted. If you
+`BACKEND_DOCKER_URL`. Compose leaves the Docker socket unmounted. If you
 intentionally grant Docker access to a container, pass it to the worker only
 and give the worker process permission to use it. Resource provisioning
-requires `PLATFORM_LOCAL_PROVIDER_ENABLED=true`, an installation ID and the
+requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID and the
 resource encryption key. The application Docker adapter also uses an
 operator-approved image allowlist.
+
+Runtime configuration is separated by owner: `DATABASE_*` configures the
+database connection, `BACKEND_*` configures backend services and workers, and
+`API_*` configures HTTP behavior. The API and workers receive only the settings
+they need through Compose.
 
 Run checks with:
 

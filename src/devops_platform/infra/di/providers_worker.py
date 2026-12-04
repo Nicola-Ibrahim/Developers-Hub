@@ -3,6 +3,7 @@
 from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.software_delivery import ResourceProvisioner
 from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
 from devops_platform.infra.persistence.repositories.worker_queue import PostgresResourceEffectGuard
@@ -15,7 +16,6 @@ from devops_platform.infra.provisioning.workers.application_resources import (
 from devops_platform.infra.security.approval import StaticApprovedImageCatalog
 from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
 from shared.authorization.interfaces import AuthorizationDecisionPort
-from shared.infra.settings import Settings
 
 
 class ApplicationWorkerProvider(Provider):
@@ -24,7 +24,7 @@ class ApplicationWorkerProvider(Provider):
         self,
         sessions: async_sessionmaker[AsyncSession],
         catalog: ApprovedPostgresCatalog,
-        settings: Settings,
+        settings: BackendSettings,
         authorizer: AuthorizationDecisionPort,
     ) -> ResourceProvisioner:
         return LedgerApplicationResources(sessions, catalog, settings.installation_id, authorizer)

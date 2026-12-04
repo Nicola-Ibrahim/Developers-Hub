@@ -6,6 +6,7 @@ from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.application.interfaces.resources import ResourceRepository
 from devops_platform.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
@@ -23,7 +24,7 @@ from devops_platform.application.resource_management.submit_database_request.han
     RequestTemporaryDatabaseHandler,
 )
 from devops_platform.infra.handlers import PLATFORM_HANDLER_REGISTRY
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 
 def test_every_platform_message_is_registered_once() -> None:
@@ -35,12 +36,13 @@ def test_every_platform_message_is_registered_once() -> None:
 
 
 def test_every_platform_handler_resolves_in_operation_scope_without_database_io() -> None:
-    config = Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test", token_pepper="t" * 40
+    backend_settings = BackendSettings(token_pepper="t" * 40)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
 
     async def verify() -> None:
-        container = BackendContainer(config).combined()
+        container = BackendContainer(backend_settings, database_settings).combined()
         try:
             async with container() as request_scope, request_scope(scope=Scope.ACTION) as scope:
                 component = "platform_action"

@@ -18,6 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from api.app import create_app
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
@@ -25,8 +26,8 @@ from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenStatus
 from identity.infra.persistence.api_token_transactions import SqlAlchemyApiTokenTransaction
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
-from shared.infra.settings import Settings
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 TOKEN = "synthetic-token-secret-that-is-never-logged"
@@ -101,10 +102,20 @@ class CapturedResponses:
         await self.app(scope, receive, capture)
 
 
-def settings() -> Settings:
-    return Settings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test",
-        token_pepper="synthetic-unit-test-pepper-000000000000",
+def settings() -> tuple[BackendSettings, DatabaseSettings]:
+    return (
+        BackendSettings(token_pepper="synthetic-unit-test-pepper-000000000000"),
+        DatabaseSettings(database_url="postgresql+psycopg://localhost:1/devops_hub_test"),
+    )
+
+
+def configured_app(*, engine=None, container=None):
+    backend_settings, database_settings = settings()
+    return create_app(
+        backend_settings,
+        database_settings=database_settings,
+        engine=engine,
+        container=container,
     )
 
 
@@ -314,7 +325,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
             return cast(AsyncSession, result)
 
     container = BackendContainer(
-        settings(), engine=engine, overrides=(SessionOverride(),)
+        *settings(), engine=engine, overrides=(SessionOverride(),)
     ).combined()
 
     async def resolve_request():
@@ -372,8 +383,8 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
     engine: AsyncEngine = create_async_engine(
         "postgresql+psycopg://localhost:1/devops_hub_test", poolclass=NullPool
     )
-    container = BackendContainer(settings(), engine=engine, overrides=(Overrides(),)).combined()
-    capture = CapturedResponses(create_app(container=container))
+    container = BackendContainer(*settings(), engine=engine, overrides=(Overrides(),)).combined()
+    capture = CapturedResponses(configured_app(container=container))
     try:
         with TestClient(capture) as client:
             response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {TOKEN}"})
@@ -400,15 +411,18 @@ def test_http_lifespan_disposes_only_host_owned_database(monkeypatch, ownership)
     monkeypatch.setattr(AsyncEngine, "dispose", observe)
 
     async def exercise():
-        engine = create_async_engine(settings().database_url.get_secret_value(), poolclass=NullPool)
+        _, database_settings = settings()
+        engine = create_async_engine(
+            database_settings.database_url.get_secret_value(), poolclass=NullPool
+        )
         container = None
         if ownership == "caller_container":
-            container = BackendContainer(settings()).combined()
-            app = create_app(container=container)
+            container = BackendContainer(*settings()).combined()
+            app = configured_app(container=container)
         elif ownership == "caller_engine":
-            app = create_app(settings(), engine=engine)
+            app = configured_app(engine=engine)
         else:
-            app = create_app(settings())
+            app = configured_app()
         # Keep caller/app cleanup on the same event loop; TestClient loop shutdown
         # finalizes async generators and cannot model a still-running caller owner.
         async with app.router.lifespan_context(app):

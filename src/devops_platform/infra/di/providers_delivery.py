@@ -6,6 +6,7 @@ from pathlib import Path
 from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend_settings import BackendSettings
 from devops_platform.application.applications.read_templates.handler import (
     ReadTemplatesHandler,
 )
@@ -38,14 +39,13 @@ from devops_platform.infra.security.credentials import FernetResourceCredentialC
 from devops_platform.infra.security.fingerprint import Sha256RequestFingerprint
 from devops_platform.infra.security.webhooks import HmacGitHubWebhookVerifier
 from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
-from shared.infra.settings import Settings
 
 
 class ApplicationDeliveryProvider(Provider):
     read_templates_handler = provide(ReadTemplatesHandler, scope=Scope.REQUEST)
 
     @provide(scope=Scope.APP)
-    def templates(self, settings: Settings) -> FilesystemTemplateCatalog:
+    def templates(self, settings: BackendSettings) -> FilesystemTemplateCatalog:
         template_root = (
             Path(settings.template_root)
             if settings.template_root is not None
@@ -58,11 +58,11 @@ class ApplicationDeliveryProvider(Provider):
         return templates
 
     @provide(scope=Scope.APP)
-    def images(self, settings: Settings) -> StaticApprovedImageCatalog:
+    def images(self, settings: BackendSettings) -> StaticApprovedImageCatalog:
         return StaticApprovedImageCatalog({"local": frozenset(settings.approved_local_images)})
 
     @provide(scope=Scope.APP)
-    def repository_provisioner(self, settings: Settings) -> GitHubRepositoryAdapter | None:
+    def repository_provisioner(self, settings: BackendSettings) -> GitHubRepositoryAdapter | None:
         if settings.github_organization is None or settings.github_token is None:
             return None
         return GitHubRepositoryAdapter(
@@ -73,7 +73,7 @@ class ApplicationDeliveryProvider(Provider):
 
     @provide(scope=Scope.APP)
     def database_bindings(
-        self, settings: Settings, sessions: async_sessionmaker[AsyncSession]
+        self, settings: BackendSettings, sessions: async_sessionmaker[AsyncSession]
     ) -> ApplicationDatabaseBindingResolver | None:
         if settings.installation_id is None or settings.resource_key is None:
             return None
@@ -85,7 +85,7 @@ class ApplicationDeliveryProvider(Provider):
     @provide(scope=Scope.APP)
     def deployer(
         self,
-        settings: Settings,
+        settings: BackendSettings,
         bindings: ApplicationDatabaseBindingResolver | None,
     ) -> DockerApplicationAdapter | None:
         if not settings.approved_local_images or settings.installation_id is None:
@@ -149,7 +149,7 @@ class ApplicationDeliveryProvider(Provider):
         return Sha256RequestFingerprint()
 
     @provide(scope=Scope.APP)
-    def webhook_verifier(self, settings: Settings) -> WebhookSignatureVerifier | None:
+    def webhook_verifier(self, settings: BackendSettings) -> WebhookSignatureVerifier | None:
         if settings.github_webhook_secret is None:
             return None
         return HmacGitHubWebhookVerifier(settings.github_webhook_secret.get_secret_value())

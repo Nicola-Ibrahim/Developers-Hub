@@ -10,7 +10,7 @@ docker_start() {
   docker build --tag devops-hub-opa:local --file "${REPO_ROOT}/infrastructure/policies/Dockerfile" "${REPO_ROOT}/infrastructure/policies" || { fail 'Could not build the local OPA image.'; return 1; }
   if ! local_compose up -d --wait postgres; then
     local_compose stop postgres >/dev/null 2>&1 || true
-    fail 'PostgreSQL did not accept the credentials in .env. For an existing volume, restore its original POSTGRES_PASSWORD and matching PLATFORM_DATABASE_URL; do not delete the volume or generate new credentials.'
+    fail 'PostgreSQL did not accept the credentials in .env. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'
     return 1
   fi
   local_compose up -d --wait --remove-orphans || {

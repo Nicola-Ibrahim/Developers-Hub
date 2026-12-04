@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
 from backend import BackendContainer
+from backend_settings import BackendSettings
 from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
@@ -21,7 +22,7 @@ from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import InternalUserRow
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
-from shared.infra.settings import Settings
+from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres
 ORIGIN = "http://localhost:3000"
@@ -78,10 +79,9 @@ def test_personal_tokens_use_one_action_session_and_preserve_scope_project_and_e
             )
 
     database = async_engine_for(postgres_engine)
-    settings = Settings(
-        database_url="postgresql+psycopg://localhost/devops_hub_test",
-        token_pepper=PEPPER,
-        browser_allowed_origins=(ORIGIN,),
+    backend_settings = BackendSettings(token_pepper=PEPPER)
+    database_settings = DatabaseSettings(
+        database_url="postgresql+psycopg://localhost/devops_hub_test"
     )
 
     def first_credentials():
@@ -199,7 +199,9 @@ def test_personal_tokens_use_one_action_session_and_preserve_scope_project_and_e
         ) == (created_b,)
 
     async def exercise():
-        container = BackendContainer(settings, engine=database).combined()
+        container = BackendContainer(
+            backend_settings, database_settings, engine=database
+        ).combined()
         try:
             async with container() as scope:
                 await use_module(
