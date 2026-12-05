@@ -26,6 +26,7 @@ from api.platform.resources.schemas import (
     RenewRequest,
     ResourcePage,
     ResourceRequest,
+    ResourceStatus,
     ResourceView,
 )
 from devops_platform.application.interfaces.module import DeveloperPlatformModule
@@ -115,7 +116,7 @@ async def resources(
     module: FromDishka[DeveloperPlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
-    status: str | None = None,
+    status: ResourceStatus | None = None,
 ) -> ResourcePage:
     after = decode_cursor(cursor, UUID)
     message = ReadResources(
@@ -123,7 +124,7 @@ async def resources(
         project_id=project_id,
         after=after[0] if after else None,
         limit=limit,
-        status=status,
+        status=status.value if status is not None else None,
     )
     result = await module.query(message)
     return result.on_match(

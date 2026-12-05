@@ -20,6 +20,7 @@ from identity.domain.records import (
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.user_name import UserName
+from identity.infra.persistence.activity import record_identity_activity
 from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import LoginThrottleRow
 from identity.infra.persistence.models.user import InternalUserRow, PasswordSetupRow
@@ -323,15 +324,8 @@ class SQLAlchemyUserRepository(UserRepository):
         outcome: str,
         now: datetime,
     ) -> None:
-        self._session.add(
-            IdentityActivityRow(
-                actor_id=actor_id,
-                subject_id=subject_id,
-                project_id=project_id,
-                action=action,
-                outcome=outcome,
-                created_at=now,
-            )
+        record_identity_activity(
+            self._session, actor_id, subject_id, project_id, action, outcome, now
         )
 
     @staticmethod

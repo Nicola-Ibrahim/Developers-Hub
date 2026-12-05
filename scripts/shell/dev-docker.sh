@@ -2,22 +2,35 @@
 # Local Compose operations and interactive service routing.
 
 docker_start() {
-  local api_image=devops-hub-api:local opa_image=devops-hub-opa:local
-  [[ $# -eq 0 ]] || { fail 'up takes no options' 2; return $?; }
+  local api_only=false
+  if [[ $# -eq 1 && "$1" == '--api-only' ]]; then
+    api_only=true
+  elif [[ $# -ne 0 ]]; then
+    fail 'up accepts only --api-only' 2
+    return $?
+  fi
   require_local_docker || return 1
-  python3 "${REPO_ROOT}/scripts/helpers/local_database.py" --target compose --root "$REPO_ROOT" || return 1
-  docker build --tag "$api_image" --file "${REPO_ROOT}/Dockerfile" "${REPO_ROOT}" || { fail 'Could not build the local API image.'; return 1; }
-  docker build --tag "$opa_image" --file "${REPO_ROOT}/infrastructure/policies/Dockerfile" "${REPO_ROOT}/infrastructure/policies" || { fail 'Could not build the local OPA image.'; return 1; }
+  python3 "${REPO_ROOT}/scripts/helpers/local_database.py" --root "$REPO_ROOT" || return 1
+  local_compose build api opa || { fail 'Could not build local Compose images.'; return 1; }
   if ! local_compose up -d --wait postgres; then
     local_compose stop postgres >/dev/null 2>&1 || true
     fail 'PostgreSQL did not accept the credentials in .env. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'
     return 1
   fi
+  if [[ "$api_only" == true ]]; then
+    local_compose stop task-worker task-scheduler redis >/dev/null 2>&1 || true
+    local_compose up -d --wait --remove-orphans postgres opa migrate api || {
+      fail 'API-only Compose startup or migration failed. Check the migrate and api logs; credentials are not printed by this command.'
+      return 1
+    }
+    printf 'API-only services passed Compose readiness. API: http://127.0.0.1:8000/health/ready\n'
+    return 0
+  fi
   local_compose up -d --wait --remove-orphans || {
     fail 'Compose startup or migration failed. Check the migrate and api logs with the Local Docker menu; credentials are not printed by this command.'
     return 1
   }
-  printf 'Core services passed Compose readiness. API: http://127.0.0.1:8000/health/ready\n'
+  printf 'Full platform services passed Compose readiness. API: http://127.0.0.1:8000/health/ready\n'
 }
 
 docker_cli() {
@@ -29,10 +42,10 @@ docker_cli() {
       require_local_docker && local_compose down --remove-orphans || { fail 'Compose shutdown failed.'; return 1; } ;;
     status)
       [[ $# -eq 0 ]] || { fail 'status takes no options' 2; return $?; }
-      require_local_docker && local_compose ps api postgres opa migrate || { fail 'Could not read Compose status.'; return 1; } ;;
+      require_local_docker && local_compose ps || { fail 'Could not read Compose status.'; return 1; } ;;
     logs)
       [[ $# -eq 1 ]] || { fail 'logs requires exactly one allowlisted service' 2; return $?; }
-      case "$1" in api|migrate|opa|postgres) ;; *) fail "service is not allowlisted: $1" 2; return $? ;; esac
+      case "$1" in api|migrate|opa|postgres|redis|task-worker|task-scheduler) ;; *) fail "service is not allowlisted: $1" 2; return $? ;; esac
       require_local_docker && local_compose logs --follow "$1" || { fail 'Could not read service logs.'; return 1; } ;;
   esac
 }
@@ -40,9 +53,9 @@ docker_cli() {
 docker_menu() {
   local choice selected index
   local -a services
-  services=(api postgres opa migrate)
+  services=(api postgres redis opa migrate task-worker task-scheduler)
   while true; do
-    menu_choose 'Local Docker' 'Start core services' 'Stop services' 'Service status' 'Follow service logs'
+    menu_choose 'Local Docker' 'Start full platform' 'Stop services' 'Service status' 'Follow service logs'
     choice="$MENU_CHOICE"
     case "$choice" in
       quit|back) return 0 ;;
@@ -51,7 +64,7 @@ docker_menu() {
       2) menu_run docker_cli down ;;
       3) menu_run docker_cli status ;;
       4)
-        menu_choose 'Choose a service' api postgres opa migrate
+        menu_choose 'Choose a service' api postgres redis opa migrate task-worker task-scheduler
         selected="$MENU_CHOICE"
         case "$selected" in
           quit) return 0 ;;

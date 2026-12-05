@@ -189,7 +189,7 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
         container = make_async_container(
             RootProvider(),
             IdentityProvider(),
-                IdentityApiTransactionProvider(),
+            IdentityApiTransactionProvider(),
             IdentityPlatformIntegrationProvider(),
         )
         try:

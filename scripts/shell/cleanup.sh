@@ -32,12 +32,3 @@ cleanup_cli() {
   cleanup_caches "$apply"
 }
 
-cleanup_menu() {
-  printf 'Approved cache paths that exist:\n'
-  cleanup_caches 0 || return 1
-  if menu_confirm 'Remove these cache directories?'; then
-    cleanup_caches 1
-  else
-    printf 'Cleanup cancelled.\n'
-  fi
-}

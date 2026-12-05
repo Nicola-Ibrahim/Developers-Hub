@@ -1,6 +1,11 @@
+FROM openpolicyagent/opa:1.0.1-static AS opa
+COPY infrastructure/policies/*.rego /policies/
+EXPOSE 8181
+CMD ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+
 # Build the locked wheel once, then install only runtime dependencies and the wheel.
 FROM python:3.12-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.8.6 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.8.6 /uv /bin/
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock README.md ./
@@ -13,17 +18,12 @@ RUN uv build --wheel --out-dir /wheels \
 
 FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends util-linux \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 platform \
-    && useradd --system --uid 10001 --gid 10001 --home-dir /app platform
+RUN groupadd --gid 10001 platform \
+    && useradd --no-log-init --uid 10001 --gid 10001 --home-dir /app platform
 WORKDIR /app
-COPY --from=build --chown=10001:10001 /app/.venv /app/.venv
-COPY --from=build --chown=10001:10001 /app/alembic.ini /app/alembic.ini
-COPY --from=build --chown=10001:10001 /app/migrations /app/migrations
-COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/platform-entrypoint
-USER root
-ENTRYPOINT ["/usr/local/bin/platform-entrypoint"]
+COPY --from=build /app/.venv /app/.venv
+COPY --from=build /app/alembic.ini /app/alembic.ini
+COPY --from=build /app/migrations /app/migrations
+USER 10001:10001
 EXPOSE 8000
-CMD ["fastapi", "run", "--entrypoint", "api.asgi:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["fastapi", "run", "--entrypoint", "api.asgi:app"]

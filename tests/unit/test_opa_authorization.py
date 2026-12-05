@@ -51,9 +51,9 @@ from shared.authorization.interfaces import (
     AuthorizationUnavailable,
 )
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
+from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 from shared.infra.authorization.opa_client import OpaAuthorizationClient
-from shared.db.settings import DatabaseSettings
 from shared.mediator import Command
 
 EXEMPT_OPERATIONS = {

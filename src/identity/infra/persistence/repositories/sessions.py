@@ -14,7 +14,7 @@ from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import MembershipDetails, SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.infra.persistence.models.activity import IdentityActivityRow
+from identity.infra.persistence.activity import record_identity_activity
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
 
@@ -369,15 +369,8 @@ class SQLAlchemySessionRepository(SessionRepository):
         outcome: str,
         now: datetime,
     ) -> None:
-        self._session.add(
-            IdentityActivityRow(
-                actor_id=actor_id,
-                subject_id=subject_id,
-                project_id=project_id,
-                action=action,
-                outcome=outcome,
-                created_at=now,
-            )
+        record_identity_activity(
+            self._session, actor_id, subject_id, project_id, action, outcome, now
         )
 
     async def record_project_access_activity(

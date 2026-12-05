@@ -15,7 +15,7 @@ jobs:
   authorize:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -27,7 +27,6 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_PROTECTED" == true ]]
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           [[ "$RELEASE_ENABLED" == true ]]
 
@@ -41,27 +40,25 @@ jobs:
     needs: ci
     environment: release
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     permissions:
       contents: read
       packages: write
-    outputs:
-      api: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-compose-action@v2
+      - uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
-          version: v2.34.0
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+          version: v5.8.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve lowercase image names
+      - name: Resolve image names and candidate tag
         id: names
         env:
           OWNER: ${{ github.repository_owner }}
@@ -74,9 +71,9 @@ jobs:
             echo "stack=$prefix-stack"
             echo "candidate=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           } >> "$GITHUB_OUTPUT"
-      - name: Build multi-architecture API image once
+      - name: Build multi-architecture API image
         id: api
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -86,44 +83,105 @@ jobs:
           cache-from: type=gha,scope=release-api
           cache-to: type=gha,mode=max,scope=release-api
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-      - name: Build multi-architecture OPA image once
+      - name: Build multi-architecture OPA image
         id: opa
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: infrastructure/policies
-          file: infrastructure/policies/Dockerfile
+          context: .
+          file: Dockerfile
+          target: opa
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.names.outputs.opa }}:${{ steps.names.outputs.candidate }}
           cache-from: type=gha,scope=release-opa
           cache-to: type=gha,mode=max,scope=release-opa
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-      - uses: aquasecurity/setup-trivy@e07451d2e059ed86c2870430ea286b3a9e0bf241
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.68.2
+          version: v0.77.0
       - name: Scan both architectures for vulnerabilities and secrets
         env:
           API: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
           OPA: ${{ steps.names.outputs.opa }}@${{ steps.opa.outputs.digest }}
         run: |
           set -euo pipefail
-          trivy image --image-src remote --platform linux/amd64 --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$API"
-          trivy image --image-src remote --platform linux/arm64 --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$API"
-          trivy image --image-src remote --platform linux/amd64 --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$OPA"
-          trivy image --image-src remote --platform linux/arm64 --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$OPA"
-      - uses: astral-sh/setup-uv@v5
+          for image in "$API" "$OPA"; do
+            for platform in linux/amd64 linux/arm64; do
+              trivy image --image-src remote --platform "$platform" \
+                --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+            done
+          done
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.8.6"
+          version: 0.8.6
           enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
-      - name: Run packaged-stack acceptance against the scanned digests
+      - name: Run packaged acceptance against the scanned image digests
         env:
           PLATFORM_RUN_PACKAGED_ACCEPTANCE: "1"
           PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
           PLATFORM_TEST_API_IMAGE: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
           PLATFORM_TEST_OPA_IMAGE: ${{ steps.names.outputs.opa }}@${{ steps.opa.outputs.digest }}
         run: uv run --frozen pytest -q tests/acceptance
-      - name: Tag verified digests with release version
+      - name: Publish candidate Compose OCI artifact
+        env:
+          API_IMAGE: ${{ steps.names.outputs.api }}:${{ steps.names.outputs.candidate }}
+          OPA_IMAGE: ${{ steps.names.outputs.opa }}:${{ steps.names.outputs.candidate }}
+          STACK: ${{ steps.names.outputs.stack }}
+          CANDIDATE: ${{ steps.names.outputs.candidate }}
+          API_PORT: "18080"
+        run: docker compose --env-file /dev/null publish --resolve-image-digests --yes "$STACK:$CANDIDATE"
+      - name: Check candidate OCI portability and secret references
+        env:
+          STACK: ${{ steps.names.outputs.stack }}
+          CANDIDATE: ${{ steps.names.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          docker compose --env-file /dev/null -f "oci://$STACK:$CANDIDATE" config --format json > "$RUNNER_TEMP/compose-candidate.json"
+          jq -e '
+            ([.services[].image] | all(test("@sha256:[a-f0-9]{64}$"))) and
+            (.services.api.build.dockerfile == "Dockerfile") and
+            (.services.opa.build.target == "opa") and
+            ([.secrets[] | select((keys - ["environment", "name"] != []) or
+              (.environment | type != "string") or (.name | type != "string"))] | length == 0) and
+            ([.services[].environment // {} | to_entries[] | select(.key | IN(
+              "DATABASE_URL", "POSTGRES_PASSWORD", "BACKEND_TOKEN_PEPPER",
+              "BACKEND_RESOURCE_KEY", "BACKEND_GITHUB_TOKEN",
+              "BACKEND_GITHUB_WEBHOOK_SECRET", "API_METRICS_TOKEN"
+            ))] | length == 0) and
+            ([.services[].environment // {} | to_entries[] | select(.key | endswith("_FILE")) | .value] |
+              all(. == "" or startswith("/run/secrets/"))) and
+            ([.services[] | .volumes[]? | select(.type == "bind" or .target == "/var/run/docker.sock")] | length == 0)
+          ' "$RUNNER_TEMP/compose-candidate.json" >/dev/null
+      - name: Start candidate only from its published OCI artifact
+        env:
+          STACK: ${{ steps.names.outputs.stack }}
+          CANDIDATE: ${{ steps.names.outputs.candidate }}
+          POSTGRES_DB: platform
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: candidate-test-password
+          DATABASE_URL: postgresql+psycopg://platform:candidate-test-password@postgres:5432/platform
+          BACKEND_TOKEN_PEPPER: candidate-test-token-pepper-at-least-32-characters
+          BACKEND_INSTALLATION_ID: 00000000-0000-0000-0000-000000000001
+          BACKEND_RESOURCE_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          BACKEND_RESOURCE_KEY_ID: candidate
+          BACKEND_GITHUB_TOKEN: ""
+          BACKEND_GITHUB_WEBHOOK_SECRET: ""
+          API_METRICS_TOKEN: ""
+          API_PORT: "18080"
+          API_COOKIE_SECURE: "false"
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file /dev/null --project-name "candidate-${GITHUB_RUN_ID}" -f "oci://$STACK:$CANDIDATE")
+          cleanup() { "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          "${compose[@]}" up --detach --wait --wait-timeout 180 --pull always --no-build --yes
+          curl --retry 30 --retry-connrefused --retry-delay 2 --fail --silent \
+            http://127.0.0.1:18080/health/ready
+          curl --retry 10 --retry-connrefused --retry-delay 2 --fail --silent \
+            http://127.0.0.1:18080/health/authorization
+      - name: Promote verified image digests to the release version
         env:
           API: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
           OPA: ${{ steps.names.outputs.opa }}@${{ steps.opa.outputs.digest }}
@@ -131,75 +189,12 @@ jobs:
           set -euo pipefail
           docker buildx imagetools create --tag "${API%@*}:$GITHUB_REF_NAME" "$API"
           docker buildx imagetools create --tag "${OPA%@*}:$GITHUB_REF_NAME" "$OPA"
-      - name: Publish Compose application as a native OCI artifact
+      - name: Publish final Compose OCI artifact from the verified digests
         env:
           API_IMAGE: ${{ steps.names.outputs.api }}:${{ github.ref_name }}
           OPA_IMAGE: ${{ steps.names.outputs.opa }}:${{ github.ref_name }}
           STACK: ${{ steps.names.outputs.stack }}
         run: |
           set -euo pipefail
-          docker compose --env-file /dev/null --profile '*' publish --resolve-image-digests --yes "$STACK:$GITHUB_REF_NAME"
-          docker compose --env-file /dev/null --profile '*' -f "oci://$STACK:$GITHUB_REF_NAME" config --format json > compose-release-check.json
-          jq -e '
-            ([.services[].image] | all(test("@sha256:[a-f0-9]{64}$"))) and
-            all(.services[]; (has("build") | not) and (has("env_file") | not) and (has("secrets") | not)) and
-            ([.services[].environment // {} | to_entries[] | select(.key | test("PASSWORD|TOKEN|PEPPER|RESOURCE_KEY|INSTALLATION_ID")) | .value] | all(. == null or . == "")) and
-            all([.services[].volumes[]?]; .type != "bind")
-          ' compose-release-check.json >/dev/null
+          docker compose --env-file /dev/null publish --resolve-image-digests --yes "$STACK:$GITHUB_REF_NAME"
           printf 'Compose OCI reference: `oci://%s:%s`\n' "$STACK" "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
-
-  ecr:
-    needs: [authorize, publish]
-    if: vars.AWS_ECR_TAG_RELEASE_ENABLED == 'true' && vars.AWS_PUBLISH_ROLE_ARN != ''
-    environment: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      packages: read
-      id-token: write
-    steps:
-      - name: Validate ECR mirror configuration and API digest
-        env:
-          OWNER: ${{ github.repository_owner }}
-          REGION: ${{ vars.AWS_REGION }}
-          REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
-          API: ${{ needs.publish.outputs.api }}
-        run: |
-          set -euo pipefail
-          [[ "$API" =~ ^ghcr\.io/${OWNER,,}/developers-hub-api@sha256:[a-f0-9]{64}$ ]]
-          [[ -n "$REGION" && "$REPOSITORY" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9/_-]+$ ]]
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: backend-release-${{ github.run_id }}
-      - uses: aws-actions/amazon-ecr-login@v2
-      - name: Copy verified multi-architecture API manifest to ECR
-        env:
-          API: ${{ needs.publish.outputs.api }}
-          REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          repository_name="${REPOSITORY#*/}"
-          expected_digest="${API#*@}"
-          existing_digest="$(aws ecr describe-images --repository-name "$repository_name" --image-ids imageTag="$TAG" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)"
-          if [[ -n "$existing_digest" && "$existing_digest" != None ]]; then
-            [[ "$existing_digest" == "$expected_digest" ]] || { echo 'Immutable ECR release tag already points to a different digest.' >&2; exit 1; }
-            digest="$existing_digest"
-          else
-            sudo apt-get update
-            sudo apt-get install --yes --no-install-recommends skopeo
-            skopeo copy --all --preserve-digests \
-              --authfile "${DOCKER_CONFIG:-$HOME/.docker}/config.json" \
-              "docker://$API" "docker://$REPOSITORY:$TAG"
-            digest="$(aws ecr describe-images --repository-name "$repository_name" --image-ids imageTag="$TAG" --query 'imageDetails[0].imageDigest' --output text)"
-            [[ "$digest" == "$expected_digest" ]]
-          fi
-          printf 'ECR API image: `%s@%s`\n' "$REPOSITORY" "$digest" >> "$GITHUB_STEP_SUMMARY"

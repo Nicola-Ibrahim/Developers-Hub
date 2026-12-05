@@ -1,18 +1,15 @@
-# The backend image build only needs the locked package and runtime files.
+# The build context contains only the backend package, migrations, and policies.
 *
 !Dockerfile
 !pyproject.toml
 !uv.lock
 !README.md
 !alembic.ini
-!docker-entrypoint.sh
-!scripts/
-!scripts/helpers/
-!scripts/helpers/check_wheel_imports.py
 !src/
 !src/**
 !migrations/
 !migrations/**
+!infrastructure/policies/*.rego
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache
@@ -22,6 +19,7 @@
 **/coverage
 **/dist
 **/build
+**/.venv
 **/.env
 **/.env.*
 **/.local

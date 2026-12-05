@@ -1,46 +1,46 @@
 name: devops-hub
 
+x-taskiq-environment: &taskiq-environment
+  TASKIQ_REDIS_URL:
+  TASKIQ_QUEUE_NAME:
+  TASKIQ_CONSUMER_GROUP:
+  TASKIQ_MAX_CONNECTIONS:
+  TASKIQ_IDLE_TIMEOUT_MS:
+  TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS:
+  TASKIQ_STREAM_MAX_LENGTH:
+  TASKIQ_RETRY_COUNT:
+  TASKIQ_RETRY_DELAY_SECONDS:
+  TASKIQ_RETRY_MAX_DELAY_SECONDS:
+
 services:
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:16.6}
-    pull_policy: missing
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-platform}
       POSTGRES_USER: ${POSTGRES_USER:-platform}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - {source: postgres_password, uid: "999", mode: 0400}
     volumes:
       - control_plane_data:/var/lib/postgresql/data
-    networks: [control]
     healthcheck:
       test:
-        [
-          "CMD-SHELL",
-          "PGPASSWORD=\"$${POSTGRES_PASSWORD}\" psql --no-password --host=postgres --username=\"$${POSTGRES_USER}\" --dbname=\"$${POSTGRES_DB}\" --quiet --tuples-only --command='SELECT 1'",
-        ]
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$(cat /run/secrets/postgres_password)"
+          psql --no-password --host=127.0.0.1 --username="$${POSTGRES_USER}"
+          --dbname="$${POSTGRES_DB}" --command='SELECT 1' >/dev/null
       interval: 3s
       timeout: 3s
       retries: 10
 
   redis:
     image: ${REDIS_IMAGE:-redis:7.4-alpine}
-    pull_policy: missing
     restart: unless-stopped
-    command:
-      [
-        "redis-server",
-        "--appendonly",
-        "yes",
-        "--appendfsync",
-        "everysec",
-        "--maxmemory",
-        "${TASKIQ_REDIS_MAX_MEMORY:-256mb}",
-        "--maxmemory-policy",
-        "noeviction",
-      ]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "${TASKIQ_REDIS_MAX_MEMORY:-256mb}", "--maxmemory-policy", "noeviction"]
     volumes:
       - task_queue_data:/data
-    networks: [control]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -48,179 +48,165 @@ services:
       retries: 10
 
   migrate:
-    image: ${API_IMAGE:-devops-hub-api:local}
-    pull_policy: missing
+    image: &backend-image ${API_IMAGE:-devops-hub-api:local}
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL_FILE: /run/secrets/database_url
+      DATABASE_CONNECT_TIMEOUT:
+    secrets:
+      - &database-url {source: database_url, uid: "10001", mode: 0400}
     command: ["alembic", "upgrade", "head"]
-    networks: [control]
     depends_on:
       postgres:
         condition: service_healthy
-    restart: "no"
 
   api:
-    image: ${API_IMAGE:-devops-hub-api:local}
-    pull_policy: missing
+    image: *backend-image
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      BACKEND_ENVIRONMENT: ${BACKEND_ENVIRONMENT:-local}
-      BACKEND_INSTALLATION_ID: ${BACKEND_INSTALLATION_ID:-}
-      BACKEND_RESOURCE_KEY: ${BACKEND_RESOURCE_KEY:-}
-      BACKEND_RESOURCE_KEY_ID: ${BACKEND_RESOURCE_KEY_ID:-local}
+      DATABASE_URL_FILE: /run/secrets/database_url
+      DATABASE_CONNECT_TIMEOUT:
+      DATABASE_POOL_SIZE:
+      DATABASE_MAX_OVERFLOW:
+      DATABASE_POOL_TIMEOUT:
+      DATABASE_POOL_RECYCLE_SECONDS:
+      BACKEND_ENVIRONMENT:
+      BACKEND_INSTALLATION_ID:
+      BACKEND_RESOURCE_KEY_ID:
       BACKEND_OPA_URL: ${BACKEND_OPA_URL:-http://opa:8181}
-      BACKEND_LOCAL_PROVIDER_ENABLED: ${BACKEND_LOCAL_PROVIDER_ENABLED:-false}
-      BACKEND_APPROVED_LOCAL_IMAGES: ${BACKEND_APPROVED_LOCAL_IMAGES:-}
-      BACKEND_TEMPLATE_ROOT: ${BACKEND_TEMPLATE_ROOT:-}
-      BACKEND_PREVIEW_OWNER_ID: ${BACKEND_PREVIEW_OWNER_ID:-}
-      BACKEND_PREVIEW_TTL_SECONDS: ${BACKEND_PREVIEW_TTL_SECONDS:-14400}
-      BACKEND_TOKEN_PEPPER: ${BACKEND_TOKEN_PEPPER}
-      BACKEND_GITHUB_WEBHOOK_SECRET: ${BACKEND_GITHUB_WEBHOOK_SECRET:-}
-      API_ALLOWED_ORIGINS: ${API_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      API_TRUSTED_HOSTS: ${API_TRUSTED_HOSTS:-}
-      API_COOKIE_SECURE: ${API_COOKIE_SECURE:-true}
-      API_METRICS_TOKEN: ${API_METRICS_TOKEN:-}
+      BACKEND_LOCAL_PROVIDER_ENABLED:
+      BACKEND_APPROVED_LOCAL_IMAGES:
+      BACKEND_TEMPLATE_ROOT:
+      BACKEND_TOKEN_PEPPER_FILE: /run/secrets/backend_token_pepper
+      BACKEND_RESOURCE_KEY_FILE: ${BACKEND_RESOURCE_KEY:+/run/secrets/backend_resource_key}
+      BACKEND_GITHUB_WEBHOOK_SECRET_FILE: ${BACKEND_GITHUB_WEBHOOK_SECRET:+/run/secrets/backend_github_webhook_secret}
+      BACKEND_GITHUB_ALLOWED_REPOSITORY_OWNER:
+      BACKEND_PREVIEW_OWNER_ID:
+      BACKEND_PREVIEW_TTL_SECONDS:
+      API_ALLOWED_ORIGINS:
+      API_TRUSTED_HOSTS:
+      API_COOKIE_SECURE:
+      API_METRICS_TOKEN_FILE: ${API_METRICS_TOKEN:+/run/secrets/api_metrics_token}
     ports:
       - target: 8000
         published: "${API_PORT:-8000}"
         host_ip: 127.0.0.1
-        protocol: tcp
-    networks: [control]
     depends_on:
-      postgres:
-        condition: service_healthy
       opa:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    secrets:
+      - *database-url
+      - {source: backend_token_pepper, uid: "10001", mode: 0400}
+      - {source: backend_resource_key, uid: "10001", mode: 0400}
+      - {source: backend_github_webhook_secret, uid: "10001", mode: 0400}
+      - {source: api_metrics_token, uid: "10001", mode: 0400}
     healthcheck:
       test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; [urllib.request.urlopen('http://127.0.0.1:8000/health/' + path, timeout=3) for path in ('ready', 'authorization')]",
-        ]
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request; [urllib.request.urlopen('http://127.0.0.1:8000/health/' + path, timeout=3)
+          for path in ('ready', 'authorization')]
       interval: 10s
-      timeout: 3s
+      timeout: 5s
       retries: 10
       start_period: 10s
-    restart: unless-stopped
 
   opa:
     image: ${OPA_IMAGE:-devops-hub-opa:local}
-    pull_policy: missing
-    networks: [control]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: opa
+    restart: unless-stopped
     healthcheck:
       test:
-        [
-          "CMD",
-          "/opa",
-          "eval",
-          "--fail",
-          "--data",
-          "/policies",
-          'data.devops.authorization.decision.policy_revision == "authorization-v1"',
-        ]
+        - CMD
+        - /opa
+        - eval
+        - --fail
+        - --data
+        - /policies
+        - >-
+          http.send({"method": "get", "url": "http://127.0.0.1:8181/health", "timeout": "2s"}).status_code == 200;
+          data.devops.authorization.decision.policy_revision == "authorization-v1"
       interval: 10s
       timeout: 3s
       retries: 5
-    restart: unless-stopped
 
   task-worker:
-    image: ${API_IMAGE:-devops-hub-api:local}
-    pull_policy: missing
+    image: *backend-image
+    restart: unless-stopped
+    init: true
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      BACKEND_ENVIRONMENT: ${BACKEND_ENVIRONMENT:-local}
-      BACKEND_INSTALLATION_ID: ${BACKEND_INSTALLATION_ID:-}
-      BACKEND_RESOURCE_KEY: ${BACKEND_RESOURCE_KEY:-}
-      BACKEND_RESOURCE_KEY_ID: ${BACKEND_RESOURCE_KEY_ID:-local}
+      <<: *taskiq-environment
+      DATABASE_URL_FILE: /run/secrets/database_url
+      DATABASE_CONNECT_TIMEOUT:
+      DATABASE_POOL_SIZE:
+      DATABASE_MAX_OVERFLOW:
+      DATABASE_POOL_TIMEOUT:
+      DATABASE_POOL_RECYCLE_SECONDS:
+      BACKEND_ENVIRONMENT:
+      BACKEND_INSTALLATION_ID:
+      BACKEND_RESOURCE_KEY_ID:
       BACKEND_OPA_URL: ${BACKEND_OPA_URL:-http://opa:8181}
-      BACKEND_LOCAL_PROVIDER_ENABLED: ${BACKEND_LOCAL_PROVIDER_ENABLED:-false}
-      BACKEND_APPROVED_LOCAL_IMAGES: ${BACKEND_APPROVED_LOCAL_IMAGES:-}
-      BACKEND_TEMPLATE_ROOT: ${BACKEND_TEMPLATE_ROOT:-}
-      BACKEND_PREVIEW_OWNER_ID: ${BACKEND_PREVIEW_OWNER_ID:-}
-      BACKEND_PREVIEW_TTL_SECONDS: ${BACKEND_PREVIEW_TTL_SECONDS:-14400}
-      BACKEND_GITHUB_ORGANIZATION: ${BACKEND_GITHUB_ORGANIZATION:-}
-      BACKEND_GITHUB_TOKEN: ${BACKEND_GITHUB_TOKEN:-}
-      BACKEND_GITHUB_API_URL: ${BACKEND_GITHUB_API_URL:-https://api.github.com}
-      BACKEND_GITHUB_ALLOWED_REPOSITORY_OWNER: ${BACKEND_GITHUB_ALLOWED_REPOSITORY_OWNER:-}
-      BACKEND_ADVERTISED_HOST: ${BACKEND_ADVERTISED_HOST:-127.0.0.1}
-      BACKEND_DOCKER_URL: ${BACKEND_DOCKER_URL:-unix:///var/run/docker.sock}
-      BACKEND_POSTGRES_IMAGE: ${BACKEND_POSTGRES_IMAGE:-postgres:16}
-      TASKIQ_REDIS_URL: ${TASKIQ_REDIS_URL:-redis://redis:6379/0}
-      TASKIQ_QUEUE_NAME: ${TASKIQ_QUEUE_NAME:-devops-hub:tasks}
-      TASKIQ_CONSUMER_GROUP: ${TASKIQ_CONSUMER_GROUP:-devops-hub-workers}
-      TASKIQ_MAX_CONNECTIONS: ${TASKIQ_MAX_CONNECTIONS:-20}
-      TASKIQ_IDLE_TIMEOUT_MS: ${TASKIQ_IDLE_TIMEOUT_MS:-3600000}
-      TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS: ${TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS:-30}
-      TASKIQ_STREAM_MAX_LENGTH: ${TASKIQ_STREAM_MAX_LENGTH:-100000}
-      TASKIQ_OUTBOX_BATCH_SIZE: ${TASKIQ_OUTBOX_BATCH_SIZE:-100}
-      TASKIQ_OUTBOX_LEASE_SECONDS: ${TASKIQ_OUTBOX_LEASE_SECONDS:-60}
-      TASKIQ_OUTBOX_RETRY_DELAY_SECONDS: ${TASKIQ_OUTBOX_RETRY_DELAY_SECONDS:-5}
-      TASKIQ_RECOVERY_REARM_SECONDS: ${TASKIQ_RECOVERY_REARM_SECONDS:-300}
-      TASKIQ_RETRY_COUNT: ${TASKIQ_RETRY_COUNT:-5}
-      TASKIQ_RETRY_DELAY_SECONDS: ${TASKIQ_RETRY_DELAY_SECONDS:-5}
-      TASKIQ_RETRY_MAX_DELAY_SECONDS: ${TASKIQ_RETRY_MAX_DELAY_SECONDS:-120}
-    command: ["taskiq", "worker", "shared.taskiq.worker:broker"]
-    profiles: [workers]
-    networks: [control]
-    volumes:
-      - type: bind
-        source: ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
-        target: /var/run/docker.sock
-    group_add:
-      - "${DOCKER_SOCKET_GID:-10001}"
+      BACKEND_LOCAL_PROVIDER_ENABLED:
+      BACKEND_APPROVED_LOCAL_IMAGES:
+      BACKEND_TEMPLATE_ROOT:
+      BACKEND_GITHUB_ORGANIZATION:
+      BACKEND_RESOURCE_KEY_FILE: ${BACKEND_RESOURCE_KEY:+/run/secrets/backend_resource_key}
+      BACKEND_GITHUB_TOKEN_FILE: ${BACKEND_GITHUB_TOKEN:+/run/secrets/backend_github_token}
+      BACKEND_GITHUB_API_URL:
+      BACKEND_ADVERTISED_HOST:
+      BACKEND_DOCKER_URL:
+      BACKEND_POSTGRES_IMAGE:
+      TASKIQ_OUTBOX_BATCH_SIZE:
+      TASKIQ_OUTBOX_LEASE_SECONDS:
+      TASKIQ_OUTBOX_RETRY_DELAY_SECONDS:
+      TASKIQ_RECOVERY_REARM_SECONDS:
+    command: ["taskiq", "worker", "taskiq_worker:broker"]
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
       opa:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
+    secrets:
+      - *database-url
+      - {source: backend_resource_key, uid: "10001", mode: 0400}
+      - {source: backend_github_token, uid: "10001", mode: 0400}
 
   task-scheduler:
-    image: ${API_IMAGE:-devops-hub-api:local}
-    pull_policy: missing
-    environment:
-      TASKIQ_REDIS_URL: ${TASKIQ_REDIS_URL:-redis://redis:6379/0}
-      TASKIQ_QUEUE_NAME: ${TASKIQ_QUEUE_NAME:-devops-hub:tasks}
-      TASKIQ_CONSUMER_GROUP: ${TASKIQ_CONSUMER_GROUP:-devops-hub-workers}
-      TASKIQ_MAX_CONNECTIONS: ${TASKIQ_MAX_CONNECTIONS:-20}
-      TASKIQ_IDLE_TIMEOUT_MS: ${TASKIQ_IDLE_TIMEOUT_MS:-3600000}
-      TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS: ${TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS:-30}
-      TASKIQ_STREAM_MAX_LENGTH: ${TASKIQ_STREAM_MAX_LENGTH:-100000}
-      TASKIQ_OUTBOX_BATCH_SIZE: ${TASKIQ_OUTBOX_BATCH_SIZE:-100}
-      TASKIQ_OUTBOX_LEASE_SECONDS: ${TASKIQ_OUTBOX_LEASE_SECONDS:-60}
-      TASKIQ_OUTBOX_RETRY_DELAY_SECONDS: ${TASKIQ_OUTBOX_RETRY_DELAY_SECONDS:-5}
-      TASKIQ_RECOVERY_REARM_SECONDS: ${TASKIQ_RECOVERY_REARM_SECONDS:-300}
-      TASKIQ_RETRY_COUNT: ${TASKIQ_RETRY_COUNT:-5}
-      TASKIQ_RETRY_DELAY_SECONDS: ${TASKIQ_RETRY_DELAY_SECONDS:-5}
-      TASKIQ_RETRY_MAX_DELAY_SECONDS: ${TASKIQ_RETRY_MAX_DELAY_SECONDS:-120}
-    command:
-      [
-        "taskiq",
-        "scheduler",
-        "shared.taskiq.scheduler:scheduler",
-        "--skip-first-run",
-        "--update-interval",
-        "1",
-      ]
-    profiles: [workers]
-    networks: [control]
+    image: *backend-image
+    restart: unless-stopped
+    environment: *taskiq-environment
+    command: ["taskiq", "scheduler", "taskiq_scheduler:scheduler", "--skip-first-run", "--update-interval", "1"]
     depends_on:
       redis:
         condition: service_healthy
-    restart: unless-stopped
-
-networks:
-  control:
-    driver: bridge
 
 volumes:
   control_plane_data:
   task_queue_data:
+
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
+  database_url:
+    environment: DATABASE_URL
+  backend_token_pepper:
+    environment: BACKEND_TOKEN_PEPPER
+  backend_resource_key:
+    environment: BACKEND_RESOURCE_KEY
+  backend_github_token:
+    environment: BACKEND_GITHUB_TOKEN
+  backend_github_webhook_secret:
+    environment: BACKEND_GITHUB_WEBHOOK_SECRET
+  api_metrics_token:
+    environment: API_METRICS_TOKEN

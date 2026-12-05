@@ -16,7 +16,7 @@ from shared.db.settings import DatabaseSettings
 from shared.outbox import OutboxRelay
 from shared.taskiq.broker import broker
 from shared.taskiq.publisher import TaskiqOutboxPublisher
-from shared.taskiq.scheduler import scheduler
+from taskiq_scheduler import scheduler
 
 BACKEND = Path(__file__).parents[2]
 SRC = BACKEND / "src"
@@ -48,7 +48,7 @@ def _run_isolated_script(script: str, *arguments: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("entrypoint", ("shared.taskiq.worker", "shared.taskiq.scheduler"))
+@pytest.mark.parametrize("entrypoint", ("taskiq_worker", "taskiq_scheduler"))
 def test_taskiq_entrypoints_do_not_import_api_or_fastapi_composition(entrypoint: str) -> None:
     script = """
 import importlib,sys
@@ -131,7 +131,9 @@ def test_outbox_publisher_dispatches_through_taskiq_kicker_with_stable_id() -> N
             return FakeKicker()
 
     async def publish() -> None:
-        publisher = TaskiqOutboxPublisher({"resource.process": FakeTask()})
+        publisher = TaskiqOutboxPublisher(
+            lambda topic: FakeTask() if topic == "resource.process" else None
+        )
         await publisher.publish("resource.process", {"operation_id": "operation-1"}, message_id)
 
     asyncio.run(publish())

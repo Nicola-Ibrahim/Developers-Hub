@@ -17,21 +17,9 @@ class TaskiqRuntimeProvider(Provider):
 
     @provide(scope=Scope.APP)
     def outbox_publisher(self) -> TaskiqOutboxPublisher:
-        # Imports are deferred to the worker composition path so the HTTP API
-        # does not load task handlers or depend on Redis.
-        from devops_platform.infra.provisioning.workers.application_tasks import (
-            process_delivery_step,
-        )
-        from devops_platform.infra.provisioning.workers.resource_tasks import (
-            process_resource_operation,
-        )
+        from shared.taskiq.broker import broker
 
-        return TaskiqOutboxPublisher(
-            {
-                "devops_platform.applications.process_delivery_step": process_delivery_step,
-                "devops_platform.resources.process_operation": process_resource_operation,
-            }
-        )
+        return TaskiqOutboxPublisher(broker.find_task)
 
     @provide(scope=Scope.APP)
     def outbox_relay(

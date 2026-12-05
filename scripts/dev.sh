@@ -12,16 +12,15 @@ usage() {
 Usage:
   scripts/dev.sh [menu]
   scripts/dev.sh help
-  scripts/dev.sh up
+  scripts/dev.sh up [--api-only]
   scripts/dev.sh down | status | logs SERVICE
-  scripts/dev.sh backend
+  scripts/dev.sh db [ACTION]
+  scripts/db.sh [menu]
   scripts/dev.sh clean [--apply]
 
 With no arguments, the interactive menu starts when stdin is a TTY; otherwise
-help is shown. Docker commands require a local Docker Engine/Desktop and Compose
-v2. Native backend commands require their dependencies and configured local services.
-Native startup does not install dependencies or apply migrations.
-Docker startup runs the configured migration job.
+help is shown. Application services, PostgreSQL access and migrations run through
+local Docker Engine/Desktop and Docker Compose. No host-native backend mode is provided.
 USAGE
 }
 
@@ -29,7 +28,23 @@ fail() { printf 'Error: %s\n' "$1" >&2; return "${2:-1}"; }
 
 source "${SHELL_DIR}/cleanup.sh"
 source "${SHELL_DIR}/dev-docker.sh"
-source "${SHELL_DIR}/native.sh"
+source "${SHELL_DIR}/database.sh"
+
+dev_menu() {
+  local choice
+  while true; do
+    menu_choose 'Developer workspace' \
+      'Docker management|Containers, status and logs' \
+      'Database management|psql shell and migrations'
+    choice="$MENU_CHOICE"
+    case "$choice" in
+      quit|back) return 0 ;;
+      1) docker_menu ;;
+      2) database_menu ;;
+    esac
+    [[ "${MENU_QUIT:-0}" != 1 ]] || return 0
+  done
+}
 
 if [[ $# -eq 0 ]]; then
   if [[ -t 0 ]]; then set -- menu; else usage; exit 0; fi
@@ -45,7 +60,7 @@ case "$command_name" in
     dev_menu
     ;;
   up|down|status|logs) docker_cli "$command_name" "$@" ;;
-  backend) [[ $# -eq 0 ]] || { fail 'backend takes no options' 2; exit $?; }; native_backend ;;
+  db) db_main "$@" ;;
   clean) cleanup_cli "$@" ;;
   *) usage >&2; fail "unknown command: $command_name" 2; exit $? ;;
 esac

@@ -7,11 +7,12 @@ from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from devops_platform.infra.provisioning.workers.application_host import ApplicationDeliveryHost
+from devops_platform.infra.task_topics import APPLICATION_DELIVERY_STEP
 from shared.outbox.repository import OutboxRepository
 from shared.taskiq.broker import broker
 from shared.taskiq.settings import TaskiqSettings
 
-DELIVERY_STEP_TASK = "devops_platform.applications.process_delivery_step"
+DELIVERY_STEP_TASK = APPLICATION_DELIVERY_STEP
 
 
 @broker.task(

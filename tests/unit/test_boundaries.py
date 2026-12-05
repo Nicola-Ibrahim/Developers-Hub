@@ -68,6 +68,8 @@ TASKIQ_HOST_COMPOSITION_MODULES = {
     "shared.taskiq.provider",
     "shared.taskiq.scheduler",
     "shared.taskiq.worker",
+    "taskiq_scheduler",
+    "taskiq_worker",
 }
 
 # These exact shared modules compose providers across bounded contexts. They may
@@ -75,6 +77,7 @@ TASKIQ_HOST_COMPOSITION_MODULES = {
 BACKEND_COMPOSITION_MODULES = {
     "shared.backend.composition",
     "shared.backend.providers",
+    "backend_composition",
 }
 BACKEND_RUNTIME_IMPORTS = {
     "shared.backend.runtime": {
@@ -453,8 +456,7 @@ def test_public_openapi_matches_versioned_ledger_contract():
 
 def test_initial_migration_is_explicit_snapshot():
     migration_paths = {
-        path.name: path.read_text()
-        for path in (BACKEND / "migrations/versions").glob("*.py")
+        path.name: path.read_text() for path in (BACKEND / "migrations/versions").glob("*.py")
     }
     assert set(migration_paths) == {
         "c240d991a1c6_initial_schema.py",

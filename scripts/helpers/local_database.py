@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed validation for the local Alembic entrypoint (stdlib only)."""
+"""Fail-closed validation for local Compose database commands (stdlib only)."""
 
 import argparse
 import os
@@ -11,17 +11,6 @@ from urllib.parse import unquote, urlsplit
 
 class InvalidConfiguration(Exception):
     pass
-
-
-def _read_secret_file(path_value: str) -> str:
-    try:
-        path = Path(path_value)
-        value = path.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeError):
-        raise InvalidConfiguration("A configured private file could not be read") from None
-    if not value or len(value) > 4096:
-        raise InvalidConfiguration("A configured private file is empty or too large")
-    return value
 
 
 def _dotenv(path: Path) -> dict[str, str]:
@@ -59,35 +48,33 @@ def _dotenv(path: Path) -> dict[str, str]:
     return values
 
 
-def _local_postgres(value: str, target: str) -> None:
+def _database_url(values: dict[str, str]) -> str:
+    if any(key.endswith("_FILE") for key in values) or "DATABASE_URL_FILE" in os.environ:
+        raise InvalidConfiguration("Compose database commands require DATABASE_URL directly")
+    for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR"):
+        if name in values or name in os.environ:
+            raise InvalidConfiguration("Compose configuration refuses libpq redirection variables")
+    value = values.get("DATABASE_URL")
+    if not value:
+        raise InvalidConfiguration(".env or the process environment must configure DATABASE_URL")
+    return value
+
+
+def _validate_database(values: dict[str, str], value: str) -> None:
     try:
         parsed = urlsplit(value)
         port = parsed.port
-        hostname = parsed.hostname
-    except ValueError:
-        raise InvalidConfiguration("The configured database URL is invalid") from None
-    if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
-        raise InvalidConfiguration("The configured database must use PostgreSQL with psycopg")
-    if parsed.query or parsed.fragment:
-        raise InvalidConfiguration("Database URL query parameters and fragments are unsupported")
-    if not parsed.username or not parsed.path or parsed.path == "/":
-        raise InvalidConfiguration("The configured database URL is incomplete")
-    if target == "host":
-        if hostname not in {"localhost", "127.0.0.1", "::1"}:
-            raise InvalidConfiguration("Host migrations require a loopback PostgreSQL URL")
-    elif hostname != "postgres" or port != 5432:
-        raise InvalidConfiguration("Compose migrations require postgres:5432")
-
-
-def _validate_compose_database(values: dict[str, str], value: str) -> None:
-    """Ensure Compose's postgres and application credentials describe one DB."""
-    try:
-        parsed = urlsplit(value)
         username = unquote(parsed.username or "")
         password = unquote(parsed.password or "")
         database = unquote(parsed.path.lstrip("/"))
     except (ValueError, UnicodeError):
         raise InvalidConfiguration("The configured database URL is invalid") from None
+    if parsed.scheme not in {"postgresql", "postgresql+psycopg"}:
+        raise InvalidConfiguration("The configured database must use PostgreSQL with psycopg")
+    if parsed.hostname != "postgres" or port != 5432 or parsed.query or parsed.fragment:
+        raise InvalidConfiguration("Compose migrations require postgres:5432")
+    if not username or not database:
+        raise InvalidConfiguration("The configured database URL is incomplete")
 
     postgres_user = values.get("POSTGRES_USER", "platform")
     postgres_password = values.get("POSTGRES_PASSWORD", "")
@@ -102,110 +89,27 @@ def _validate_compose_database(values: dict[str, str], value: str) -> None:
         raise InvalidConfiguration("DATABASE_URL password must match POSTGRES_PASSWORD")
 
 
-def _configured_url(values: dict[str, str], target: str) -> str:
-    if target == "host":
-        for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR"):
-            if name in os.environ:
-                raise InvalidConfiguration("Host execution refuses libpq redirection variables")
-        file_path = os.environ.get("DATABASE_URL_FILE")
-        direct = os.environ.get("DATABASE_URL")
-        if file_path and direct:
-            raise InvalidConfiguration("Choose a database URL value or private file, not both")
-        if file_path:
-            return _read_secret_file(file_path)
-        if direct:
-            return direct
-        raise InvalidConfiguration("Set DATABASE_URL or DATABASE_URL_FILE")
-    if any(key.endswith("_FILE") for key in values):
-        raise InvalidConfiguration("Compose database _FILE settings are unsupported")
-    if "DATABASE_URL_FILE" in os.environ:
-        raise InvalidConfiguration("Compose requires DATABASE_URL as a direct environment value")
-    if any(name in values for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR")):
-        raise InvalidConfiguration("Compose configuration refuses libpq redirection variables")
-    value = values.get("DATABASE_URL")
-    if not value:
-        raise InvalidConfiguration(".env must configure DATABASE_URL")
-    return value
-
-
-def _native(values: dict[str, str], target: str) -> None:
-    if target != "host":
-        raise InvalidConfiguration("Native validation is only available for host execution")
-    environment = os.environ.get("BACKEND_ENVIRONMENT", "local")
-    if environment != "local":
-        raise InvalidConfiguration("Host execution requires BACKEND_ENVIRONMENT=local")
-    pepper_file = os.environ.get("BACKEND_TOKEN_PEPPER_FILE")
-    if pepper_file and os.environ.get("BACKEND_TOKEN_PEPPER"):
-        raise InvalidConfiguration("Choose a token pepper value or private file, not both")
-    pepper = (
-        _read_secret_file(pepper_file) if pepper_file else os.environ.get("BACKEND_TOKEN_PEPPER")
-    )
-    if not pepper or len(pepper) < 32:
-        raise InvalidConfiguration(
-            "Host execution requires a token pepper of at least 32 characters"
-        )
-    opa = os.environ.get("BACKEND_OPA_URL", "http://127.0.0.1:8181")
-    try:
-        parsed = urlsplit(opa)
-        host = parsed.hostname
-        _ = parsed.port
-    except ValueError:
-        raise InvalidConfiguration("BACKEND_OPA_URL must be a loopback HTTP URL") from None
-    if (
-        parsed.scheme not in {"http", "https"}
-        or parsed.username is not None
-        or parsed.password is not None
-        or host not in {"localhost", "127.0.0.1", "::1"}
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise InvalidConfiguration(
-            "BACKEND_OPA_URL must be a loopback URL without userinfo or query"
-        )
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("host", "compose"), required=True)
     parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
     try:
-        if args.target == "host":
-            relevant = {
-                "DATABASE_URL",
-                "DATABASE_URL_FILE",
-                "BACKEND_ENVIRONMENT",
-                "BACKEND_TOKEN_PEPPER",
-                "BACKEND_TOKEN_PEPPER_FILE",
-                "BACKEND_OPA_URL",
-            }
-            if any(key != key.upper() and key.upper() in relevant for key in os.environ):
-                raise InvalidConfiguration("Local commands require uppercase configuration names")
-        values = _dotenv(args.root / ".env") if args.target == "compose" else {}
-        if args.target == "compose":
-            for name in (
-                "DATABASE_URL",
-                "POSTGRES_DB",
-                "POSTGRES_USER",
-                "POSTGRES_PASSWORD",
-                "BACKEND_ENVIRONMENT",
-            ):
-                if name in os.environ:
-                    values[name] = os.environ[name]
-        environment = (
-            os.environ.get("BACKEND_ENVIRONMENT", "local")
-            if args.target == "host"
-            else values.get("BACKEND_ENVIRONMENT", "local")
-        )
-        if environment != "local":
+        values = _dotenv(args.root / ".env")
+        for name in (
+            "DATABASE_URL",
+            "POSTGRES_DB",
+            "POSTGRES_USER",
+            "POSTGRES_PASSWORD",
+            "BACKEND_ENVIRONMENT",
+        ):
+            if name in os.environ:
+                values[name] = os.environ[name]
+        relevant = {"DATABASE_URL", "POSTGRES_USER", "POSTGRES_PASSWORD"}
+        if any(key != key.upper() and key.upper() in relevant for key in os.environ):
+            raise InvalidConfiguration("Local commands require uppercase configuration names")
+        if values.get("BACKEND_ENVIRONMENT", "local") != "local":
             raise InvalidConfiguration("Local database commands require BACKEND_ENVIRONMENT=local")
-        url = _configured_url(values, args.target)
-        _local_postgres(url, args.target)
-        if args.target == "compose":
-            _validate_compose_database(values, url)
-        if args.native:
-            _native(values, args.target)
+        _validate_database(values, _database_url(values))
     except InvalidConfiguration as error:
         print(f"Database configuration error: {error}", file=sys.stderr)
         return 2

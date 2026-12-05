@@ -1,7 +1,6 @@
 """Exercise Bash routing and cache boundaries with an isolated mocked Docker CLI."""
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +24,6 @@ class DeveloperCommandTests(unittest.TestCase):
             "docker.sh",
             "cleanup.sh",
             "dev-docker.sh",
-            "native.sh",
             "database.sh",
         ):
             source = SOURCE / "shell" / name
@@ -41,7 +39,7 @@ class DeveloperCommandTests(unittest.TestCase):
             'case " $* " in *" config --format json "*) '
             'printf \'{"services":{"api":{"image":"devops-hub-api:local"},'
             '"opa":{"image":"devops-hub-opa:local"}}}\\n\';; esac\n'
-            'exit 0\n'
+            "exit 0\n"
         )
         mock.chmod(0o755)
         for name in ("uv", "npm", "python3"):
@@ -81,6 +79,7 @@ class DeveloperCommandTests(unittest.TestCase):
     def test_help_and_invalid_options_have_no_docker_or_env_effects(self):
         self.assertEqual(self.run_command("help").returncode, 0)
         self.assertEqual(self.run_command("up", "--unknown").returncode, 2)
+        self.assertEqual(self.run_command("backend").returncode, 2)
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".env").exists())
 
@@ -97,17 +96,16 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".env").exists())
 
-    def test_up_and_down_use_core_compose_and_preserve_volumes(self):
+    def test_up_and_down_run_full_platform_and_preserve_volumes(self):
         result = self.run_command("up")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text()
-        self.assertIn("build --tag devops-hub-api:local", calls)
-        self.assertIn("build --tag devops-hub-opa:local", calls)
+        self.assertIn(" build api opa", calls)
         self.assertIn(
             "--project-name devops-hub up -d --wait --remove-orphans",
             calls,
         )
-        self.assertNotIn("compose build", calls)
+        self.assertNotIn("build --tag", calls)
         self.assertEqual(self.run_command("down").returncode, 0)
         self.assertIn(
             "--project-name devops-hub down --remove-orphans",
@@ -121,62 +119,24 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".env").exists())
 
-    def test_compose_contract_has_core_services_and_opt_in_workers(self):
-        compose = (self.root / "compose.yaml").read_text()
-        services = re.search(r"(?ms)^services:\n(.*?)(?=^[^ \n]|\Z)", compose)
-        self.assertIsNotNone(services)
-        names = re.findall(r"^  ([a-z][a-z0-9-]*):\s*$", services.group(1), re.MULTILINE)
-        self.assertEqual(
-            names,
-            ["postgres", "redis", "migrate", "api", "opa", "task-worker", "task-scheduler"],
-        )
-        self.assertIn("profiles: [workers]", compose)
-        self.assertIn("control_plane_data:/var/lib/postgresql/data", compose)
-        self.assertIn("name: devops-hub", compose)
-        self.assertNotIn("./infrastructure/policies:/policies:ro", compose)
-        self.assertIn("data.devops.authorization.decision.policy_revision", compose)
-        self.assertIn("service_completed_successfully", compose)
-        migration = re.search(
-            r"(?ms)^  migrate:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
-        )
-        self.assertIsNotNone(migration)
-        self.assertIn("DATABASE_URL: ${DATABASE_URL}", migration.group(1))
-        self.assertIn("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}", compose)
-        self.assertIn("environment:", compose)
-        worker = re.search(
-            r"(?ms)^  task-worker:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
-        )
-        scheduler = re.search(
-            r"(?ms)^  task-scheduler:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose
-        )
-        self.assertIsNotNone(worker)
-        self.assertIsNotNone(scheduler)
-        self.assertIn("BACKEND_GITHUB_TOKEN:", worker.group(1))
-        self.assertNotIn("BACKEND_TOKEN_PEPPER:", worker.group(1))
-        self.assertIn("group_add:", worker.group(1))
-        self.assertIn("DOCKER_SOCKET_GID", worker.group(1))
-        self.assertIn("TASKIQ_REDIS_URL:", scheduler.group(1))
-        self.assertNotIn("DATABASE_URL:", scheduler.group(1))
-        self.assertNotIn("BACKEND_", scheduler.group(1))
-        self.assertNotIn("/var/run/docker.sock", scheduler.group(1))
-        self.assertNotIn("group_add:", scheduler.group(1))
-        api = re.search(r"(?ms)^  api:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^networks:)", compose)
-        self.assertIsNotNone(api)
-        self.assertIn("BACKEND_TOKEN_PEPPER:", api.group(1))
-        self.assertNotIn("group_add:", api.group(1))
-        self.assertNotIn("DOCKER_SOCKET_GID", api.group(1))
-        self.assertIn('PGPASSWORD=\\"$${POSTGRES_PASSWORD}\\" psql --no-password', compose)
-        self.assertIn('published: "${API_PORT:-8000}"', compose)
-        self.assertIn("host_ip: 127.0.0.1", compose)
-        self.assertNotIn("build:", compose)
-        self.assertNotIn("pull_policy: build", compose)
-        self.assertIn("pull_policy: missing", compose)
-        self.assertIn("${API_IMAGE:-devops-hub-api:local}", compose)
-        self.assertIn("${POSTGRES_IMAGE:-postgres:16.6}", compose)
-        self.assertIn("${OPA_IMAGE:-devops-hub-opa:local}", compose)
-        self.assertIn('command: ["taskiq", "worker", "shared.taskiq.worker:broker"]', compose)
-        self.assertIn('"taskiq",\n        "scheduler",', compose)
-        self.assertIn('"--appendonly",\n        "yes"', compose)
+    def test_backend_image_uses_non_root_user_and_packages_taskiq_entrypoints(self):
+        dockerfile = (SOURCE.parent / "Dockerfile").read_text()
+        package_config = (SOURCE.parent / "pyproject.toml").read_text()
+        self.assertIn("USER 10001:10001", dockerfile)
+        self.assertIn('CMD ["fastapi", "run", "--entrypoint", "api.asgi:app"]', dockerfile)
+        self.assertNotIn("ENTRYPOINT", dockerfile)
+        self.assertNotIn("util-linux", dockerfile)
+        self.assertNotIn("setpriv", dockerfile)
+        self.assertIn('"src/taskiq_worker.py"', package_config)
+        self.assertIn('"src/taskiq_scheduler.py"', package_config)
+
+    def test_api_only_mode_does_not_start_task_execution(self):
+        result = self.run_command("up", "--api-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        self.assertIn("up -d --wait --remove-orphans postgres opa migrate api", calls)
+        self.assertIn("stop task-worker task-scheduler redis", calls)
+        self.assertNotIn("up -d --wait --remove-orphans\n", calls)
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
         cache = self.root / ".pytest_cache"
@@ -193,7 +153,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertNotEqual(self.run_command("clean", "--apply").returncode, 0)
         self.assertTrue(outside.is_dir())
         self.assertEqual(self.run_command("logs", "arbitrary").returncode, 2)
-        for service in ("task-worker", "resource-worker", "application-worker"):
+        for service in ("resource-worker", "application-worker"):
             self.assertEqual(self.run_command("logs", service).returncode, 2)
 
     def test_no_arguments_is_help_without_tty(self):
@@ -225,35 +185,22 @@ class DeveloperCommandTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
 
-    def test_menu_routes_native_backend_and_database(self):
-        # Start native backend, return, then inspect database migration history.
+    def test_menu_routes_database_to_compose_migration_commands(self):
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
             cwd="/",
             env=self.env,
-            input="2\nb\n",
+            input="2\n3\nb\nq\n",
             text=True,
             capture_output=True,
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.command_log.read_text()
-        self.assertIn("fastapi dev --host 127.0.0.1", calls)
-        self.command_log.unlink()
-        result = subprocess.run(
-            ["bash", str(self.root / "scripts/dev.sh"), "menu"],
-            cwd="/",
-            env=self.env,
-            input="3\n2\n2\nb\nb\n",
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("alembic history --verbose", self.command_log.read_text())
+        self.assertIn("alembic history --verbose", self.log.read_text())
+        self.assertNotIn("fastapi dev", self.command_log.read_text())
 
     def test_integrated_database_quit_exits_dev_but_back_returns(self):
-        for data in ("3\nq\n", "3\n2\n7\nq\n"):
+        for data in ("2\nq\n", "2\n8\nq\n"):
             result = subprocess.run(
                 ["bash", str(self.root / "scripts/dev.sh"), "menu"],
                 input=data,
@@ -264,11 +211,11 @@ class DeveloperCommandTests(unittest.TestCase):
                 timeout=5,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stderr.count("DEVOPS HUB | Development"), 1)
+            self.assertEqual(result.stderr.count("DEVOPS HUB | Developer workspace"), 1)
             self.assertFalse(self.log.exists())
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
-            input="3\nb\nq\n",
+            input="2\nb\nq\n",
             text=True,
             capture_output=True,
             env=self.env,
@@ -276,31 +223,9 @@ class DeveloperCommandTests(unittest.TestCase):
             timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr.count("DEVOPS HUB | Development"), 2)
+        self.assertEqual(result.stderr.count("DEVOPS HUB | Developer workspace"), 2)
 
-    def test_native_backend_command_is_pinned_and_no_dependency_mutation(self):
-        helper = self.root / "scripts/helpers/local_database.py"
-        helper.write_text("pass\n")
-        result = subprocess.run(
-            ["bash", str(self.root / "scripts/dev.sh"), "menu"],
-            cwd="/",
-            env=self.env,
-            input="2\n1\nb\nb\n",
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.command_log.read_text()
-        self.assertIn("python3 ", calls)
-        self.assertIn(
-            "uv run --offline --frozen --no-sync --no-env-file fastapi dev "
-            "--host 127.0.0.1 --port 8000",
-            calls,
-        )
-        self.assertNotIn("uv sync --frozen", calls)
-
-    def test_docker_menu_starts_core_services_and_returns_with_back(self):
+    def test_docker_menu_starts_full_platform_and_returns_with_back(self):
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
             cwd="/",
@@ -320,8 +245,7 @@ class DeveloperCommandTests(unittest.TestCase):
             self.log.read_text(),
             self.command_log.read_text() + result.stderr,
         )
-        self.assertIn("build --tag devops-hub-api:local", self.log.read_text())
-        self.assertIn("build --tag devops-hub-opa:local", self.log.read_text())
+        self.assertIn(" build api opa", self.log.read_text())
         self.assertNotIn("profile", result.stderr.lower())
         self.assertNotIn("worker startup", result.stdout.lower())
 

@@ -10,11 +10,12 @@ from devops_platform.application.interfaces.resources import ProvisioningQueue
 from devops_platform.application.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
+from devops_platform.infra.task_topics import RESOURCE_OPERATION
 from shared.outbox.repository import OutboxRepository
 from shared.taskiq.broker import broker
 from shared.taskiq.settings import TaskiqSettings
 
-RESOURCE_OPERATION_TASK = "devops_platform.resources.process_operation"
+RESOURCE_OPERATION_TASK = RESOURCE_OPERATION
 
 
 @broker.task(

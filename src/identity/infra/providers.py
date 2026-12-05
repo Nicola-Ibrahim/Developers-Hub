@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 from dishka import AsyncContainer, Provider, Scope, alias, provide
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend_settings import BackendSettings
 from identity.application.accounts.complete_password_setup.handler import (
@@ -68,10 +67,22 @@ class IdentityProvider(Provider):
         )
 
     session_token_issuer = alias(JwtSessionTokens, provides=SessionTokenIssuer)
+    session_token_verifier = alias(JwtSessionTokens, provides=SessionTokenVerifier)
     password_hasher = provide(Argon2idPasswordHasher, provides=PasswordHasher, scope=Scope.APP)
+    token_generator = provide(SecureTokenGenerator, provides=TokenGenerator, scope=Scope.APP)
     tokens = provide(
         SQLAlchemyApiTokenRepository,
         provides=ApiTokenRepository,
+        scope=Scope.ACTION,
+    )
+    user_repository = provide(
+        SQLAlchemyUserRepository,
+        provides=UserRepository,
+        scope=Scope.ACTION,
+    )
+    session_repository = provide(
+        SQLAlchemySessionRepository,
+        provides=SessionRepository,
         scope=Scope.ACTION,
     )
 
@@ -80,16 +91,8 @@ class IdentityProvider(Provider):
         return JwtSessionTokens(settings.token_pepper.get_secret_value())
 
     @provide(scope=Scope.APP)
-    def session_token_verifier(self, tokens: JwtSessionTokens) -> SessionTokenVerifier:
-        return tokens
-
-    @provide(scope=Scope.APP)
     def hasher(self, settings: BackendSettings) -> TokenHasher:
         return PepperedTokenHasher(settings.token_pepper.get_secret_value())
-
-    @provide(scope=Scope.APP)
-    def generator(self) -> TokenGenerator:
-        return SecureTokenGenerator()
 
     create_user = provide(CreateUserHandler, scope=Scope.REQUEST)
     set_user_status = provide(SetUserStatusHandler, scope=Scope.REQUEST)
@@ -121,18 +124,3 @@ class IdentityProvider(Provider):
         scope_policy: IdentityTokenScopePolicy,
     ) -> RotatePersonalTokenHandler:
         return RotatePersonalTokenHandler(tokens, hasher, generator, scope_policy.scopes)
-
-    @provide(scope=Scope.ACTION)
-    def user_repository(
-        self, session: AsyncSession, project_access: IdentityProjectAccess
-    ) -> UserRepository:
-        return SQLAlchemyUserRepository(session, project_access)
-
-    @provide(scope=Scope.ACTION, provides=SessionRepository)
-    def session_repository(
-        self,
-        session: AsyncSession,
-        users: UserRepository,
-        project_access: IdentityProjectAccess,
-    ) -> SessionRepository:
-        return SQLAlchemySessionRepository(session, users, project_access)

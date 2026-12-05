@@ -5,15 +5,12 @@ from collections.abc import Mapping, Sequence
 
 from dishka import AsyncContainer, Provider, make_async_container
 
+from backend_composition import IdentityApiTransactionProvider, IdentityPlatformIntegrationProvider
 from backend_settings import BackendSettings
 from devops_platform.authorization import ALL_SCOPES
 from devops_platform.infra.providers import DeveloperPlatformProvider
 from identity.infra.providers import IdentityProvider, IdentityTokenScopePolicy
-from shared.backend.providers import (
-    IdentityApiTransactionProvider,
-    IdentityPlatformIntegrationProvider,
-    RuntimeContext,
-)
+from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
 from shared.db.settings import DatabaseSettings
 from shared.infra.authorization.provider import AuthorizationProvider

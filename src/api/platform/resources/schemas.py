@@ -1,5 +1,6 @@
 """Database resource and lifecycle HTTP models."""
 
+from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
@@ -8,6 +9,21 @@ from pydantic import AwareDatetime, Field
 from api.core.schemas import Contract
 
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+
+
+class DesiredState(StrEnum):
+    RUNNING = "running"
+    DELETED = "deleted"
+
+
+class ResourceStatus(StrEnum):
+    PENDING = "pending"
+    PROVISIONING = "provisioning"
+    READY = "ready"
+    FAILED = "failed"
+    DELETING = "deleting"
+    CLEANUP_FAILED = "cleanup_failed"
+    DELETED = "deleted"
 
 
 class ResourceRequest(Contract):
@@ -48,8 +64,8 @@ class ResourceView(Contract):
     template_id: str
     target_id: str
     size_id: str
-    desired_state: str
-    status: str
+    desired_state: DesiredState
+    status: ResourceStatus
     revision: int
     created_at: AwareDatetime
     expires_at: AwareDatetime

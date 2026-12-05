@@ -21,59 +21,76 @@ Identity and DeveloperPlatform are bounded contexts in one API application. The 
 
 The frontend is an external system that consumes the API. Its source and deployment are maintained outside this repository.
 
-## Run the backend locally
+## Run the Docker workspace
 
-Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, and Python 3.
+Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, Bash, and
+Python 3. Copy `.env.example` to `.env` for Compose settings and credentials.
+Keep optional secret entries in `.env` even when unused; leave their values
+blank to disable GitHub integration or API metrics authentication. Compose
+requires environment-backed secret names to be defined before it starts services.
+Start the interactive developer menu from the repository root:
 
-Copy `.env.example` to `.env` and fill in the required settings, or provide
-them through the environment or a secret provider. From the repository root,
-`scripts/dev.sh up` builds the API and OPA images from the current checkout
-before starting the stack. The canonical `compose.yaml` uses image references
-with `pull_policy: missing`; the development script owns local image builds.
-PostgreSQL stores data in `devops-hub_control_plane_data`. Alembic completes
-before the API starts. The API and OPA run without source or policy mounts.
+```sh
+scripts/dev.sh
+```
+
+The home menu routes directly to **Docker management** or **Database
+management**. Docker management builds and starts the platform, reports
+service status, and follows logs. Database management opens a PostgreSQL shell
+inside the Compose database container and provides migration status, history,
+schema checks, a SQL preview, and a confirmation-protected upgrade.
+
+Direct commands remain available for repeatable terminal workflows:
+
+```sh
+scripts/dev.sh up
+scripts/db.sh psql
+scripts/db.sh history
+scripts/db.sh upgrade --yes
+```
+
+All application, database, and migration processes run in Docker. There is no
+host-native FastAPI or Alembic startup path. The equivalent standard Compose
+startup is:
+
+```sh
+docker compose up --detach --wait --build
+```
+
+PostgreSQL and Redis data live in Compose-managed volumes. Alembic completes
+before the API starts. The API and OPA run without source or policy mounts. Use
+`scripts/dev.sh up --api-only` to run the API without the Taskiq worker and
+scheduler.
 
 - API documentation at <http://127.0.0.1:8000/docs>
 - Readiness at <http://127.0.0.1:8000/health/ready>
 
-Stop local services with `scripts/dev.sh down`. This preserves the PostgreSQL volume.
+Stop local services with `scripts/dev.sh down`. This preserves PostgreSQL and
+Redis data volumes.
 
-## Development
-
-For host-native API development, install Python 3.12+ and uv, configure the local database and OPA endpoints, and start from the repository root:
-
-```sh
-uv sync --frozen --python 3.12
-scripts/db.sh host upgrade
-scripts/dev.sh backend
-```
+## Services and configuration
 
 FastAPI, the Taskiq worker, and the single Taskiq scheduler are separate Compose
-services that use the same backend image. The optional `workers` profile starts
-the worker and scheduler. The API receives database, backend, and HTTP settings;
-the worker receives database, backend, and Taskiq settings plus the Docker socket
-needed for provider effects; the scheduler receives only Taskiq settings.
-Set `DOCKER_SOCKET_GID` to the host socket's group when the worker needs it;
-Compose defaults to the unprivileged application group. The API and scheduler
-do not receive Docker socket access. Redis is private to the Compose network and persists its stream
-data on a named volume:
-
-```sh
-docker compose --profile workers up -d task-worker task-scheduler
-```
+services that use the same backend image. A regular `docker compose up` starts
+the whole platform. The API receives database, backend and HTTP settings; the
+worker receives the backend and broker settings needed for durable task
+execution; the scheduler receives only shared broker settings. The webhook signing secret and authorized
+repository owner are API-only. The GitHub token is worker-only. The API and
+scheduler receive no Docker socket access. Redis persists its stream data on a
+named volume. Compose uses its default project network because these services
+need to communicate and no separate trust boundary is defined.
 
 Resource provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an
 installation ID and the resource encryption key. The application Docker adapter
 also uses an operator-approved image allowlist.
 
-Runtime configuration is separated by owner: `DATABASE_*` configures the
-database connection, `BACKEND_*` configures backend services and workers, `API_*`
-configures HTTP behavior, and `TASKIQ_*` configures task transport. Compose reads
-values from the root `.env` and invoking system environment, and each service
-receives only its required variables. `POSTGRES_*` initialization credentials
-are isolated to PostgreSQL; API and worker receive only `DATABASE_URL`. API
-cookie/metrics secrets are not passed to background services. Environment values
-from an external secret provider can override `.env` values in the Compose process.
+Runtime defaults live in Pydantic settings. Non-sensitive values can be set in
+`.env` or the invoking environment, and credentials are mounted as service-scoped
+Compose secrets. The backend image runs as UID/GID 10001, and Compose grants its
+secret files to that identity. The release workflow publishes `compose.yaml`
+alone because OCI artifacts cannot contain bind mounts. Its worker runs without
+host Docker access; Docker-backed provider effects require a host-specific
+Compose configuration supplied by the operator.
 
 Run checks with:
 
@@ -101,7 +118,8 @@ curl --fail --silent --show-error --location \
 cp .env.example .env
 # Fill required values, or inject them through the environment/secret provider.
 docker compose --env-file .env --project-name "$project" \
-  -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" up -d --wait
+  -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" \
+  up --detach --wait --pull always --no-build --yes
 ```
 
 The versioned Compose OCI artifact references immutable image digests and
@@ -126,18 +144,11 @@ independent reviewer. Set `RELEASE_PUBLISH_ENABLED=true` when these protections
 are in place.
 
 The tag workflow reuses CI validation against the tagged commit, builds each
-AMD64 and ARM64 API and OPA image once, scans the immutable image digests,
-then adds matching release tags and publishes the Compose application with
-Docker Compose's native OCI publisher. This pins image references to digests
-without rebuilding them. Publishing is separate from deployment.
-
-ECR publishing is optional. The existing Terraform publish role trusts
-`refs/heads/main`, so it cannot authorize the tag job in the protected
-`release` environment. Review a narrowly scoped trust policy for
-`repo:OWNER/REPOSITORY:environment:release` before setting
-`AWS_ECR_TAG_RELEASE_ENABLED=true` and configuring the AWS publishing
-variables. The mirror copies the already scanned API manifest and does not
-build it again. AWS trust changes are intentionally not included here.
+AMD64 and ARM64 API and OPA image once, and scans their immutable digests. It
+publishes a candidate Compose OCI artifact, starts it from an empty working
+directory using only registry content, then promotes the verified image
+digests to the release version and publishes the final artifact. Publishing is
+separate from deployment; AWS mirroring is currently disabled.
 
 ## Repository map
 

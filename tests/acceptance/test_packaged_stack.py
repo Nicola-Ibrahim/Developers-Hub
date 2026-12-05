@@ -80,6 +80,8 @@ def test_packaged_stack():
                     "BACKEND_INSTALLATION_ID=" + installation,
                     "BACKEND_RESOURCE_KEY=" + values["platform_resource_encryption_key"],
                     "BACKEND_RESOURCE_KEY_ID=acceptance",
+                    "BACKEND_GITHUB_TOKEN=",
+                    "BACKEND_GITHUB_WEBHOOK_SECRET=",
                     "BACKEND_OPA_URL=http://opa:8181",
                     "BACKEND_LOCAL_PROVIDER_ENABLED=true",
                     "BACKEND_DOCKER_URL=unix:///var/run/docker.sock",
@@ -115,8 +117,6 @@ def test_packaged_stack():
                 project,
                 "-f",
                 str(root / "compose.yaml"),
-                "--profile",
-                "workers",
                 "config",
                 "--no-env-resolution",
                 "--format",
@@ -142,6 +142,17 @@ def test_packaged_stack():
                 "target": "/var/run/docker.sock",
             }
         ]
+        model["services"]["task-worker"]["group_add"] = [docker_socket_gid]
+        model["services"]["task-worker"]["environment"]["BACKEND_TOKEN_PEPPER_FILE"] = (
+            "/run/secrets/backend_token_pepper"
+        )
+        model["services"]["task-worker"]["secrets"].append(
+            next(
+                secret
+                for secret in model["services"]["api"]["secrets"]
+                if secret["source"] == "backend_token_pepper"
+            )
+        )
         assert model["services"]["task-worker"]["group_add"] == [docker_socket_gid]
         for name, service in model["services"].items():
             service.pop("build", None)
@@ -180,8 +191,6 @@ def test_packaged_stack():
             run(
                 compose
                 + [
-                    "--profile",
-                    "workers",
                     "up",
                     "-d",
                     "--no-build",
@@ -202,7 +211,7 @@ def test_packaged_stack():
                     api,
                     "sh",
                     "-c",
-                    "umask 077; cat > /run/platform-secrets/acceptance_password",
+                    "umask 077; cat > /tmp/acceptance_password",
                 ],
                 check=False,
                 cwd=path,
@@ -219,13 +228,14 @@ def test_packaged_stack():
                     api,
                     "chmod",
                     "600",
-                    "/run/platform-secrets/acceptance_password",
+                    "/tmp/acceptance_password",
                 ]
             )
             seed_fixture = r"""
 import asyncio, json
 from datetime import UTC, datetime
 from pathlib import Path
+from dishka import Scope
 from backend import BackendContainer
 from devops_platform.infra.project_registration import RegisterProjectCommandHandler
 from devops_platform.application.project_access.bootstrap_first_admin.command import (
@@ -244,27 +254,29 @@ from shared.db.settings import DatabaseSettings
 async def seed():
     container = BackendContainer(BackendSettings(), DatabaseSettings()).combined()
     try:
-        async with container() as scope:
-            registration = await scope.get(RegisterProjectCommandHandler)
-            project = await registration.execute(
-                RegisterProjectCommand(
-                    name="demo", owning_team="platform",
-                    repository="example/demo", environments=("dev",)
+        async with container() as request_scope:
+            async with request_scope(scope=Scope.ACTION) as action_scope:
+                registration = await action_scope.get(RegisterProjectCommandHandler)
+                project = await registration.execute(
+                    RegisterProjectCommand(
+                        name="demo", owning_team="platform",
+                        repository="example/demo", environments=("dev",)
+                    )
                 )
-            )
-            create_user = await scope.get(CreateUserHandler)
-            bootstrap = await scope.get(BootstrapFirstAdminHandler)
+            create_user = await request_scope.get(CreateUserHandler)
             password = (
-                Path("/run/platform-secrets/acceptance_password").read_text().strip()
+                Path("/tmp/acceptance_password").read_text().strip()
             )
             user_id = await create_user.execute(
                 CreateUserCommand(user_name="demo", password=password)
             )
-            await bootstrap.execute(
-                BootstrapFirstAdmin(
-                    user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
+            async with request_scope(scope=Scope.ACTION) as action_scope:
+                bootstrap = await action_scope.get(BootstrapFirstAdminHandler)
+                await bootstrap.execute(
+                    BootstrapFirstAdmin(
+                        user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
                 )
-            )
+                )
         print(
             json.dumps({"project_id": str(project.project_id), "user_id": str(user_id)})
         )
@@ -284,9 +296,10 @@ asyncio.run(seed())
                 check=False,
             )
             if seeded.returncode:
-                raise RuntimeError(
-                    "Packaged identity fixture setup failed; private details suppressed"
-                )
+                detail = seeded.stderr[-3000:]
+                for private_value in [*values.values(), login_password]:
+                    detail = detail.replace(private_value, "[REDACTED]")
+                raise RuntimeError("Packaged identity fixture setup failed:\n" + detail)
             identifiers = json.loads(seeded.stdout.strip().splitlines()[-1])
             project_id = identifiers["project_id"]
             probe_fixture = r"""
@@ -362,8 +375,6 @@ asyncio.run(probe())
             checked_probe = subprocess.run(
                 compose
                 + [
-                    "--profile",
-                    "workers",
                     "run",
                     "--rm",
                     "--no-deps",
@@ -380,7 +391,10 @@ asyncio.run(probe())
                 check=False,
             )
             if checked_probe.returncode:
-                raise RuntimeError("Owned local-target probe failed; private details suppressed")
+                detail = checked_probe.stderr[-3000:]
+                for private_value in [*values.values(), login_password]:
+                    detail = detail.replace(private_value, "[REDACTED]")
+                raise RuntimeError("Owned local-target probe failed:\n" + detail)
             with httpx.Client(
                 base_url="http://127.0.0.1:8000", timeout=10, trust_env=False
             ) as client:

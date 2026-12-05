@@ -26,21 +26,8 @@ from devops_platform.infra.persistence.models.resources import (
     Resource,
     ResourceSecret,
 )
+from devops_platform.infra.persistence.outbox import enqueue_resource_operation
 from devops_platform.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from shared.outbox.repository import OutboxRepository
-
-_RESOURCE_OPERATION_TOPIC = "devops_platform.resources.process_operation"
-
-
-async def _enqueue_resource_operation(
-    session: AsyncSession, operation: Operation, available_at: datetime
-) -> None:
-    await OutboxRepository().enqueue(
-        session,
-        _RESOURCE_OPERATION_TOPIC,
-        {"operation_id": str(operation.id)},
-        available_at=available_at,
-    )
 
 
 class SqlAlchemyProvisioningQueue(ProvisioningQueue):
@@ -293,7 +280,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 operation.status = "pending"
                 operation.error_code = resource.failure_code
                 operation.next_attempt_at = now + timedelta(seconds=15)
-                await _enqueue_resource_operation(session, operation, operation.next_attempt_at)
+                await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
                 return
             resource.status = "deleted"
             resource.deleted_at = now
@@ -337,13 +324,13 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 operation.next_attempt_at = now + timedelta(
                     seconds=min(60, 2 ** min(operation.attempts, 5))
                 )
-                await _enqueue_resource_operation(session, operation, operation.next_attempt_at)
+                await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
                 resource.status = "cleanup_failed"
                 resource.failure_code = code
             elif operation.attempts < 5 and now < operation.deadline_at:
                 operation.status = "pending"
                 operation.next_attempt_at = now + timedelta(seconds=min(30, 2**operation.attempts))
-                await _enqueue_resource_operation(session, operation, operation.next_attempt_at)
+                await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
             else:
                 operation.status = "failed"
                 operation.completed_at = now
@@ -416,7 +403,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                     )
                     operation.status = "pending"
                     operation.next_attempt_at = now
-                    await _enqueue_resource_operation(session, operation, now)
+                    await enqueue_resource_operation(session, operation.id, now)
             for resource in known.values():
                 if resource.status != "ready" or resource.desired_state != "running":
                     continue
@@ -438,12 +425,12 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                         deadline_at=now + timedelta(minutes=5),
                     )
                     session.add(reconcile_operation)
-                    await _enqueue_resource_operation(session, reconcile_operation, now)
+                    await enqueue_resource_operation(session, reconcile_operation.id, now)
                 elif reconcile_operation.status in {"succeeded", "failed"}:
                     reconcile_operation.status = "pending"
                     reconcile_operation.next_attempt_at = now
                     reconcile_operation.deadline_at = now + timedelta(minutes=5)
-                    await _enqueue_resource_operation(session, reconcile_operation, now)
+                    await enqueue_resource_operation(session, reconcile_operation.id, now)
 
 
 class PostgresResourceEffectGuard:

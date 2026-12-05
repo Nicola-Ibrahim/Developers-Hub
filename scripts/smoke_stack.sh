@@ -35,8 +35,17 @@ with socket.socket() as sock:
 PY
 )"
 "${compose[@]}" up --no-build --wait --wait-timeout 180
-test "$("${compose[@]}" ps --services --status running | sort)" = $'api\nopa\npostgres'
+test "$("${compose[@]}" ps --services --status running | sort)" = $'api\nopa\npostgres\nredis\ntask-scheduler\ntask-worker'
 endpoint="$("${compose[@]}" port api 8000)"
 curl --fail --silent --show-error "http://$endpoint/health/ready" >/dev/null
 curl --fail --silent --show-error "http://$endpoint/health/authorization" >/dev/null
-printf 'Portable stack passed readiness and authorization from a clean directory.\n'
+for attempt in $(seq 1 60); do
+  if "${compose[@]}" logs --no-color task-worker 2>/dev/null | grep -q 'shared.outbox.publish_due'; then
+    printf 'Portable stack passed readiness, authorization and scheduled Taskiq execution.\n'
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Taskiq worker did not execute the scheduled outbox relay task.' >&2
+"${compose[@]}" logs --no-color task-scheduler task-worker >&2
+exit 1

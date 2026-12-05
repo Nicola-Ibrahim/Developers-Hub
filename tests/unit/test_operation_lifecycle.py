@@ -372,7 +372,7 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
     )
     session = FakeSession(fail_commit=SQLAlchemyError("database detail"))
     monkeypatch.setattr(
-        "shared.backend.providers.SQLAlchemyApiTokenRepository",
+        "backend_composition.SQLAlchemyApiTokenRepository",
         lambda active, access: repository,
     )
 

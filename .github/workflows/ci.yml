@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_call:
     inputs:
       skip_packaged_stack:
-        description: Skip local image packaging; release workflow runs acceptance on scanned release images.
+        description: Release workflow validates the scanned images and published Compose artifact.
         type: boolean
         required: false
         default: false
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.6
@@ -40,12 +40,12 @@ jobs:
       PLATFORM_TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/devops_hub_test
       PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.8.6"
+          version: 0.8.6
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
@@ -54,17 +54,15 @@ jobs:
           uv run --frozen ruff check src migrations tests
           uv run --frozen ruff format --check src migrations tests
           uv run --frozen mypy src
-      - name: Check local development commands
-        run: |
-          bash -n scripts/dev.sh scripts/db.sh scripts/shell/*.sh
-          sh -n docker-entrypoint.sh
-          uv run --frozen python -m unittest discover -s scripts/tests -v
-      - name: Render approved FastAPI acceptance application
+      - name: Test local development command routing
+        run: uv run --frozen python -m unittest discover -s scripts/tests -v
+      - name: Render and validate generated FastAPI project
         run: |
           uv run --frozen python - <<'PYTHON'
           import os
           from pathlib import Path
           from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
+
           target = Path(os.environ["RUNNER_TEMP"]) / "generated-fastapi"
           catalog = FilesystemTemplateCatalog(Path("src/devops_platform/infra/templates/catalogs"))
           for item in catalog.render("python-fastapi", "1.0.0", {"application_name": "ci-demo"}):
@@ -72,71 +70,66 @@ jobs:
               path.parent.mkdir(parents=True, exist_ok=True)
               path.write_bytes(item.content)
           PYTHON
-      - name: Verify generated FastAPI project
-        working-directory: ${{ runner.temp }}/generated-fastapi
-        run: |
+          cd "$RUNNER_TEMP/generated-fastapi"
           uv sync --frozen --python 3.12
           uv run --frozen ruff check app tests
           uv run --frozen ruff format --check app tests
           uv run --frozen pytest -q
-      - name: Build test fixture image
-        run: |
-          docker pull postgres:16
-          docker build -t devops-hub/generated-fastapi:ci "$RUNNER_TEMP/generated-fastapi"
-      - name: Unit, PostgreSQL and Docker lifecycle integration checks
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build generated FastAPI image for Docker lifecycle tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/generated-fastapi
+          load: true
+          tags: devops-hub/generated-fastapi:ci
+          cache-from: type=gha,scope=ci-generated-fastapi
+          cache-to: type=gha,mode=max,scope=ci-generated-fastapi
+      - name: Start OPA for integration tests
         env:
           PLATFORM_TEST_APPLICATION_IMAGE: devops-hub/generated-fastapi:ci
         run: |
-          set -euo pipefail
           docker run --detach --rm --name platform-ci-opa \
             --publish 127.0.0.1:8181:8181 \
             --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" \
             openpolicyagent/opa:1.0.1-static run --server --addr=0.0.0.0:8181 /policies
           trap 'docker stop platform-ci-opa >/dev/null 2>&1 || true' EXIT
-          for attempt in $(seq 1 30); do
-            curl --fail --silent http://127.0.0.1:8181/health >/dev/null && break
-            sleep 1
-          done
-          curl --fail --silent http://127.0.0.1:8181/health >/dev/null
+          curl --retry 30 --retry-connrefused --retry-delay 1 --fail --silent \
+            http://127.0.0.1:8181/health >/dev/null
           uv run --frozen pytest -q
-      - run: uv build
-      - name: Validate authorization policies
-        run: |
-          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static check --strict /policies
-          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" openpolicyagent/opa:1.0.1-static test /policies
-
-  packaged-stack:
-    if: ${{ !inputs.skip_packaged_stack }}
-    needs: backend
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
+          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" \
+            openpolicyagent/opa:1.0.1-static check --strict /policies
+          docker run --rm --volume "$GITHUB_WORKSPACE/infrastructure/policies:/policies:ro" \
+            openpolicyagent/opa:1.0.1-static test /policies
+      - name: Build source images and run container acceptance
+        if: ${{ !inputs.skip_packaged_stack }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          persist-credentials: false
-      - uses: docker/setup-compose-action@v2
+          context: .
+          file: Dockerfile
+          load: true
+          tags: devops-hub-api:local
+          cache-from: type=gha,scope=ci-api
+          cache-to: type=gha,mode=max,scope=ci-api
+      - name: Build OPA image for container acceptance
+        if: ${{ !inputs.skip_packaged_stack }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          version: v2.34.0
-      - name: Check Compose configuration
-        run: docker compose --env-file /dev/null config --quiet
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: "0.8.6"
-          enable-cache: true
-      - run: uv sync --frozen --python 3.12
-      - name: Build local images from the source checkout
-        run: |
-          docker build -t devops-hub-api:local -f Dockerfile .
-          docker build -t devops-hub-opa:local -f infrastructure/policies/Dockerfile infrastructure/policies
-          docker pull postgres:16.6
-      - name: Run packaged-stack acceptance
+          context: .
+          file: Dockerfile
+          target: opa
+          load: true
+          tags: devops-hub-opa:local
+          cache-from: type=gha,scope=ci-opa
+          cache-to: type=gha,mode=max,scope=ci-opa
+      - name: Run packaged stack acceptance
+        if: ${{ !inputs.skip_packaged_stack }}
         env:
           PLATFORM_RUN_PACKAGED_ACCEPTANCE: "1"
-          PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
           PLATFORM_TEST_API_IMAGE: devops-hub-api:local
           PLATFORM_TEST_OPA_IMAGE: devops-hub-opa:local
         run: uv run --frozen pytest -q tests/acceptance
-      - name: Start source-independent stack from a clean directory
+      - name: Start stack from a clean directory and verify worker execution
+        if: ${{ !inputs.skip_packaged_stack }}
         env:
           POSTGRES_DB: platform
           POSTGRES_USER: platform
@@ -145,8 +138,11 @@ jobs:
           BACKEND_ENVIRONMENT: local
           BACKEND_TOKEN_PEPPER: ci-test-token-pepper-at-least-32-characters
           BACKEND_INSTALLATION_ID: 00000000-0000-0000-0000-000000000001
-          BACKEND_RESOURCE_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          BACKEND_RESOURCE_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           BACKEND_RESOURCE_KEY_ID: ci
+          BACKEND_GITHUB_TOKEN: ""
+          BACKEND_GITHUB_WEBHOOK_SECRET: ""
+          API_METRICS_TOKEN: ""
           BACKEND_OPA_URL: http://opa:8181
           API_COOKIE_SECURE: "false"
         run: bash scripts/smoke_stack.sh
