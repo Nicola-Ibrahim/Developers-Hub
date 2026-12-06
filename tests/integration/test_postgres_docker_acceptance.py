@@ -19,7 +19,7 @@ from test_foundation_postgres import (
 )
 
 from backend_settings import BackendSettings
-from hub.application.workers.resource_operations.handler import (
+from hub.application.resource_management.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
 from hub.infra.persistence.models.resources import (

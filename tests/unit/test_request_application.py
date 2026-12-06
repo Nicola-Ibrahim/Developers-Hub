@@ -7,14 +7,14 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from hub.application.projects.create_project.handler import (
+    CreateProjectHandler,
+)
 from hub.application.projects.get_project.handler import (
     ReadProjectHandler,
 )
 from hub.application.projects.get_project.query import (
-    ReadProject,
-)
-from hub.application.projects.register_project.handler import (
-    RegisterProjectHandler,
+    GetProject,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
@@ -30,24 +30,24 @@ from hub.application.resource_management.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.resource_management.catalog.query import ListCatalog
 from hub.application.resource_management.get_operation.handler import (
     ReadOperationHandler,
 )
 from hub.application.resource_management.get_operation.query import (
-    ReadOperation,
+    GetOperation,
 )
 from hub.application.resource_management.get_resource.handler import (
     ReadResourceHandler,
 )
 from hub.application.resource_management.get_resource.query import (
-    ReadResource,
+    GetResource,
 )
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
 from hub.application.resource_management.list_resources.query import (
-    ReadResources,
+    ListResources,
 )
 from hub.application.resource_management.read_models import (
     OperationDetails,
@@ -69,8 +69,8 @@ from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.software_delivery.idempotency_key import IdempotencyKey
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -96,8 +96,8 @@ class FakePlatformLedgerRepository:
         self.resource: ResourceDetails | None = None
         self.operation: OperationDetails | None = None
 
-    async def register_project(self, project):
-        self.calls.append(("register_project", project))
+    async def create_project(self, project):
+        self.calls.append(("create_project", project))
         return self.project or ProjectDetails(
             project.id,
             project.name.value,
@@ -107,7 +107,7 @@ class FakePlatformLedgerRepository:
             tuple(EnvironmentDetails(item.id, item.name.value) for item in project.environments),
         )
 
-    async def find_project(self, project_id):
+    async def get_project(self, project_id):
         self.calls.append(("find_project", project_id))
         return self.project
 
@@ -189,10 +189,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             True,
         )
 
-        result = await RegisterProjectHandler(repository).execute(project)
+        result = await CreateProjectHandler(repository).execute(project)
 
         self.assertTrue(result.configured)
-        self.assertEqual(repository.calls[0][0], "register_project")
+        self.assertEqual(repository.calls[0][0], "create_project")
         self.assertEqual(repository.calls[0][1], project)
 
     def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
@@ -332,7 +332,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     def test_resource_query_bounds_pagination(self) -> None:
         for invalid_limit in (False, True, 0, 101):
             with self.assertRaises(ValidationError):
-                ReadResources(
+                ListResources(
                     access=_access("resources:read"),
                     project_id=PROJECT_ID,
                     after=None,
@@ -345,20 +345,20 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as project_error:
             await ReadProjectHandler(repository).execute(
-                ReadProject(access=access, project_id=OTHER_PROJECT_ID)
+                GetProject(access=access, project_id=OTHER_PROJECT_ID)
             )
         self.assertEqual(repository.calls, [])
         with self.assertRaises(PlatformRequestError):
             await ReadProjectHandler(repository).execute(
-                ReadProject(access=access, project_id=PROJECT_ID)
+                GetProject(access=access, project_id=PROJECT_ID)
             )
         with self.assertRaises(PlatformRequestError) as resource_error:
             await ReadResourceHandler(repository).execute(
-                ReadResource(access=access, resource_id=RESOURCE_ID)
+                GetResource(access=access, resource_id=RESOURCE_ID)
             )
         with self.assertRaises(PlatformRequestError) as operation_error:
             await ReadOperationHandler(repository).execute(
-                ReadOperation(access=access, operation_id=OPERATION_ID)
+                GetOperation(access=access, operation_id=OPERATION_ID)
             )
 
         self.assertEqual(
@@ -382,7 +382,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         repository = FakePlatformLedgerRepository()
 
         result = await ReadResourcesHandler(repository).execute(
-            ReadResources(
+            ListResources(
                 access=_access("resources:read"),
                 project_id=PROJECT_ID,
                 after=RESOURCE_ID,
@@ -398,7 +398,7 @@ class CatalogApplicationTests(unittest.TestCase):
     def test_catalog_exposes_default_postgres_as_not_requestable(self) -> None:
         result = asyncio.run(
             ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                ReadCatalog(access=_access("catalog:read"))
+                ListCatalog(access=_access("catalog:read"))
             )
         )
 

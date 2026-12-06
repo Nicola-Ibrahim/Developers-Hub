@@ -5,7 +5,8 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 		data.devops.identity.allow,
 		data.devops.projects.allow,
 		data.devops.resources.allow,
-		data.devops.applications.allow,
+		data.devops.integrations.allow,
+		data.devops.delivery.allow,
 	]
 	every result in results {
 		is_boolean(result)
@@ -15,10 +16,6 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 
 reason := "not_found" if {
 	data.devops.resources.target_not_found
-} else := "not_found" if {
-	data.devops.applications.target_not_found
 } else := "ownership" if {
 	data.devops.resources.ownership_denied
-} else := "ownership" if {
-	data.devops.applications.ownership_denied
 } else := null

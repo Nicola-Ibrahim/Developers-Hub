@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
-from api.platform.application_delivery.schemas import ApplicationCreate, DeploymentView
 from api.platform.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
@@ -21,8 +20,7 @@ from hub.application.resource_management.catalog.catalog import (
 from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ReadCatalog
-from hub.application.software_delivery.shared.models import WebhookResult
+from hub.application.resource_management.catalog.query import ListCatalog
 from identity.application.api_tokens.authenticate_api_token.handler import (
     AuthenticateApiTokenHandler,
 )
@@ -68,31 +66,6 @@ def configured_app(*, api_settings=None):
     )
 
 
-def test_application_template_version_requires_literal_dots():
-    with pytest.raises(ValidationError):
-        ApplicationCreate.model_validate(
-            {
-                "name": "example",
-                "environment_id": uuid4(),
-                "template_id": "python-fastapi",
-                "template_version": "1x0x0",
-            }
-        )
-
-
-def test_deployment_response_includes_deleted_persisted_status():
-    response = DeploymentView(
-        id=uuid4(),
-        application_id=uuid4(),
-        image_digest="example-image",
-        target_id="local",
-        status="deleted",
-        url=None,
-        created_at=datetime.now(UTC),
-    )
-    assert response.model_dump(mode="json")["status"] == "deleted"
-
-
 def test_liveness_and_openapi_do_not_connect_or_migrate():
     with TestClient(configured_app()) as client:
         assert client.get("/health/live").json() == {"status": "alive"}
@@ -113,15 +86,6 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
             in spec["paths"]["/api/v1/resources/{resource_id}"]["delete"]["responses"]["202"][
                 "headers"
             ]
-        )
-        assert "Location" not in spec["paths"]["/api/v1/applications/{application_id}"]["get"][
-            "responses"
-        ]["200"].get("headers", {})
-        assert (
-            "Location"
-            in spec["paths"]["/api/v1/applications/{application_id}/steps/{step_id}/retry"]["post"][
-                "responses"
-            ]["202"]["headers"]
         )
         assert client.get("/health/ready").status_code == 503
 
@@ -178,16 +142,12 @@ def test_api_settings_reject_wildcard_credentials_origin():
 
 def test_optional_empty_environment_secrets_disable_integrations(monkeypatch):
     monkeypatch.setenv("BACKEND_RESOURCE_KEY", "")
-    monkeypatch.setenv("BACKEND_GITHUB_TOKEN", "")
-    monkeypatch.setenv("BACKEND_GITHUB_WEBHOOK_SECRET", "")
     monkeypatch.setenv("API_METRICS_TOKEN", "")
 
     backend_settings = BackendSettings(token_pepper="required-test-pepper-" * 2)
     api_settings = APISettings()
 
     assert backend_settings.resource_key is None
-    assert backend_settings.github_token is None
-    assert backend_settings.github_webhook_secret is None
     assert api_settings.metrics_token is None
 
 
@@ -301,54 +261,6 @@ def test_unexpected_error_log_is_request_correlated_and_secret_safe(caplog):
     assert "database-password-secret" not in caplog.text
 
 
-def test_github_webhook_stream_limit_preserves_raw_body_and_rejects_oversize():
-    payload = b'{"action":"opened", "unicode":"caf\\u00e9"}'
-
-    class RecordingPlatform:
-        calls = []
-
-        async def execute(self, message):
-            self.calls.append(message)
-            return Result.ok(WebhookResult(True, False, None))
-
-    class WebhookProvider(Provider):
-        def __init__(self, module):
-            super().__init__()
-            self.module = module
-
-        @provide(scope=Scope.REQUEST)
-        def platform(self) -> PlatformModule:
-            return self.module
-
-    module = RecordingPlatform()
-    container = make_async_container(WebhookProvider(module), FastapiProvider())
-    with TestClient(create_app(container=container)) as client:
-        exact = client.post(
-            "/api/v1/webhooks/github",
-            content=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        assert exact.status_code == 200
-        assert module.calls[-1].raw_body == payload
-        assert len(module.calls) == 1
-
-        declared_oversize = client.post(
-            "/api/v1/webhooks/github",
-            content=b"x",
-            headers={"Content-Length": str(1_048_577)},
-        )
-        assert declared_oversize.status_code == 413
-        assert len(module.calls) == 1
-
-        streamed_oversize = client.post(
-            "/api/v1/webhooks/github",
-            content=b"x" * 1_048_577,
-            headers={"Transfer-Encoding": "chunked"},
-        )
-        assert streamed_oversize.status_code == 413
-        assert len(module.calls) == 1
-
-
 @pytest.mark.parametrize(
     "field,value", [("owner_id", str(uuid4())), ("image", "untrusted"), ("ttl_seconds", True)]
 )
@@ -438,7 +350,7 @@ def test_http_transport_works_with_fake_application_ports():
 
     class FakePlatformModule:
         async def query(self, message):
-            assert isinstance(message, ReadCatalog)
+            assert isinstance(message, ListCatalog)
             return Result.ok(
                 await ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(message)
             )

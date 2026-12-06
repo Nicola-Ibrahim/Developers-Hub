@@ -1,39 +1,25 @@
-# ruff: noqa: F401
-"""Safe local adapters for approved templates and explicitly configured providers."""
+"""Stable request fingerprint encodings for resource idempotency."""
 
-import base64
 import hashlib
-import hmac
 import json
-import re
 from dataclasses import asdict, is_dataclass
-from pathlib import Path
 from typing import Any, cast
-from uuid import UUID
 
-from hub.application.interfaces.software_delivery import (
-    ApplicationDeliveryFailure,
-    ApprovedImageCatalog,
-    RequestFingerprint,
-    TemplateCatalog,
-    WebhookSignatureVerifier,
-)
-from hub.application.software_delivery.shared.models import (
-    GeneratedFile,
-    TemplateVersion,
-)
+from hub.application.interfaces.resources import RequestFingerprint
 
 
 class Sha256RequestFingerprint(RequestFingerprint):
-    """Stable request identity encoding for idempotency conflict checks."""
-
     def for_value(self, value: object) -> str:
-        payload = json.dumps(value.__dict__, sort_keys=True, separators=(",", ":"), default=str)
+        if is_dataclass(value):
+            encoded = asdict(cast(Any, value))
+        else:
+            encoded = vars(value)
+        payload = json.dumps(encoded, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
 class ResourceLedgerRequestFingerprint(RequestFingerprint):
-    """Keep the resource worker's persisted request-hash encoding stable."""
+    """Keep the persisted resource request hash encoding stable."""
 
     def for_value(self, value: object) -> str:
         if isinstance(value, type) or not is_dataclass(value):

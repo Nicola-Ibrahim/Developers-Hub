@@ -2,8 +2,7 @@
 
 from uuid import UUID, uuid4
 
-from hub.application.interfaces.resources import ResourceRepository
-from hub.application.interfaces.software_delivery import RequestFingerprint
+from hub.application.interfaces.resources import RequestFingerprint, ResourceRepository
 from hub.application.resource_management.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
@@ -14,10 +13,10 @@ from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
+from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.software_delivery.idempotency_key import IdempotencyKey
 from shared.mediator import CommandHandler
 
 

@@ -83,7 +83,7 @@ BACKEND_COMPOSITION_MODULES = {
 BACKEND_RUNTIME_IMPORTS = {
     "shared.backend.runtime": {
         "hub.infra.worker_provider",
-        "hub.infra.worker_provider.ApplicationWorkerProvider",
+        "hub.infra.worker_provider.ResourceWorkerProvider",
     }
 }
 
@@ -274,9 +274,9 @@ def test_source_import_contracts():
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
-    assert not (SRC / "platform.py").exists(), (
-        "src/platform.py would shadow Python's platform module"
-    )
+    assert not (
+        SRC / "platform.py"
+    ).exists(), "src/platform.py would shadow Python's platform module"
     import platform
 
     assert SRC not in Path(platform.__file__).resolve().parents
@@ -399,7 +399,7 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ),
         (
             "shared.backend.runtime",
-            "from hub.infra.worker_provider import ApplicationWorkerProvider",
+            "from hub.infra.worker_provider import ResourceWorkerProvider",
             False,
         ),
         ("shared.backend.composition", "from api.core.providers import APIProvider", True),
@@ -466,6 +466,7 @@ def test_initial_migration_is_explicit_snapshot():
         "c240d991a1c6_initial_schema.py",
         "47e65e985b56_add_transactional_outbox.py",
         "8d72ac019e40_platform_integrations.py",
+        "3c719e4a6b22_external_delivery.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]
@@ -489,3 +490,10 @@ def test_initial_migration_is_explicit_snapshot():
     assert re.search(r"revision: str = ['\"]8d72ac019e40['\"]", integrations)
     assert "connected_repositories" in integrations
     assert "repository_accesses" in integrations
+
+    delivery = migration_paths["3c719e4a6b22_external_delivery.py"]
+    assert re.search(r"revision: str = ['\"]3c719e4a6b22['\"]", delivery)
+    assert "workflow_runs" in delivery
+    assert "deployments" in delivery
+    assert "project_registrations" in delivery
+    assert "application_delivery_steps" in delivery

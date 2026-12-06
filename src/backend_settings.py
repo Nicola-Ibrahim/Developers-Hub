@@ -23,20 +23,14 @@ class BackendSettings(BaseSettings):
     installation_id: UUID | None = None
     resource_key: SecretStr | None = None
     resource_key_id: str
+    provider_credential_key: SecretStr | None = None
+    provider_credential_key_id: str | None = None
     docker_url: str
     postgres_image: str
     advertised_host: str
     local_provider_enabled: bool
     opa_url: str
-    template_root: str | None = None
-    github_organization: str | None = None
-    github_token: SecretStr | None = None
     github_api_url: str
-    github_webhook_secret: SecretStr | None = None
-    github_allowed_repository_owner: str | None = None
-    preview_owner_id: UUID | None = None
-    preview_ttl_seconds: int = Field(ge=60, le=604800)
-    approved_local_images: tuple[str, ...]
 
     @field_validator("docker_url")
     @classmethod

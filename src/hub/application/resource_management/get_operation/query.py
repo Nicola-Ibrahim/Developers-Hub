@@ -7,7 +7,7 @@ from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from shared.mediator import Query
 
 
-class ReadOperation(BaseModel, Query[OperationDetails]):
+class GetOperation(BaseModel, Query[OperationDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     access: AccessContext | BrowserTargetAccess

@@ -15,7 +15,7 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressSubscription,
 )
 from hub.application.resource_management.get_operation.query import (
-    ReadOperation,
+    GetOperation,
 )
 from hub.application.resource_management.read_models import OperationDetails
 from hub.application.shared.dto import AccessContext, BrowserTargetAccess
@@ -38,7 +38,7 @@ class CurrentOperationProgressReader(OperationProgressReader):
         access: AccessContext | BrowserTargetAccess,
         operation_id: UUID,
     ) -> Result[OperationDetails]:
-        return await self._module.query(ReadOperation(access=access, operation_id=operation_id))
+        return await self._module.query(GetOperation(access=access, operation_id=operation_id))
 
     @asynccontextmanager
     async def subscribe(self, operation_id: UUID) -> AsyncIterator[OperationProgressSubscription]:

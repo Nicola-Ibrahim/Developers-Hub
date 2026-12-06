@@ -7,7 +7,7 @@ from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
-class ReadProjects(BaseModel, Query[tuple[ProjectDetails, ...]]):
+class ListProjects(BaseModel, Query[tuple[ProjectDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     user_id: UUID

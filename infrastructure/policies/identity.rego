@@ -7,19 +7,19 @@ allow if {
 	input.subject.id != ""
 	input.subject.id == input.resource.owner_id
 	input.action in {
-		"identity.application.sessions.list_sessions.query.ListSessionsQuery",
-		"identity.application.profile.read_profile.query.ProfileQuery",
-		"identity.application.profile.security_history.query.SecurityHistoryQuery",
-		"identity.application.sessions.rotate_csrf.command.RotateCsrfCommand",
-		"identity.application.authentication.logout.command.LogoutCommand",
-		"identity.application.sessions.revoke_all_sessions.command.RevokeAllSessionsCommand",
-		"identity.application.sessions.revoke_session.command.RevokeSessionCommand",
-		"identity.application.accounts.change_password.command.ChangePasswordCommand",
-		"identity.application.profile.update_profile.command.UpdateProfileCommand",
-		"identity.application.api_tokens.list_personal_tokens.query.ListPersonalTokensQuery",
-		"identity.application.api_tokens.create_personal_token.command.CreatePersonalTokenCommand",
-		"identity.application.api_tokens.rotate_personal_token.command.RotatePersonalTokenCommand",
-		"identity.application.api_tokens.revoke_personal_token.command.RevokePersonalTokenCommand",
+		"identity.sessions.list",
+		"identity.profile.get",
+		"identity.security_history.list",
+		"identity.csrf.rotate",
+		"identity.sessions.logout",
+		"identity.sessions.revoke_all",
+		"identity.sessions.revoke",
+		"identity.password.change",
+		"identity.profile.update",
+		"identity.tokens.list",
+		"identity.tokens.create",
+		"identity.tokens.rotate",
+		"identity.tokens.revoke",
 	}
 	input.resource.kind in {"session", "profile", "token"}
 }
@@ -27,7 +27,7 @@ allow if {
 allow if {
 	is_string(input.subject.id)
 	input.subject.id != ""
-	input.action == "identity.application.sessions.select_active_project.command.SelectActiveProjectCommand"
+	input.action == "identity.projects.select_active"
 	input.resource.kind == "session"
 	input.subject.id == input.resource.owner_id
 	input.subject.role in {"developer", "admin"}

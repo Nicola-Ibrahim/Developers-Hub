@@ -40,8 +40,6 @@ def _isolated_environment() -> dict[str, str]:
             "BACKEND_LOCAL_PROVIDER_ENABLED": "false",
             "BACKEND_OPA_URL": "http://opa:8181",
             "BACKEND_GITHUB_API_URL": "https://api.github.com",
-            "BACKEND_PREVIEW_TTL_SECONDS": "14400",
-            "BACKEND_APPROVED_LOCAL_IMAGES": "[]",
             "DATABASE_CONNECT_TIMEOUT": "3",
             "DATABASE_POOL_SIZE": "5",
             "DATABASE_MAX_OVERFLOW": "5",
@@ -51,7 +49,7 @@ def _isolated_environment() -> dict[str, str]:
             "API_VERSION": "0.1.0",
             "API_DESCRIPTION": (
                 "Developer platform API for identity, projects, approved resources, "
-                "application templates, and durable delivery workflows."
+                "connected GitHub repositories, external delivery status, and durable resources."
             ),
             "API_OPENAPI_URL": "/openapi.json",
             "API_DOCS_URL": "/docs",
@@ -190,4 +188,4 @@ def test_shared_stream_broker_and_scheduler_register_subdomain_tasks() -> None:
     assert isinstance(scheduler.sources[0], ListRedisScheduleSource)
     assert broker.find_task("shared.outbox.publish_due") is not None
     assert broker.find_task("devops_platform.resources.process_operation") is not None
-    assert broker.find_task("devops_platform.applications.process_delivery_step") is not None
+    assert broker.find_task("devops_platform.resources.process_operation") is not None

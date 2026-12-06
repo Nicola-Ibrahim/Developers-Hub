@@ -1,282 +1,287 @@
-# ruff: noqa: F401
-"""Safe local adapters for approved templates and explicitly configured providers."""
+"""GitHub REST API adapter for connector-bound source and delivery operations."""
 
-import base64
-import hashlib
-import hmac
-import json
-import re
-from pathlib import Path
-from typing import Any
-from uuid import UUID
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
 
-from hub.application.interfaces.software_delivery import (
-    ApplicationDeliveryFailure,
-    ApprovedImageCatalog,
-    RepositoryProvisioner,
-    RequestFingerprint,
-    TemplateCatalog,
-    WebhookSignatureVerifier,
-)
-from hub.application.software_delivery.shared.models import (
-    GeneratedFile,
-    TemplateVersion,
-)
+import httpx
+
+from hub.application.interfaces.integrations import AvailableRepository, GitHubProvider
+from hub.application.shared.errors import PlatformRequestError
 
 
-class GitHubRepositoryAdapter(RepositoryProvisioner):
-    """Optional GitHub adapter. It has no network capability until configured."""
-
-    def __init__(
-        self, organization: str, token: str | None, api_url: str = "https://api.github.com"
-    ) -> None:
-        self.organization = organization
-        self.token = token
+class GitHubProviderAdapter(GitHubProvider):
+    def __init__(self, api_url: str = "https://api.github.com") -> None:
         self.api_url = api_url.rstrip("/")
 
-    def _configured(self) -> str:
-        if not self.token or not re.fullmatch(r"[A-Za-z0-9_.-]+", self.organization):
-            raise ApplicationDeliveryFailure("repository_provider_disabled", retryable=False)
-        return self.token
-
-    async def create_repository(
-        self,
-        *,
-        project_id: UUID,
-        application_id: UUID,
-        name: str,
-        template: TemplateVersion,
-        files: tuple[GeneratedFile, ...],
-        idempotency_key: str,
-    ) -> str:
-        token = self._configured()
-        try:
-            import httpx
-        except ImportError:
-            raise ApplicationDeliveryFailure(
-                "repository_client_unavailable", retryable=False
-            ) from None
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(
-                f"{self.api_url}/orgs/{self.organization}/repos",
-                headers=headers,
-                json={
-                    "name": name,
-                    "private": True,
-                    "auto_init": True,
-                    "description": (
-                        f"DevOps Hub managed application {application_id} project {project_id}"
-                    ),
-                },
+    async def account(self, access_token: str) -> str:
+        data = await self._request(access_token, "GET", "/user")
+        login = self._object(data).get("login")
+        if not isinstance(login, str) or not login:
+            raise PlatformRequestError(
+                "provider_response_invalid", "GitHub response was invalid", 502
             )
-            if response.status_code == 422:
+        return login
+
+    async def list_repositories(self, access_token: str) -> tuple[AvailableRepository, ...]:
+        client, headers = self._client(access_token)
+        found: list[AvailableRepository] = []
+        async with client:
+            for page in range(1, 11):
                 response = await client.get(
-                    f"{self.api_url}/repos/{self.organization}/{name}", headers=headers
+                    "/user/repos",
+                    headers=headers,
+                    params={
+                        "per_page": 100,
+                        "page": page,
+                        "affiliation": "owner,collaborator,organization_member",
+                        "sort": "full_name",
+                    },
                 )
-                if response.status_code != 200:
-                    raise ApplicationDeliveryFailure("repository_conflict", retryable=False)
+                self._check(response)
                 data = response.json()
-                expected = f"DevOps Hub managed application {application_id} project {project_id}"
-                if data.get("description") != expected or data.get("private") is not True:
-                    raise ApplicationDeliveryFailure("repository_conflict", retryable=False)
-            elif response.status_code not in (200, 201):
-                raise ApplicationDeliveryFailure("repository_provider_failure")
-            else:
-                data = response.json()
-            full_name = data.get("full_name")
-            if full_name != f"{self.organization}/{name}":
-                raise ApplicationDeliveryFailure("repository_identity_invalid", retryable=False)
-            default_branch = str(data.get("default_branch", "main"))
-            for item in files:
-                await self._create_file(client, headers, full_name, default_branch, item)
-            return str(data["html_url"])
+                if not isinstance(data, list):
+                    raise self._invalid_response()
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    owner = item.get("full_name")
+                    repo_id = item.get("id")
+                    url = item.get("html_url")
+                    branch = item.get("default_branch")
+                    private = item.get("private")
+                    if (
+                        isinstance(owner, str)
+                        and isinstance(repo_id, int)
+                        and isinstance(url, str)
+                        and isinstance(branch, str)
+                        and isinstance(private, bool)
+                    ):
+                        found.append(
+                            AvailableRepository(
+                                str(repo_id), owner.casefold(), url, branch, private
+                            )
+                        )
+                if len(data) < 100:
+                    break
+        return tuple(found)
 
-    async def _create_file(
-        self,
-        client: Any,
-        headers: dict[str, str],
-        repository: str,
-        branch: str,
-        item: GeneratedFile,
-    ) -> None:
-        encoded = base64.b64encode(item.content).decode("ascii")
-        url = f"{self.api_url}/repos/{repository}/contents/{item.path}"
-        payload = {
-            "message": f"Add platform template file {item.path}",
-            "content": encoded,
-            "branch": branch,
-        }
-        response = await client.put(url, headers=headers, json=payload)
-        if response.status_code in (200, 201):
-            return
-        if response.status_code == 422:
-            existing = await client.get(url, headers=headers, params={"ref": branch})
-            if existing.status_code == 200:
-                data = existing.json()
-                if (
-                    data.get("sha")
-                    and base64.b64decode(data.get("content", "").replace("\n", "")) == item.content
-                ):
-                    return
-                raise ApplicationDeliveryFailure("repository_file_conflict", retryable=False)
-        raise ApplicationDeliveryFailure("repository_provider_failure")
-
-    async def create_update_pull_request(
-        self,
-        *,
-        repository_url: str,
-        branch: str,
-        files: tuple[GeneratedFile, ...],
-        idempotency_key: str,
-    ) -> str:
-        import httpx
-
-        token = self._configured()
-        match = re.fullmatch(
-            r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", repository_url
+    async def list_workflows(
+        self, access_token: str, repository: str
+    ) -> tuple[dict[str, object], ...]:
+        data = await self._request(
+            access_token, "GET", f"/repos/{repository}/actions/workflows", params={"per_page": 100}
         )
-        if match is None or match.group(1).casefold() != self.organization.casefold():
-            raise ApplicationDeliveryFailure("repository_identity_invalid", retryable=False)
-        repository = f"{match.group(1)}/{match.group(2)}"
-        marker = "platform-template-update:" + hashlib.sha256(idempotency_key.encode()).hexdigest()
-        update_branch = "platform/template-" + marker.split(":")[1][:24]
-        headers = {
-            "Authorization": f"Bearer {token}",
+        return self._items(data, "workflows")
+
+    async def list_workflow_runs(
+        self, access_token: str, repository: str, workflow_id: str | None
+    ) -> tuple[dict[str, object], ...]:
+        path = (
+            f"/repos/{repository}/actions/runs"
+            if workflow_id is None
+            else (f"/repos/{repository}/actions/workflows/{workflow_id}/runs")
+        )
+        data = await self._request(access_token, "GET", path, params={"per_page": 100})
+        return self._items(data, "workflow_runs")
+
+    async def get_workflow_run(
+        self, access_token: str, repository: str, run_id: str
+    ) -> dict[str, object]:
+        return self._object(
+            await self._request(access_token, "GET", f"/repos/{repository}/actions/runs/{run_id}")
+        )
+
+    async def get_workflow_logs(
+        self, access_token: str, repository: str, run_id: str
+    ) -> tuple[tuple[str, str], ...]:
+        client, headers = self._client(access_token, follow_redirects=True)
+        chunks: list[bytes] = []
+        size = 0
+        async with client:
+            async with client.stream(
+                "GET", f"/repos/{repository}/actions/runs/{run_id}/logs", headers=headers
+            ) as response:
+                self._check(response)
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > 25_000_000:
+                        raise PlatformRequestError(
+                            "workflow_logs_too_large", "Workflow logs exceed the size limit", 413
+                        )
+                    chunks.append(chunk)
+        try:
+            with ZipFile(BytesIO(b"".join(chunks))) as archive:
+                logs = []
+                expanded_size = 0
+                for name in archive.namelist():
+                    if name.endswith("/"):
+                        continue
+                    info = archive.getinfo(name)
+                    expanded_size += info.file_size
+                    if expanded_size > 25_000_000:
+                        raise PlatformRequestError(
+                            "workflow_logs_too_large", "Workflow logs exceed the size limit", 413
+                        )
+                    data = archive.read(name)
+                    logs.append((name, data.decode("utf-8", errors="replace")))
+                return tuple(logs)
+        except (BadZipFile, OSError) as error:
+            raise self._invalid_response() from error
+
+    async def trigger_workflow(
+        self,
+        access_token: str,
+        repository: str,
+        workflow_id: str,
+        branch: str,
+        inputs: dict[str, str],
+    ) -> None:
+        await self._request(
+            access_token,
+            "PUT",
+            f"/repos/{repository}/actions/workflows/{workflow_id}/dispatches",
+            json={"ref": branch, "inputs": inputs},
+            expected={204},
+        )
+
+    async def retry_workflow(self, access_token: str, repository: str, run_id: str) -> None:
+        await self._request(
+            access_token,
+            "POST",
+            f"/repos/{repository}/actions/runs/{run_id}/rerun",
+            expected={201},
+        )
+
+    async def cancel_workflow(self, access_token: str, repository: str, run_id: str) -> None:
+        await self._request(
+            access_token,
+            "POST",
+            f"/repos/{repository}/actions/runs/{run_id}/cancel",
+            expected={202},
+        )
+
+    async def list_deployments(
+        self, access_token: str, repository: str
+    ) -> tuple[dict[str, object], ...]:
+        data = await self._request(
+            access_token, "GET", f"/repos/{repository}/deployments", params={"per_page": 100}
+        )
+        if not isinstance(data, list):
+            raise self._invalid_response()
+        rows = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            deployment_id = item.get("id")
+            if not isinstance(deployment_id, int):
+                continue
+            statuses = await self._request(
+                access_token,
+                "GET",
+                f"/repos/{repository}/deployments/{deployment_id}/statuses",
+                params={"per_page": 1},
+            )
+            item["latest_status"] = statuses[0] if isinstance(statuses, list) and statuses else {}
+            rows.append(item)
+        return tuple(rows)
+
+    async def get_deployment(
+        self, access_token: str, repository: str, deployment_id: str
+    ) -> dict[str, object]:
+        item = self._object(
+            await self._request(
+                access_token, "GET", f"/repos/{repository}/deployments/{deployment_id}"
+            )
+        )
+        statuses = await self._request(
+            access_token,
+            "GET",
+            f"/repos/{repository}/deployments/{deployment_id}/statuses",
+            params={"per_page": 1},
+        )
+        item["latest_status"] = statuses[0] if isinstance(statuses, list) and statuses else {}
+        return item
+
+    async def _request(
+        self,
+        access_token: str,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str | int | bool] | None = None,
+        json: dict[str, object] | None = None,
+        expected: set[int] | None = None,
+    ) -> dict[str, object] | list[object]:
+        client, headers = self._client(access_token)
+        async with client:
+            try:
+                response = await client.request(
+                    method, path, headers=headers, params=params, json=json
+                )
+            except httpx.HTTPError as error:
+                raise PlatformRequestError(
+                    "provider_unavailable", "GitHub is unavailable", 503
+                ) from error
+        self._check(response, expected)
+        if response.status_code == 204:
+            return {}
+        try:
+            data = response.json()
+        except ValueError as error:
+            raise self._invalid_response() from error
+        if not isinstance(data, dict | list):
+            raise self._invalid_response()
+        return data
+
+    def _client(
+        self, access_token: str, *, follow_redirects: bool = False
+    ) -> tuple[httpx.AsyncClient, dict[str, str]]:
+        if not access_token:
+            raise PlatformRequestError(
+                "connector_unavailable", "GitHub connector is unavailable", 503
+            )
+        return httpx.AsyncClient(
+            base_url=self.api_url, timeout=20.0, follow_redirects=follow_redirects
+        ), {
+            "Authorization": f"Bearer {access_token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        endpoint = f"{self.api_url}/repos/{repository}"
-        generated = {item.path: item for item in files}
-        if ".platform-template.json" not in generated:
-            raise ApplicationDeliveryFailure("template_provenance_missing", retryable=False)
-        proposed = json.loads(generated[".platform-template.json"].content)
-        async with httpx.AsyncClient(timeout=20) as client:
 
-            async def get(path: str, **kwargs: Any) -> Any:
-                response = await client.get(endpoint + path, headers=headers, **kwargs)
-                if response.status_code != 200:
-                    raise ApplicationDeliveryFailure("repository_provider_failure")
-                return response.json()
+    @staticmethod
+    def _check(response: httpx.Response, expected: set[int] | None = None) -> None:
+        expected = expected or {200}
+        if response.status_code in expected:
+            return
+        if response.status_code == 404:
+            raise PlatformRequestError(
+                "provider_resource_not_found", "GitHub resource was not found", 404
+            )
+        if response.status_code in {401, 403}:
+            raise PlatformRequestError(
+                "provider_access_denied", "GitHub denied connector access", 403
+            )
+        if response.status_code == 422:
+            raise PlatformRequestError(
+                "provider_request_invalid", "GitHub rejected the request", 422
+            )
+        raise PlatformRequestError(
+            "provider_unavailable", "GitHub request could not be completed", 502
+        )
 
-            metadata = await get("")
-            base_branch = metadata["default_branch"]
-            if metadata.get("private") is not True:
-                raise ApplicationDeliveryFailure("repository_identity_invalid", retryable=False)
-            existing_prs = await get(
-                "/pulls", params={"state": "open", "head": f"{self.organization}:{update_branch}"}
-            )
-            if existing_prs:
-                return str(existing_prs[0]["html_url"])
-            base = await get("/git/ref/heads/" + base_branch)
-            base_sha = base["object"]["sha"]
-            manifest = await get("/contents/.platform-template.json", params={"ref": base_sha})
-            old = json.loads(base64.b64decode(manifest["content"]))
-            managed = old.get("managed_files")
-            if not isinstance(managed, dict) or old.get("template_id") != proposed.get(
-                "template_id"
-            ):
-                raise ApplicationDeliveryFailure("template_provenance_invalid", retryable=False)
-            preserved = dict(managed)
-            changes = []
-            for path, item in generated.items():
-                if path == ".platform-template.json":
-                    continue
-                if path.startswith("/") or ".." in Path(path).parts or "\\" in path:
-                    raise ApplicationDeliveryFailure("template_path_invalid", retryable=False)
-                response = await client.get(
-                    endpoint + "/contents/" + path, headers=headers, params={"ref": base_sha}
-                )
-                if response.status_code == 200:
-                    remote = response.json()
-                    actual = hashlib.sha256(base64.b64decode(remote["content"])).hexdigest()
-                    # User-owned edits stay untouched. Already updated files are retry-safe.
-                    if actual not in {managed.get(path), item.sha256}:
-                        continue
-                    if actual == item.sha256:
-                        preserved[path] = item.sha256
-                        continue
-                elif response.status_code != 404:
-                    raise ApplicationDeliveryFailure("repository_provider_failure")
-                elif path in managed:
-                    # A user deletion is an edit too.
-                    continue
-                changes.append(
-                    {
-                        "path": path,
-                        "mode": "100644",
-                        "type": "blob",
-                        "content": item.content.decode(),
-                    }
-                )
-                preserved[path] = item.sha256
-            if not changes:
-                raise ApplicationDeliveryFailure("template_no_safe_updates", retryable=False)
-            proposed["managed_files"] = preserved
-            changes.append(
-                {
-                    "path": ".platform-template.json",
-                    "mode": "100644",
-                    "type": "blob",
-                    "content": json.dumps(proposed, sort_keys=True, indent=2) + "\n",
-                }
-            )
-            base_commit = await get("/git/commits/" + base_sha)
-            tree_response = await client.post(
-                endpoint + "/git/trees",
-                headers=headers,
-                json={"base_tree": base_commit["tree"]["sha"], "tree": changes},
-            )
-            if tree_response.status_code != 201:
-                raise ApplicationDeliveryFailure("repository_provider_failure")
-            commit_response = await client.post(
-                endpoint + "/git/commits",
-                headers=headers,
-                json={
-                    "message": marker,
-                    "tree": tree_response.json()["sha"],
-                    "parents": [base_sha],
-                },
-            )
-            if commit_response.status_code != 201:
-                raise ApplicationDeliveryFailure("repository_provider_failure")
-            branch_response = await client.post(
-                endpoint + "/git/refs",
-                headers=headers,
-                json={"ref": "refs/heads/" + update_branch, "sha": commit_response.json()["sha"]},
-            )
-            if branch_response.status_code == 422:
-                # Resume only the exact commit authored for this operation; never force a ref.
-                current = await get("/git/ref/heads/" + update_branch)
-                commit = await get("/git/commits/" + current["object"]["sha"])
-                if commit.get("message") != marker:
-                    raise ApplicationDeliveryFailure("template_branch_conflict", retryable=False)
-            elif branch_response.status_code != 201:
-                raise ApplicationDeliveryFailure("repository_provider_failure")
-            result = await client.post(
-                endpoint + "/pulls",
-                headers=headers,
-                json={
-                    "title": "Update approved application template",
-                    "head": update_branch,
-                    "base": base_branch,
-                    "body": (
-                        "Review template changes before merging. "
-                        "Locally edited files were preserved."
-                    ),
-                },
-            )
-            if result.status_code == 201:
-                return str(result.json()["html_url"])
-            if result.status_code == 422:
-                existing = await get(
-                    "/pulls",
-                    params={"state": "open", "head": f"{self.organization}:{update_branch}"},
-                )
-                if existing:
-                    return str(existing[0]["html_url"])
-            raise ApplicationDeliveryFailure("repository_provider_failure")
+    @staticmethod
+    def _items(data: dict[str, object] | list[object], key: str) -> tuple[dict[str, object], ...]:
+        rows = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+            raise GitHubProviderAdapter._invalid_response()
+        return tuple(rows)
+
+    @staticmethod
+    def _object(data: dict[str, object] | list[object]) -> dict[str, object]:
+        if not isinstance(data, dict):
+            raise GitHubProviderAdapter._invalid_response()
+        return data
+
+    @staticmethod
+    def _invalid_response() -> PlatformRequestError:
+        return PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)

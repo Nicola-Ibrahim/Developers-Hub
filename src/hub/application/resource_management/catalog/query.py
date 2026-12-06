@@ -4,7 +4,7 @@ from hub.application.shared.dto import AccessContext, CatalogResult
 from shared.mediator import Query
 
 
-class ReadCatalog(BaseModel, Query[CatalogResult]):
+class ListCatalog(BaseModel, Query[CatalogResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     access: AccessContext

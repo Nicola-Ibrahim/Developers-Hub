@@ -32,9 +32,7 @@ def test_every_platform_message_is_registered_once() -> None:
     assert len(registered) == len(PLATFORM_HANDLER_REGISTRY.commands) + len(
         PLATFORM_HANDLER_REGISTRY.queries
     )
-    assert all(
-        message.__module__ != "hub.application.module" for message in registered
-    )
+    assert all(message.__module__ != "hub.application.module" for message in registered)
 
 
 def test_every_platform_handler_resolves_in_operation_scope_without_database_io() -> None:

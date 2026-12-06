@@ -20,23 +20,23 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
 from hub.application.projects.get_project.query import (
-    ReadProject,
+    GetProject,
 )
 from hub.application.projects.list_projects.query import (
-    ReadProjects,
+    ListProjects,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
 from hub.application.resource_management.get_operation.query import (
-    ReadOperation,
+    GetOperation,
 )
 from hub.application.resource_management.get_resource.query import (
-    ReadResource,
+    GetResource,
 )
 from hub.application.resource_management.list_resources.query import (
-    ReadResources,
+    ListResources,
 )
 from hub.application.resource_management.read_models import (
     OperationDetails,
@@ -178,17 +178,17 @@ class FakePlatformQueries:
         return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 
     async def query(self, query):
-        if isinstance(query, ReadProjects):
+        if isinstance(query, ListProjects):
             return Result.ok(await self.projects(query.accesses))
-        if isinstance(query, ReadProject):
+        if isinstance(query, GetProject):
             return Result.ok(await self.project(query.access, query.project_id))
-        if isinstance(query, ReadResources):
+        if isinstance(query, ListResources):
             return Result.ok(
                 await self.resources(query.access, query.project_id, query.after, query.limit)
             )
-        if isinstance(query, ReadResource):
+        if isinstance(query, GetResource):
             return Result.ok(await self.resource(query.access, query.resource_id))
-        if isinstance(query, ReadOperation):
+        if isinstance(query, GetOperation):
             return Result.ok(await self.operation(query.access, query.operation_id))
         raise AssertionError(type(query))
 

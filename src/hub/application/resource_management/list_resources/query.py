@@ -7,7 +7,7 @@ from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
-class ReadResources(BaseModel, Query[tuple[ResourceDetails, ...]]):
+class ListResources(BaseModel, Query[tuple[ResourceDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     access: AccessContext

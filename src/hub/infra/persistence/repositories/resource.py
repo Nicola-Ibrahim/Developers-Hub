@@ -26,6 +26,7 @@ from hub.application.shared.errors import (
 )
 from hub.domain.errors import DomainError
 from hub.domain.resource_management.capacity import Capacity
+from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.lease import ResourceLease
 from hub.domain.resource_management.operation import (
     AcceptedResourceRequest,
@@ -37,11 +38,8 @@ from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.revision import ResourceRevision
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
-from hub.domain.software_delivery.idempotency_key import IdempotencyKey
-from hub.infra.persistence.models.project import (
-    PlatformProjectRow,
-    ProjectEnvironmentRow,
-)
+from hub.infra.persistence.models.project import ProjectEnvironmentRow
+from hub.infra.persistence.models.project_access import ProjectRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
     Operation,
@@ -437,8 +435,8 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 raise resource_not_found()
 
             registration = await self._session.scalar(
-                select(PlatformProjectRow)
-                .where(PlatformProjectRow.project_id == requested_resource.project_id)
+                select(ProjectRow)
+                .where(ProjectRow.id == requested_resource.project_id)
                 .with_for_update(read=True)
             )
             if registration is None or not registration.configured:

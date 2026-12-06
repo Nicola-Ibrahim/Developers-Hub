@@ -7,7 +7,6 @@ import pytest
 from dishka import Scope
 
 from api.core.errors import APIError
-from api.platform.application_delivery.routes import applications
 from api.platform.catalog.routes import catalog
 from hub.application.shared.dto import AccessContext
 from hub.infra.module import PlatformModule
@@ -33,8 +32,8 @@ class DenyAuthorization:
         return AuthorizationDecision(False, "unit-test", "scope")
 
 
-@pytest.mark.parametrize("route", [catalog, applications])
-def test_denied_platform_action_does_not_dispatch(route, monkeypatch) -> None:
+def test_denied_platform_action_does_not_dispatch(monkeypatch) -> None:
+    route = catalog
     access = AccessContext(
         user_id=uuid4(),
         project_id=uuid4(),
@@ -71,9 +70,7 @@ def test_denied_platform_action_does_not_dispatch(route, monkeypatch) -> None:
     async def project_roles(*_args, **_kwargs):
         return {access.project_id: access.role}
 
-    monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation", project_roles
-    )
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
     handler = route.__dishka_orig_func__
     host = PlatformModule(Container(), DenyAuthorization())
 

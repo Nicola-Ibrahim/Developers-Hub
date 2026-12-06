@@ -10,10 +10,10 @@ from hub.application.resource_management.read_models import (
     ResourceDetails,
 )
 from hub.application.shared.dto import AccessContext
+from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import AcceptedResourceRequest
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.statuses import ResourceStatus
-from hub.domain.software_delivery.idempotency_key import IdempotencyKey
 
 """Resource lifecycle ports and private worker values."""
 
@@ -74,6 +74,11 @@ class ResourceCredentialCipher(ABC):
     def encrypt(self, resource_id: UUID, credentials: DatabaseCredentials) -> bytes: ...
     @abstractmethod
     def decrypt(self, resource_id: UUID, ciphertext: bytes, key_id: str) -> DatabaseCredentials: ...
+
+
+class RequestFingerprint(ABC):
+    @abstractmethod
+    def for_value(self, value: object) -> str: ...
 
 
 class ProvisioningQueue(ABC):

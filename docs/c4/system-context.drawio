@@ -100,7 +100,7 @@
         <mxCell id="gh_title" value="GitHub" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=15;fontColor=#253344;fontStyle=1;spacing=0;connectable=0;" vertex="1" parent="gh">
           <mxGeometry x="2" y="47" width="241" height="17" as="geometry" />
         </mxCell>
-        <mxCell id="gh_sub" value="Repositories and webhooks" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=12;fontColor=#536578;fontStyle=0;spacing=0;connectable=0;" vertex="1" parent="gh">
+        <mxCell id="gh_sub" value="Repositories, workflows, deployments" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=12;fontColor=#536578;fontStyle=0;spacing=0;connectable=0;" vertex="1" parent="gh">
           <mxGeometry x="2" y="66" width="241" height="13" as="geometry" />
         </mxCell>
         <mxCell id="docker" value="" style="rounded=0;fillColor=none;strokeColor=none;container=1;collapsible=0;" vertex="1" parent="1">
@@ -133,7 +133,7 @@
         <mxCell id="footerline" value="" style="shape=line;strokeColor=#E0E5EC;strokeWidth=1;connectable=0;" vertex="1" parent="1">
           <mxGeometry x="30" y="435" width="1140" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="footer" value="CURRENT LOGICAL MODEL  •  Optional GitHub integration" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=11;fontColor=#536578;fontStyle=1;spacing=0;connectable=0;" vertex="1" parent="1">
+        <mxCell id="footer" value="CURRENT LOGICAL MODEL  •  Project connectors and provider-backed delivery" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=11;fontColor=#536578;fontStyle=1;spacing=0;connectable=0;" vertex="1" parent="1">
           <mxGeometry x="30" y="439" width="1140" height="20" as="geometry" />
         </mxCell>
       </root>

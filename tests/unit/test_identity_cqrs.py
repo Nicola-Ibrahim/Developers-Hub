@@ -5,16 +5,16 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.project_access.list_project_members.handler import (
+from hub.application.projects.list_project_members.handler import (
     ListProjectMembersHandler,
 )
-from hub.application.project_access.list_project_members.query import (
+from hub.application.projects.list_project_members.query import (
     ListProjectMembers,
 )
-from hub.application.project_access.manage_project_membership.command import (
+from hub.application.projects.manage_project_membership.command import (
     ManageProjectMembership,
 )
-from hub.application.project_access.manage_project_membership.handler import (
+from hub.application.projects.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
 )
 from hub.application.shared.dto import AccessContext

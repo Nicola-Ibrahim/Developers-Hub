@@ -11,7 +11,7 @@ from hub.application.resource_management.get_resource.handler import (
     ReadResourceHandler,
 )
 from hub.application.resource_management.get_resource.query import (
-    ReadResource,
+    GetResource,
 )
 from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from hub.application.shared.errors import CatalogForbidden
@@ -86,12 +86,10 @@ def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) ->
         events.append("membership")
         return {project_id: trusted.role}
 
-    monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation", project_roles
-    )
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
     host = PlatformModule(Container(), Authorizer(False))
 
-    result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4())))
+    result = asyncio.run(host.query(GetResource(access=supplied, resource_id=uuid4())))
     assert result.is_fail
     assert isinstance(result.failure.error, CatalogForbidden)
     assert events == ["membership", "rollback"]
@@ -165,14 +163,12 @@ def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(
         events.append("target")
         return project_id
 
-    monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation", project_roles
-    )
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
     monkeypatch.setattr("hub.infra.module.target_project_id", lookup)
     authorizer = Authorizer(True)
     host = PlatformModule(Container(), authorizer)
 
-    result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=resource_id)))
+    result = asyncio.run(host.query(GetResource(access=supplied, resource_id=resource_id)))
     if not member:
         assert result.is_fail and result.failure.error.status == 404
         assert authorizer.requests == []

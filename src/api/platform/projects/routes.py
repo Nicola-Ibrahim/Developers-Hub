@@ -15,14 +15,15 @@ from api.core.security.request_identity import (
 )
 from api.identity.authentication.credentials import BrowserCredentials, require_cookie_session
 from api.platform.projects.memberships import router as memberships_router
-from api.platform.projects.schemas import ProjectView
+from api.platform.projects.schemas import ProjectUpdateBody, ProjectView
 from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.get_project.query import (
-    ReadProject,
+    GetProject,
 )
 from hub.application.projects.list_projects.query import (
-    ReadProjects,
+    ListProjects,
 )
+from hub.application.projects.update_project.command import UpdateProject
 from hub.application.shared.dto import AccessContext
 from hub.authorization import ALL_SCOPES
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
@@ -31,6 +32,27 @@ from identity.application.interfaces.dispatch import IdentityModule
 
 router = APIRouter()
 Bearer = Annotated[RequestIdentity, Depends(request_identity)]
+
+
+@router.put(
+    "/projects/{project_id}",
+    response_model=ProjectView,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["projects"],
+)
+@inject
+async def update_project(
+    project_id: UUID,
+    body: ProjectUpdateBody,
+    access: ProjectAccess,
+    module: FromDishka[PlatformModule],
+) -> ProjectView:
+    result = await module.execute(
+        UpdateProject(access=access, project_id=project_id, name=body.name)
+    )
+    return result.on_match(
+        lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
+    )
 
 
 @router.get(
@@ -43,7 +65,7 @@ Bearer = Annotated[RequestIdentity, Depends(request_identity)]
 async def project(
     project_id: UUID, access: ProjectAccess, module: FromDishka[PlatformModule]
 ) -> ProjectView:
-    message = ReadProject(access=access, project_id=project_id)
+    message = GetProject(access=access, project_id=project_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
@@ -90,7 +112,7 @@ async def projects(
                 token_principal.scopes,
             ),
         )
-    message = ReadProjects(user_id=user_id, accesses=accesses)
+    message = ListProjects(user_id=user_id, accesses=accesses)
     result = await module.query(message)
     return result.on_match(
         lambda rows: [ProjectView.model_validate(asdict(row)) for row in rows],

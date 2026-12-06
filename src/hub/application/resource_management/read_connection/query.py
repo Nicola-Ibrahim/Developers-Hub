@@ -17,7 +17,7 @@ class DatabaseConnection:
     instructions: str
 
 
-class ReadDatabaseConnection(BaseModel, Query[DatabaseConnection]):
+class GetDatabaseConnection(BaseModel, Query[DatabaseConnection]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     access: AccessContext | BrowserTargetAccess

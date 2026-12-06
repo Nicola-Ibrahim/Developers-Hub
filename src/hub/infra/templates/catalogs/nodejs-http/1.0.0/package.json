@@ -1,1 +1,0 @@
-{"name":"__APPLICATION_NAME__","version":"1.0.0","private":true,"type":"module","engines":{"node":"24.13.0"},"scripts":{"start":"node src/server.js","test":"node --test"}}

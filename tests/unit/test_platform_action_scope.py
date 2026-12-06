@@ -13,7 +13,7 @@ from backend import BackendContainer
 from backend_settings import BackendSettings
 from hub.application.interfaces.module import PlatformModule
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.resource_management.get_resource.query import ReadResource
+from hub.application.resource_management.get_resource.query import GetResource
 from hub.application.resource_management.read_models import ResourceDetails
 from hub.application.shared.dto import AccessContext
 from shared.authorization.interfaces import AuthorizationDecisionPort
@@ -160,7 +160,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
         try:
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
-                result = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
+                result = await host.query(GetResource(access=trusted, resource_id=uuid4()))
                 assert result.is_ok
                 return result.value
         finally:
@@ -197,8 +197,8 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
         try:
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
-                first = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
-                second = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
+                first = await host.query(GetResource(access=trusted, resource_id=uuid4()))
+                second = await host.query(GetResource(access=trusted, resource_id=uuid4()))
                 assert first.is_ok
                 assert second.is_ok
                 return first.value, second.value

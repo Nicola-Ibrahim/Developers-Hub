@@ -85,8 +85,6 @@ def test_packaged_stack():
                 "BACKEND_LOCAL_PROVIDER_ENABLED": "true",
                 "BACKEND_OPA_URL": "http://opa:8181",
                 "BACKEND_GITHUB_API_URL": "https://api.github.com",
-                "BACKEND_PREVIEW_TTL_SECONDS": "14400",
-                "BACKEND_APPROVED_LOCAL_IMAGES": "[]",
                 "API_TITLE": "DevOps Hub API",
                 "API_VERSION": "0.1.0",
                 "API_DESCRIPTION": "Packaged acceptance settings",
@@ -248,17 +246,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from dishka import Scope
 from backend import BackendContainer
-from hub.infra.project_registration import RegisterProjectCommandHandler
-from hub.application.project_access.bootstrap_first_admin.command import (
-    BootstrapFirstAdmin,
+from hub.infra.project_commands import CreateProjectCommandHandler
+from hub.application.projects.bootstrap_project_admin.command import (
+    BootstrapProjectAdmin,
 )
-from hub.application.project_access.bootstrap_first_admin.handler import (
-    BootstrapFirstAdminHandler,
+from hub.application.projects.bootstrap_project_admin.handler import (
+    BootstrapProjectAdminHandler,
 )
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
-from hub.application.projects.register_project.command import (
-    RegisterProjectCommand,
+from hub.application.projects.create_project.command import (
+    CreateProject,
 )
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
@@ -269,11 +267,10 @@ async def seed():
     try:
         async with container() as request_scope:
             async with request_scope(scope=Scope.ACTION) as action_scope:
-                registration = await action_scope.get(RegisterProjectCommandHandler)
+                registration = await action_scope.get(CreateProjectCommandHandler)
                 project = await registration.execute(
-                    RegisterProjectCommand(
+                    CreateProject(
                         name="demo", owning_team="platform",
-                        repository="example/demo", environments=("dev",)
                     )
                 )
             create_user = await request_scope.get(CreateUserHandler)
@@ -284,9 +281,9 @@ async def seed():
                 CreateUserCommand(user_name="demo", password=password)
             )
             async with request_scope(scope=Scope.ACTION) as action_scope:
-                bootstrap = await action_scope.get(BootstrapFirstAdminHandler)
+                bootstrap = await action_scope.get(BootstrapProjectAdminHandler)
                 await bootstrap.execute(
-                    BootstrapFirstAdmin(
+                    BootstrapProjectAdmin(
                         user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
                 )
                 )

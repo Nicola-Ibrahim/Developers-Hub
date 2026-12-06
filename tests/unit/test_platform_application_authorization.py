@@ -9,7 +9,7 @@ from hub.application.resource_management.catalog.catalog import (
 from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.resource_management.catalog.query import ListCatalog
 from hub.application.shared.dto import AccessContext
 
 
@@ -22,7 +22,7 @@ def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() ->
     )
 
     result = asyncio.run(
-        ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(ReadCatalog(access=access))
+        ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(ListCatalog(access=access))
     )
 
     assert result.project_id == access.project_id

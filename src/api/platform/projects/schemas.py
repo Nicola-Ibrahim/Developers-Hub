@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from api.core.schemas import Contract
 
@@ -20,6 +20,10 @@ class ProjectView(Contract):
     owning_team_name: str | None
     configured: bool
     environments: list[EnvironmentView]
+
+
+class ProjectUpdateBody(Contract):
+    name: str = Field(min_length=1, max_length=100)
 
 
 class MembershipBody(BaseModel):

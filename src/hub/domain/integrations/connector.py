@@ -13,9 +13,8 @@ class Connector:
     project_id: UUID
     provider: Provider
     external_account_id: str
-    credential_reference: str
     connected_by: UUID
 
     def __post_init__(self) -> None:
-        if not self.external_account_id.strip() or not self.credential_reference.strip():
-            raise DomainError("Connector account and credential reference are required.")
+        if not self.external_account_id.strip():
+            raise DomainError("Connector account identity is required.")

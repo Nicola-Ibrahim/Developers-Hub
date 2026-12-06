@@ -3,7 +3,14 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared.infra.persistence.base import Base, utc_now
@@ -11,13 +18,19 @@ from shared.infra.persistence.base import Base, utc_now
 
 class ConnectorRow(Base):
     __tablename__ = "platform_connectors"
-    __table_args__ = (CheckConstraint("provider IN ('github', 'gitlab')", name="provider"),)
+    __table_args__ = (
+        CheckConstraint("provider = 'github'", name="provider"),
+        UniqueConstraint(
+            "project_id", "provider", "external_account_id", name="uq_project_connector_account"
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     provider: Mapped[str] = mapped_column(String(20))
     external_account_id: Mapped[str] = mapped_column(String(255))
-    credential_reference: Mapped[str] = mapped_column(String(500))
+    access_token_ciphertext: Mapped[bytes] = mapped_column(LargeBinary())
+    credential_key_id: Mapped[str] = mapped_column(String(100))
     connected_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -31,7 +44,7 @@ class ConnectedRepositoryRow(Base):
             "provider_repository_id",
             name="uq_project_provider_repository",
         ),
-        CheckConstraint("provider IN ('github', 'gitlab')", name="provider"),
+        CheckConstraint("provider = 'github'", name="provider"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

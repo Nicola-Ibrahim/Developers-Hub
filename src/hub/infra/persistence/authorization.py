@@ -8,21 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.shared.dto import AccessContext
-from hub.infra.persistence.models.delivery import ApplicationRow
 from hub.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
 
 
 async def target_project_id(session: AsyncSession, message: object) -> UUID | None:
     """Resolve the target's project inside the action transaction."""
-    application_id = getattr(message, "application_id", None)
-    if isinstance(application_id, UUID):
-        return cast(
-            UUID | None,
-            await session.scalar(
-                select(ApplicationRow.project_id).where(ApplicationRow.id == application_id)
-            ),
-        )
     operation_id = getattr(message, "operation_id", None)
     if isinstance(operation_id, UUID):
         return cast(
@@ -49,22 +40,6 @@ async def trusted_ownership_facts(
     facts: AuthorizationRequest,
 ) -> AuthorizationRequest:
     """Read existence and owner facts using only the caller's locked project target."""
-    application_id = getattr(message, "application_id", None)
-    if isinstance(application_id, UUID):
-        row = await session.scalar(
-            select(ApplicationRow)
-            .where(
-                ApplicationRow.id == application_id,
-                ApplicationRow.project_id == access.project_id,
-            )
-            .with_for_update()
-        )
-        return replace(
-            facts,
-            owner_id=row.owner_id if row is not None else None,
-            target_exists=row is not None,
-        )
-
     operation_id = getattr(message, "operation_id", None)
     if isinstance(operation_id, UUID):
         result = await session.execute(

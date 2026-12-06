@@ -3,7 +3,7 @@ package devops.identity
 test_profile_owner_allowed if {
 	allow with input as {
 		"subject": {"id": "user-a"},
-		"action": "identity.application.profile.read_profile.query.ProfileQuery",
+		"action": "identity.profile.get",
 		"resource": {"kind": "profile", "owner_id": "user-a"},
 	}
 }
@@ -11,7 +11,7 @@ test_profile_owner_allowed if {
 test_profile_other_owner_denied if {
 	not allow with input as {
 		"subject": {"id": "user-a"},
-		"action": "identity.application.profile.read_profile.query.ProfileQuery",
+		"action": "identity.profile.get",
 		"resource": {"kind": "profile", "owner_id": "user-b"},
 	}
 }
@@ -19,7 +19,7 @@ test_profile_other_owner_denied if {
 test_session_owner_allowed if {
 	allow with input as {
 		"subject": {"id": "user-a"},
-		"action": "identity.application.sessions.list_sessions.query.ListSessionsQuery",
+		"action": "identity.sessions.list",
 		"resource": {"kind": "session", "owner_id": "user-a"},
 	}
 }
@@ -27,7 +27,7 @@ test_session_owner_allowed if {
 test_session_other_owner_denied if {
 	not allow with input as {
 		"subject": {"id": "user-a"},
-		"action": "identity.application.sessions.list_sessions.query.ListSessionsQuery",
+		"action": "identity.sessions.list",
 		"resource": {"kind": "session", "owner_id": "user-b"},
 	}
 }
@@ -35,7 +35,7 @@ test_session_other_owner_denied if {
 test_token_other_owner_denied if {
 	not allow with input as {
 		"subject": {"id": "user-a"},
-		"action": "identity.application.api_tokens.rotate_personal_token.command.RotatePersonalTokenCommand",
+		"action": "identity.tokens.rotate",
 		"resource": {"kind": "token", "owner_id": "user-b"},
 	}
 }
@@ -43,7 +43,7 @@ test_token_other_owner_denied if {
 test_missing_subject_denied if {
 	not allow with input as {
 		"subject": {"id": null},
-		"action": "identity.application.sessions.list_sessions.query.ListSessionsQuery",
+		"action": "identity.sessions.list",
 		"resource": {"kind": "session", "owner_id": null},
 	}
 }
@@ -51,7 +51,7 @@ test_missing_subject_denied if {
 test_select_current_membership_allowed if {
 	allow with input as {
 		"subject": {"id": "user-a", "project_id": "project-a", "role": "developer"},
-		"action": "identity.application.sessions.select_active_project.command.SelectActiveProjectCommand",
+		"action": "identity.projects.select_active",
 		"resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"},
 	}
 }
@@ -59,7 +59,7 @@ test_select_current_membership_allowed if {
 test_select_other_membership_denied if {
 	not allow with input as {
 		"subject": {"id": "user-a", "project_id": "project-a", "role": "developer"},
-		"action": "identity.application.sessions.select_active_project.command.SelectActiveProjectCommand",
+		"action": "identity.projects.select_active",
 		"resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-b"},
 	}
 }

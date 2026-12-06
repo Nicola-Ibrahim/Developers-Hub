@@ -13,7 +13,7 @@ from api.app import create_app
 from api.settings.config import APISettings
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.resource_management.catalog.query import ListCatalog
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.authorization.dispatch import operation_id
@@ -201,7 +201,6 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
                 container=container,
             )
         ) as client:
-            assert client.get("/api/v1/templates").status_code == 200
             headers = login(client, name, project_id)
             assert calls == []
             profile = client.patch(
@@ -211,7 +210,7 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
             assert profile.status_code == catalog.status_code == expected
             assert [request.action for request in calls] == [
                 operation_id(UpdateProfileCommand),
-                operation_id(ReadCatalog),
+                operation_id(ListCatalog),
             ]
             assert all(request.subject_id == user_id for request in calls)
     finally:

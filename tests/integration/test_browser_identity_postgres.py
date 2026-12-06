@@ -18,8 +18,8 @@ from hub.infra.persistence.models.project_access import (
     ProjectRow,
 )
 from hub.infra.persistence.repositories.project_access import (
-    SQLAlchemyProjectAccessRepository,
     SQLAlchemyProjectAccessRules,
+    SQLAlchemyProjectMembershipRepository,
 )
 from identity.application.accounts.complete_password_setup.command import (
     CompletePasswordSetupCommand,
@@ -72,7 +72,7 @@ def _identity_repositories(session):
 def _project_access_repository(session):
     rules = SQLAlchemyProjectAccessRules(session)
     _, activity = identity_repositories_for_session(session, rules)
-    return SQLAlchemyProjectAccessRepository(
+    return SQLAlchemyProjectMembershipRepository(
         session=session,
         rules=rules,
         user_row=InternalUserRow,
@@ -114,7 +114,7 @@ def test_deactivation_and_role_change_cannot_remove_both_admins(postgres_engine)
     assert results.count(None) == 1, results
     assert all(
         result is None
-        or isinstance(result, (SessionAuthenticationRejected, IdentityValidationError))
+        or isinstance(result, SessionAuthenticationRejected | IdentityValidationError)
         for result in results
     ), results
     with Session(postgres_engine) as session:

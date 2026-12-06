@@ -20,13 +20,11 @@ TEST_SETTINGS = {
     "BACKEND_LOCAL_PROVIDER_ENABLED": "false",
     "BACKEND_OPA_URL": "http://opa:8181",
     "BACKEND_GITHUB_API_URL": "https://api.github.com",
-    "BACKEND_PREVIEW_TTL_SECONDS": "14400",
-    "BACKEND_APPROVED_LOCAL_IMAGES": "[]",
     "API_TITLE": "DevOps Hub API",
     "API_VERSION": "0.1.0",
     "API_DESCRIPTION": (
-        "Developer platform API for identity, projects, approved resources, application templates, "
-        "and durable delivery workflows."
+        "Developer platform API for identity, projects, connected GitHub repositories, "
+        "external delivery status, and durable resources."
     ),
     "API_OPENAPI_URL": "/openapi.json",
     "API_DOCS_URL": "/docs",

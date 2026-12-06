@@ -17,10 +17,10 @@ from api.identity.authentication.credentials import (
 )
 from api.platform.projects.schemas import MembershipBody, ProjectMemberView
 from hub.application.interfaces.module import PlatformModule
-from hub.application.project_access.list_project_members.query import (
+from hub.application.projects.list_project_members.query import (
     ListProjectMembers,
 )
-from hub.application.project_access.manage_project_membership.command import (
+from hub.application.projects.manage_project_membership.command import (
     ManageProjectMembership,
 )
 from hub.application.shared.dto import AccessContext

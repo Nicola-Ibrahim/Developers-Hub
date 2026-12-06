@@ -20,8 +20,8 @@ from api.app import create_app
 from api.core.errors import APIError
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from hub.application.projects.register_project.command import (
-    RegisterProjectCommand,
+from hub.application.projects.create_project.command import (
+    CreateProject,
 )
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
@@ -31,7 +31,7 @@ from hub.infra.persistence.models.resources import Resource
 from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRules,
 )
-from hub.infra.project_registration import RegisterProjectCommandHandler
+from hub.infra.project_commands import CreateProjectCommandHandler
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_api_token.handler import RevokeApiTokenHandler
@@ -125,16 +125,15 @@ async def issue_with_container(
         await container.close()
 
 
-async def register_project_with_container(database: AsyncEngine, config, project):
+async def create_project_with_container(database: AsyncEngine, config, project):
     container = BackendContainer(*config, engine=database).combined()
     try:
         async with container() as scope:
-            handler = await scope.get(RegisterProjectCommandHandler)
+            handler = await scope.get(CreateProjectCommandHandler)
             return await handler.execute(
-                RegisterProjectCommand(
+                CreateProject(
                     name=project,
                     owning_team="test-team",
-                    repository="example/repo",
                     environments=("dev",),
                 )
             )
@@ -142,10 +141,10 @@ async def register_project_with_container(database: AsyncEngine, config, project
         await container.close()
 
 
-def register_project(sync_engine, project, config=None):
+def create_project(sync_engine, project, config=None):
     database = async_engine_for(sync_engine)
     try:
-        return asyncio.run(register_project_with_container(database, config or settings(), project))
+        return asyncio.run(create_project_with_container(database, config or settings(), project))
     finally:
         asyncio.run(database.dispose())
 
@@ -191,7 +190,7 @@ def prepare_token_membership(sync_engine, user, project):
 def issue(sync_engine, user="developer", project="project", **kwargs):
     database = async_engine_for(sync_engine)
     try:
-        asyncio.run(register_project_with_container(database, settings(), project))
+        asyncio.run(create_project_with_container(database, settings(), project))
         credentials = prepare_token_membership(sync_engine, user, project)
         token_id, secret = asyncio.run(
             issue_with_container(database, settings(), *credentials, **kwargs)
@@ -294,7 +293,7 @@ def test_failed_commit_rolls_back_new_token(postgres_engine):
         raise RuntimeError("simulated commit failure")
 
     database = async_engine_for(postgres_engine)
-    asyncio.run(register_project_with_container(database, settings(), "new"))
+    asyncio.run(create_project_with_container(database, settings(), "new"))
     credentials = prepare_token_membership(postgres_engine, "new", "new")
     event.listen(database.sync_engine, "commit", fail_commit)
     try:
@@ -445,7 +444,7 @@ def test_disabled_account_cannot_receive_token_for_current_membership(postgres_e
         session.get(
             InternalUserRow, session.get(ApiAccessTokenRow, token_id).user_id
         ).active = False
-    register_project(postgres_engine, "second")
+    create_project(postgres_engine, "second")
     with pytest.raises(APIError) as rejected:
         issue(postgres_engine, project="second")
     assert rejected.value.status == 401
@@ -460,7 +459,7 @@ def test_disabled_account_cannot_receive_token_for_current_membership(postgres_e
 def test_token_issuance_does_not_create_missing_account_or_membership(
     postgres_engine, account_exists
 ):
-    project_id = register_project(postgres_engine, "existing-project").project_id
+    project_id = create_project(postgres_engine, "existing-project").project_id
     user_id = uuid4()
     session_token, csrf_token = f"session-{uuid4()}", f"csrf-{uuid4()}"
     hasher = PepperedTokenHasher(PEPPER)

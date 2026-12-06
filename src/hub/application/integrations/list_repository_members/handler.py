@@ -1,0 +1,13 @@
+from hub.application.integrations.list_repository_members.query import ListRepositoryMembers
+from hub.application.interfaces.integrations import IntegrationRepository, RepositoryMember
+from shared.mediator import QueryHandler
+
+
+class ListRepositoryMembersHandler(QueryHandler[ListRepositoryMembers]):
+    def __init__(self, repository: IntegrationRepository) -> None:
+        self.repository = repository
+
+    async def execute(self, query: ListRepositoryMembers) -> tuple[RepositoryMember, ...]:
+        return await self.repository.list_repository_members(
+            project_id=query.access.project_id, repository_id=query.repository_id
+        )

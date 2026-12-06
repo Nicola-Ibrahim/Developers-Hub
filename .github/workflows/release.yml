@@ -149,8 +149,7 @@ jobs:
             .services.opa.build.target == "opa" and
             ([.services[].environment // {} | to_entries[] | select(.key | IN(
               "DATABASE_URL", "POSTGRES_PASSWORD", "BACKEND_TOKEN_PEPPER",
-              "BACKEND_RESOURCE_KEY", "BACKEND_GITHUB_TOKEN",
-              "BACKEND_GITHUB_WEBHOOK_SECRET", "API_METRICS_TOKEN"
+              "BACKEND_RESOURCE_KEY", "API_METRICS_TOKEN"
             )) | select(.value != null)] | length == 0) and
             ([.services[] | .volumes[]? | select(.type == "bind" or .target == "/var/run/docker.sock")] | length == 0)
           ' "$RUNNER_TEMP/compose-candidate.json" >/dev/null
@@ -171,8 +170,6 @@ jobs:
           BACKEND_LOCAL_PROVIDER_ENABLED: "false"
           BACKEND_OPA_URL: http://opa:8181
           BACKEND_GITHUB_API_URL: https://api.github.com
-          BACKEND_PREVIEW_TTL_SECONDS: "14400"
-          BACKEND_APPROVED_LOCAL_IMAGES: "[]"
           API_TITLE: DevOps Hub API
           API_VERSION: 0.1.0
           API_DESCRIPTION: Release candidate settings

@@ -13,7 +13,7 @@ from uuid import UUID
 from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.application.interfaces.project_access import ProjectAccessRepository
+from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.domain.errors import DomainError
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
@@ -136,7 +136,7 @@ class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
         )
 
 
-class SQLAlchemyProjectAccessRepository(ProjectAccessRepository):
+class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
     def __init__(
         self,
         session: AsyncSession,
@@ -205,7 +205,7 @@ class SQLAlchemyProjectAccessRepository(ProjectAccessRepository):
         )
         return project is not None
 
-    async def bootstrap_first_project_admin(
+    async def bootstrap_project_admin(
         self, *, user_id: UUID, project_id: UUID, now: datetime
     ) -> None:
         project = await self._session.scalar(

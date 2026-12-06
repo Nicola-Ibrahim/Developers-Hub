@@ -34,16 +34,16 @@ from hub.application.resource_management.delete_database.command import (
     DeleteDatabase,
 )
 from hub.application.resource_management.get_resource.query import (
-    ReadResource,
+    GetResource,
 )
 from hub.application.resource_management.list_resources.query import (
-    ReadResources,
+    ListResources,
 )
 from hub.application.resource_management.read_activity.query import (
-    ReadResourceActivity,
+    ListResourceActivity,
 )
 from hub.application.resource_management.read_connection.query import (
-    ReadDatabaseConnection,
+    GetDatabaseConnection,
 )
 from hub.application.resource_management.renew_lease.command import (
     RenewDatabase,
@@ -119,7 +119,7 @@ async def resources(
     status: ResourceStatus | None = None,
 ) -> ResourcePage:
     after = decode_cursor(cursor, UUID)
-    message = ReadResources(
+    message = ListResources(
         access=access,
         project_id=project_id,
         after=after[0] if after else None,
@@ -146,7 +146,7 @@ async def resources(
 async def resource(
     resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> ResourceView:
-    message = ReadResource(access=access, resource_id=resource_id)
+    message = GetResource(access=access, resource_id=resource_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
@@ -226,7 +226,7 @@ async def delete_resource(
 async def connection(
     resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> ConnectionView:
-    message = ReadDatabaseConnection(access=access, resource_id=resource_id)
+    message = GetDatabaseConnection(access=access, resource_id=resource_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
@@ -252,7 +252,7 @@ async def activity(
 ) -> ActivityPage:
     if since is not None and until is not None and since > until:
         raise APIError(422, "invalid_time_range", "since must be at or before until")
-    message = ReadResourceActivity(
+    message = ListResourceActivity(
         access=access,
         project_id=project_id,
         limit=limit,

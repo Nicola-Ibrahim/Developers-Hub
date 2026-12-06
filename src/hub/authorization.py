@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from hub.application.projects.list_projects.query import ReadProjects
+from hub.application.projects.list_projects.query import ListProjects
 from hub.application.shared.dto import AccessContext
 from shared.authorization.models import AuthorizationRequest
 
@@ -24,15 +24,17 @@ def authorization_facts(
     """Build the existing subject/resource envelope from authenticated facts."""
     if access is None:
         access = getattr(message, "access", None)
-    if access is None and isinstance(message, ReadProjects) and message.accesses:
+    if access is None and isinstance(message, ListProjects) and message.accesses:
         access = message.accesses[0]
 
     cls_module = type(message).__module__
-    kind = (
-        "applications"
-        if ".applications." in cls_module or ".software_delivery." in cls_module
+    kind = getattr(message, "authorization_resource", None) or (
+        "integrations"
+        if ".integrations." in cls_module
+        else "delivery"
+        if ".delivery." in cls_module
         else "projects"
-        if ".projects." in cls_module or ".project_access." in cls_module
+        if ".projects." in cls_module
         else "resources"
     )
     if project_id is None:
@@ -46,7 +48,7 @@ def authorization_facts(
     resource_id = next(
         (
             getattr(message, field)
-            for field in ("application_id", "resource_id", "operation_id", "project_id")
+            for field in ("repository_id", "resource_id", "operation_id", "project_id")
             if isinstance(getattr(message, field, None), UUID)
         ),
         None,

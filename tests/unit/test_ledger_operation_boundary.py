@@ -92,9 +92,7 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
         events.append("membership")
         return {} if outcome == "membership_revoked" else {project: "developer"}
 
-    monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation", current_roles
-    )
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", current_roles)
 
     class Requester:
         async def execute(self, message):

@@ -1,19 +1,20 @@
 # Developers-Hub
 
-Developers-Hub is a self-service internal developer platform and backend engineering project. It provides identity and access management, durable resource provisioning, and application delivery through a Python modular monolith.
+Developers-Hub is a project-centric internal developer platform. It provides identity and access management, project and repository authorization, provider connectors, and durable infrastructure resources through a Python modular monolith.
 
 **Stack:** Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy · Dishka · Docker · Open Policy Agent
 
 ## Capabilities
 
 - **Identity:** accounts, browser sessions, API tokens, project roles, and authorization.
-- **Platform:** project membership, temporary PostgreSQL resources, leases, operations, and application delivery.
-- **Durable execution:** workers claim jobs from PostgreSQL, perform external effects outside database transactions, and persist outcomes for retries and recovery.
-- **Starter applications:** versioned FastAPI, Node.js, and ASP.NET Core templates, with optional GitHub integration.
+- **Projects:** project metadata, environments, administrator invariants, and project membership.
+- **Integrations:** project-owned GitHub connectors, multiple connected repositories, and per-repository editor/viewer access.
+- **Delivery:** workflow runs and deployment status are read from GitHub Actions and GitHub Deployments; CI/CD execution remains with the provider.
+- **Resource management:** temporary PostgreSQL resources, quotas, leases, operations, transactional outbox, and durable workers.
 
 ## Architecture
 
-Identity and Platform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate worker processes execute long-running resource and delivery operations.
+Identity and Platform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate workers execute durable resource provisioning operations.
 
 ![Developers-Hub system context](docs/c4/system-context.svg)
 
@@ -78,16 +79,17 @@ Redis data volumes.
 FastAPI, the Taskiq worker, and the single Taskiq scheduler are separate Compose
 services that use the same backend image. The developer CLI starts the whole
 platform through Doppler. The API receives database, backend and HTTP settings; the
-worker receives the backend and broker settings needed for durable task
-execution; the scheduler receives only shared broker settings. The webhook signing secret and authorized
-repository owner are API-only. The GitHub token is worker-only. The API and
+worker receives the backend and broker settings needed for durable resource
+execution; the scheduler receives only shared broker settings. GitHub credentials
+are encrypted on their project connector and used for provider requests. The API and
 scheduler receive no Docker socket access. Redis persists its stream data on a
 named volume. Compose uses its default project network because these services
 need to communicate and no separate trust boundary is defined.
 
 Resource provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an
-installation ID and the resource encryption key. The application Docker adapter
-also uses an operator-approved image allowlist.
+installation ID and the resource encryption key. GitHub connector storage uses
+the optional `BACKEND_PROVIDER_CREDENTIAL_KEY` and key ID, supplied to the API
+only; connectors remain disabled until these are configured.
 
 Pydantic settings validate process values supplied by Doppler. Compose forwards
 each setting only to the services that need it and contains no application

@@ -7,7 +7,7 @@ from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
-class ReadProject(BaseModel, Query[ProjectDetails]):
+class GetProject(BaseModel, Query[ProjectDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     access: AccessContext

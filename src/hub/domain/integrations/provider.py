@@ -5,4 +5,3 @@ from enum import StrEnum
 
 class Provider(StrEnum):
     GITHUB = "github"
-    GITLAB = "gitlab"

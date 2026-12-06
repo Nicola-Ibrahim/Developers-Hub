@@ -1,0 +1,1 @@
+"""ConnectRepository use case."""

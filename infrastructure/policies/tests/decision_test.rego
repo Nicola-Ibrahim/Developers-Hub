@@ -21,7 +21,7 @@ test_policy_revision if {
 test_target_not_found_reason if {
 	result := decision with input as {
 		"subject": {"id": "u1", "role": "developer", "project_id": "p1", "scopes": ["resources:read"]},
-		"action": "hub.application.resource_management.get_resource.query.ReadResource",
+		"action": "resources.get",
 		"resource": {"kind": "resources", "project_id": "p1", "exists": false},
 	}
 	result.allow == false
@@ -31,7 +31,7 @@ test_target_not_found_reason if {
 test_owner_denial_reason if {
 	result := decision with input as {
 		"subject": {"id": "u1", "role": "developer", "project_id": "p1", "scopes": ["resources:write"]},
-		"action": "hub.application.resource_management.renew_lease.command.RenewDatabase",
+		"action": "resources.lease.renew",
 		"resource": {"kind": "resources", "project_id": "p1", "owner_id": "u2", "exists": true},
 	}
 	result.allow == false

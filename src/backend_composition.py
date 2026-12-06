@@ -3,10 +3,10 @@
 from dishka import AnyOf, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.interfaces.project_access import ProjectAccessRepository
+from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.infra.persistence.repositories.project_access import (
-    SQLAlchemyProjectAccessRepository,
     SQLAlchemyProjectAccessRules,
+    SQLAlchemyProjectMembershipRepository,
 )
 from identity.application.interfaces.identity_transactions import IdentityTransaction
 from identity.application.interfaces.token_operations import ApiTokenTransaction
@@ -29,14 +29,14 @@ class IdentityPlatformIntegrationProvider(Provider):
     ) -> AnyOf[SQLAlchemyProjectAccessRules, IdentityProjectAccess]:
         return SQLAlchemyProjectAccessRules(session)
 
-    @provide(scope=Scope.ACTION, provides=ProjectAccessRepository)
+    @provide(scope=Scope.ACTION, provides=ProjectMembershipRepository)
     def project_access_repository(
         self,
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
-    ) -> SQLAlchemyProjectAccessRepository:
+    ) -> SQLAlchemyProjectMembershipRepository:
         _, activity = identity_repositories_for_session(session, rules)
-        return SQLAlchemyProjectAccessRepository(
+        return SQLAlchemyProjectMembershipRepository(
             session=session,
             rules=rules,
             user_row=InternalUserRow,

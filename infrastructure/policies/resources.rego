@@ -5,15 +5,15 @@ default ownership_denied := false
 default target_not_found := false
 
 read_actions := {
-	"hub.application.resource_management.list_resources.query.ReadResources",
-	"hub.application.resource_management.get_resource.query.ReadResource",
-	"hub.application.resource_management.get_operation.query.ReadOperation",
-	"hub.application.resource_management.read_activity.query.ReadResourceActivity",
+	"resources.list",
+	"resources.get",
+	"resources.operations.get",
+	"resources.activity.list",
 }
 
 target_read_actions := {
-	"hub.application.resource_management.get_resource.query.ReadResource",
-	"hub.application.resource_management.get_operation.query.ReadOperation",
+	"resources.get",
+	"resources.operations.get",
 }
 
 allow if {
@@ -33,14 +33,14 @@ allow if {
 }
 
 allow if {
-	input.action == "hub.application.resource_management.catalog.query.ReadCatalog"
+	input.action == "resources.catalog.list"
 	role_allowed
 	"catalog:read" in input.subject.scopes
 	project_matches
 }
 
 allow if {
-	input.action == "hub.application.resource_management.read_connection.query.ReadDatabaseConnection"
+	input.action == "resources.database.connection.get"
 	role_allowed
 	"connections:read" in input.subject.scopes
 	project_matches
@@ -49,7 +49,7 @@ allow if {
 }
 
 creation_actions := {
-	"hub.application.resource_management.submit_database_request.command.RequestTemporaryDatabase",
+	"resources.database.request",
 }
 
 allow if {
@@ -60,8 +60,8 @@ allow if {
 }
 
 owned_write_actions := {
-	"hub.application.resource_management.renew_lease.command.RenewDatabase",
-	"hub.application.resource_management.delete_database.command.DeleteDatabase",
+	"resources.lease.renew",
+	"resources.database.delete",
 }
 
 allow if {
@@ -83,9 +83,9 @@ owner_allowed if { input.resource.owner_id == input.subject.id }
 owner_allowed if { input.subject.role == "admin" }
 
 targeted_actions := target_read_actions | {
-	"hub.application.resource_management.read_connection.query.ReadDatabaseConnection",
-	"hub.application.resource_management.renew_lease.command.RenewDatabase",
-	"hub.application.resource_management.delete_database.command.DeleteDatabase",
+	"resources.database.connection.get",
+	"resources.lease.renew",
+	"resources.database.delete",
 }
 
 target_not_found if {
@@ -98,21 +98,21 @@ target_not_found if {
 
 target_not_found if {
 	input.action in {
-		"hub.application.resource_management.read_connection.query.ReadDatabaseConnection",
-		"hub.application.resource_management.renew_lease.command.RenewDatabase",
-		"hub.application.resource_management.delete_database.command.DeleteDatabase",
+		"resources.database.connection.get",
+		"resources.lease.renew",
+		"resources.database.delete",
 	}
 	role_allowed
 	input.subject.project_id == input.resource.project_id
 	input.resource.exists == false
-	input.action == "hub.application.resource_management.read_connection.query.ReadDatabaseConnection"
+	input.action == "resources.database.connection.get"
 	"connections:read" in input.subject.scopes
 }
 
 target_not_found if {
 	input.action in {
-		"hub.application.resource_management.renew_lease.command.RenewDatabase",
-		"hub.application.resource_management.delete_database.command.DeleteDatabase",
+		"resources.lease.renew",
+		"resources.database.delete",
 	}
 	role_allowed
 	input.subject.project_id == input.resource.project_id
@@ -122,16 +122,16 @@ target_not_found if {
 
 ownership_denied if {
 	input.action in {
-		"hub.application.resource_management.read_connection.query.ReadDatabaseConnection",
-		"hub.application.resource_management.renew_lease.command.RenewDatabase",
-		"hub.application.resource_management.delete_database.command.DeleteDatabase",
+		"resources.database.connection.get",
+		"resources.lease.renew",
+		"resources.database.delete",
 	}
 	role_allowed
 	project_matches
 	input.resource.exists == true
 	input.resource.owner_id != input.subject.id
 	input.subject.role != "admin"
-	input.action == "hub.application.resource_management.read_connection.query.ReadDatabaseConnection"
+	input.action == "resources.database.connection.get"
 	"connections:read" in input.subject.scopes
 }
 

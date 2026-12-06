@@ -6,20 +6,20 @@ from hub.application.interfaces.resources import (
 )
 from hub.application.resource_management.read_connection.query import (
     DatabaseConnection,
-    ReadDatabaseConnection,
+    GetDatabaseConnection,
 )
 from hub.application.shared.dto import require_resolved_access
 from hub.application.shared.errors import PlatformRequestError
 from shared.mediator import QueryHandler
 
 
-class GetDatabaseConnectionQueryHandler(QueryHandler[ReadDatabaseConnection]):
+class GetDatabaseConnectionQueryHandler(QueryHandler[GetDatabaseConnection]):
     def __init__(
         self, repository: ResourceRepository, cipher: ResourceCredentialCipher | None
     ) -> None:
         self.repository, self.cipher = repository, cipher
 
-    async def execute(self, query: ReadDatabaseConnection) -> DatabaseConnection:
+    async def execute(self, query: GetDatabaseConnection) -> DatabaseConnection:
         access = require_resolved_access(query.access)
         if self.cipher is None:
             raise PlatformRequestError(

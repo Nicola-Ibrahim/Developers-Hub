@@ -199,9 +199,7 @@ def test_logout_dispatch_resolves_from_fresh_action_scope() -> None:
     assert resolutions.count((SqlAlchemyUnitOfWork, None)) == 2
     assert resolutions.count((LogoutHandler, None)) == 2
     assert len(authorization_calls) == 2
-    assert authorization_calls[0].action == (
-        "identity.application.authentication.logout.command.LogoutCommand"
-    )
+    assert authorization_calls[0].action == "identity.sessions.logout"
     assert events == ["commit", "commit"]
 
 
@@ -283,9 +281,7 @@ def test_dispatch_denies_before_handler_and_evaluates_policy_once(unavailable: b
         result.failure.error, AuthorizationUnavailable if unavailable else AuthorizationDenied
     )
     assert len(policy_calls) == 1
-    assert policy_calls[0].action == (
-        "identity.application.authentication.logout.command.LogoutCommand"
-    )
+    assert policy_calls[0].action == "identity.sessions.logout"
     assert handler_calls == []
 
 

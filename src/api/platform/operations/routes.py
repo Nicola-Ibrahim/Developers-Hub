@@ -20,7 +20,7 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
 from hub.application.resource_management.get_operation.query import (
-    ReadOperation,
+    GetOperation,
 )
 from identity.application.interfaces.dispatch import IdentityModule
 
@@ -41,7 +41,7 @@ _TERMINAL_OPERATION_STATUSES = {"succeeded", "failed", "cancelled"}
 async def operation(
     operation_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> OperationView:
-    message = ReadOperation(access=access, operation_id=operation_id)
+    message = GetOperation(access=access, operation_id=operation_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: OperationView.model_validate(asdict(value)), raise_application_error

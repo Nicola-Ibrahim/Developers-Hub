@@ -18,10 +18,7 @@ from hub.application.interfaces.resources import (
 )
 from hub.domain.resource_management.lease import LeasePolicy
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
-from hub.infra.persistence.models.project import (
-    PlatformProjectRow,
-    ProjectEnvironmentRow,
-)
+from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (
     Operation,
@@ -78,20 +75,15 @@ def seed_resource(engine, *, status="pending", expires_in=3600, action="provisio
         session.add_all(
             [
                 InternalUserRow(id=user_id, name=f"worker-user-{user_id}"),
-                ProjectRow(id=project_id, name=f"worker-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    name=f"worker-project-{project_id}",
+                    owning_team_id=team_id,
+                    owning_team_name="platform",
+                    configured=True,
+                ),
                 TeamRow(id=team_id, name=f"worker-team-{team_id}"),
             ]
-        )
-        session.flush()
-        session.add(
-            PlatformProjectRow(
-                project_id=project_id,
-                name=f"worker-project-{project_id}",
-                owning_team_id=team_id,
-                owning_team_name="platform",
-                repository="org/worker-test",
-                configured=True,
-            )
         )
         session.flush()
         session.add(ProjectEnvironmentRow(id=environment_id, project_id=project_id, name="test"))

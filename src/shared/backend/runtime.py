@@ -5,7 +5,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend_settings import BackendSettings
-from hub.infra.worker_provider import ApplicationWorkerProvider
+from hub.infra.worker_provider import ResourceWorkerProvider
 from shared.backend.composition import make_backend_container
 from shared.db.providers import ExternalDatabase
 from shared.db.settings import DatabaseSettings
@@ -41,7 +41,7 @@ class WorkerBackendRuntime:
                 database_config,
                 ExternalDatabase(engine),
                 host_providers=(
-                    ApplicationWorkerProvider(),
+                    ResourceWorkerProvider(),
                     TaskiqProvider(),
                     TaskiqRuntimeProvider(),
                 ),

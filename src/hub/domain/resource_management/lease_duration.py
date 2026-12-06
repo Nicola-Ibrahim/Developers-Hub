@@ -1,4 +1,4 @@
-"""Bounded lease duration accepted by resource and preview workflows."""
+"""Bounded lease duration accepted by temporary resource workflows."""
 
 from dataclasses import dataclass
 
