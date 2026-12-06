@@ -126,8 +126,10 @@ def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatc
     monkeypatch.setenv("API_TITLE", "Internal Developer Platform")
     monkeypatch.setenv("API_VERSION", "2.3.0")
     monkeypatch.setenv("API_OPENAPI_URL", "/schema.json")
-    monkeypatch.setenv("API_ALLOWED_ORIGINS", "https://dashboard.example,https://preview.example")
-    monkeypatch.setenv("API_TRUSTED_HOSTS", "testserver,api.example")
+    monkeypatch.setenv(
+        "API_ALLOWED_ORIGINS", '["https://dashboard.example","https://preview.example"]'
+    )
+    monkeypatch.setenv("API_TRUSTED_HOSTS", '["testserver","api.example"]')
     get_api_settings.cache_clear()
     try:
         loaded = get_api_settings()
@@ -170,8 +172,29 @@ def test_api_settings_reject_wildcard_credentials_origin():
         APISettings(allowed_origins="*")
 
 
-def test_database_settings_accept_runtime_environment_and_cloud_database_alias(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://platform:private@db.example/platform")
+def test_optional_empty_environment_secrets_disable_integrations(monkeypatch):
+    monkeypatch.setenv("BACKEND_RESOURCE_KEY", "")
+    monkeypatch.setenv("BACKEND_GITHUB_TOKEN", "")
+    monkeypatch.setenv("BACKEND_GITHUB_WEBHOOK_SECRET", "")
+    monkeypatch.setenv("API_METRICS_TOKEN", "")
+
+    backend_settings = BackendSettings(token_pepper="required-test-pepper-" * 2)
+    api_settings = APISettings()
+
+    assert backend_settings.resource_key is None
+    assert backend_settings.github_token is None
+    assert backend_settings.github_webhook_secret is None
+    assert api_settings.metrics_token is None
+
+
+def test_required_empty_token_pepper_environment_still_fails(monkeypatch):
+    monkeypatch.setenv("BACKEND_TOKEN_PEPPER", "")
+    with pytest.raises(ValidationError):
+        BackendSettings()
+
+
+def test_database_settings_read_runtime_environment(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://platform:private@db.example/platform")
     monkeypatch.setenv("BACKEND_TOKEN_PEPPER", "runtime-secret-pepper-value-123456")
     monkeypatch.setenv("DATABASE_POOL_SIZE", "12")
 
@@ -186,17 +209,11 @@ def test_database_settings_accept_runtime_environment_and_cloud_database_alias(m
     assert "runtime-secret" not in repr(backend_settings)
 
 
-def test_database_settings_accept_vault_rendered_secret_file(monkeypatch, tmp_path):
-    secret_file = tmp_path / "database-url"
-    secret_file.write_text("postgresql+psycopg://platform:private@db.example/platform\n")
+def test_database_settings_require_database_url_from_environment(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("DATABASE_URL_FILE", str(secret_file))
 
-    assert (
+    with pytest.raises(ValidationError):
         DatabaseSettings()
-        .database_url.get_secret_value()
-        .startswith("postgresql+psycopg://platform:private@db.example/platform")
-    )
 
 
 @pytest.mark.parametrize("header", [None, "Bearer short", "Basic not-a-token"])

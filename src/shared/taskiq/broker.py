@@ -5,7 +5,7 @@ from taskiq_redis import ListRedisScheduleSource, RedisStreamBroker
 
 from shared.taskiq.settings import TaskiqSettings
 
-settings = TaskiqSettings()
+settings = TaskiqSettings()  # type: ignore[call-arg]
 retry_schedule_source = ListRedisScheduleSource(
     url=settings.redis_url.get_secret_value(),
 )

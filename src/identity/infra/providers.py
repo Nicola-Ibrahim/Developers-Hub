@@ -18,7 +18,6 @@ from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer, SessionTokenVerifier
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.infra.module import IDENTITY_HANDLER_REGISTRY, IDENTITY_REQUEST_MESSAGES

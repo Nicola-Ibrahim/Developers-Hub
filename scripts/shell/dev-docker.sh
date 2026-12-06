@@ -9,12 +9,12 @@ docker_start() {
     fail 'up accepts only --api-only' 2
     return $?
   fi
+  require_doppler_ready || return 1
   require_local_docker || return 1
-  python3 "${REPO_ROOT}/scripts/helpers/local_database.py" --root "$REPO_ROOT" || return 1
   local_compose build api opa || { fail 'Could not build local Compose images.'; return 1; }
   if ! local_compose up -d --wait postgres; then
     local_compose stop postgres >/dev/null 2>&1 || true
-    fail 'PostgreSQL did not accept the credentials in .env. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'
+    fail 'PostgreSQL rejected the configured credentials. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'
     return 1
   fi
   if [[ "$api_only" == true ]]; then
@@ -39,14 +39,14 @@ docker_cli() {
     up) docker_start "$@" ;;
     down)
       [[ $# -eq 0 ]] || { fail 'down takes no options' 2; return $?; }
-      require_local_docker && local_compose down --remove-orphans || { fail 'Compose shutdown failed.'; return 1; } ;;
+      require_doppler_ready && require_local_docker && local_compose down --remove-orphans || { fail 'Compose shutdown failed.'; return 1; } ;;
     status)
       [[ $# -eq 0 ]] || { fail 'status takes no options' 2; return $?; }
-      require_local_docker && local_compose ps || { fail 'Could not read Compose status.'; return 1; } ;;
+      require_doppler_ready && require_local_docker && local_compose ps || { fail 'Could not read Compose status.'; return 1; } ;;
     logs)
       [[ $# -eq 1 ]] || { fail 'logs requires exactly one allowlisted service' 2; return $?; }
       case "$1" in api|migrate|opa|postgres|redis|task-worker|task-scheduler) ;; *) fail "service is not allowlisted: $1" 2; return $? ;; esac
-      require_local_docker && local_compose logs --follow "$1" || { fail 'Could not read service logs.'; return 1; } ;;
+      require_doppler_ready && require_local_docker && local_compose logs --follow "$1" || { fail 'Could not read service logs.'; return 1; } ;;
   esac
 }
 

@@ -13,7 +13,7 @@ from shared.taskiq.settings import TaskiqSettings
 class TaskiqRuntimeProvider(Provider):
     @provide(scope=Scope.APP)
     def settings(self) -> TaskiqSettings:
-        return TaskiqSettings()
+        return TaskiqSettings()  # type: ignore[call-arg]
 
     @provide(scope=Scope.APP)
     def outbox_publisher(self) -> TaskiqOutboxPublisher:

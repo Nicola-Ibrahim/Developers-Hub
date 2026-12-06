@@ -15,7 +15,7 @@ class DeveloperCommandTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ("scripts/helpers", "scripts/shell", "bin"):
+        for name in ("scripts/shell", "bin"):
             (self.root / name).mkdir(parents=True)
         shutil.copy(SOURCE / "dev.sh", self.root / "scripts/dev.sh")
         shutil.copy(SOURCE.parent / "compose.yaml", self.root / "compose.yaml")
@@ -42,6 +42,28 @@ class DeveloperCommandTests(unittest.TestCase):
             "exit 0\n"
         )
         mock.chmod(0o755)
+        doppler = self.root / "bin/doppler"
+        doppler.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$DOPPLER_TEST_LOG"\n'
+            'if [ "$1" = configure ]; then\n'
+            '  [ "${DOPPLER_TEST_AUTH:-0}" = 0 ] || exit "$DOPPLER_TEST_AUTH"\n'
+            '  case "$3" in\n'
+            '    token) printf "mock-token\\n" ;;\n'
+            '    project) printf "%s\\n" "${DOPPLER_TEST_PROJECT:-developers-hub}" ;;\n'
+            '    config) printf "%s\\n" "${DOPPLER_TEST_CONFIG:-dev}" ;;\n'
+            '  esac\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [ "$1" = me ]; then exit "${DOPPLER_TEST_AUTH:-0}"; fi\n'
+            'if [ "$1" = run ]; then\n'
+            '  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+            '  [ "$#" -gt 0 ] && shift\n'
+            '  exec "$@"\n'
+            'fi\n'
+            'if [ "$1" = login ]; then exit "${DOPPLER_TEST_LOGIN:-0}"; fi\n'
+            "exit 0\n"
+        )
+        doppler.chmod(0o755)
         for name in ("uv", "npm", "python3"):
             command = self.root / "bin" / name
             if name == "python3":
@@ -62,6 +84,7 @@ class DeveloperCommandTests(unittest.TestCase):
             PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"],
             DOCKER_TEST_LOG=str(self.log),
             COMMAND_TEST_LOG=str(self.command_log),
+            DOPPLER_TEST_LOG=str(self.root / "doppler.calls"),
             DOCKER_HOST="unix:///tmp/mock-docker.sock",
             DOCKER_CONTEXT="",
         )
@@ -95,6 +118,12 @@ class DeveloperCommandTests(unittest.TestCase):
             )
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".env").exists())
+
+    def test_wrong_doppler_project_is_rejected_before_compose(self):
+        result = self.run_command("up", DOPPLER_TEST_PROJECT="another-project")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must use Doppler project `developers-hub`", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_up_and_down_run_full_platform_and_preserve_volumes(self):
         result = self.run_command("up")
@@ -197,7 +226,7 @@ class DeveloperCommandTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("alembic history --verbose", self.log.read_text())
-        self.assertNotIn("fastapi dev", self.command_log.read_text())
+        self.assertFalse(self.command_log.exists())
 
     def test_integrated_database_quit_exits_dev_but_back_returns(self):
         for data in ("2\nq\n", "2\n8\nq\n"):
@@ -243,7 +272,7 @@ class DeveloperCommandTests(unittest.TestCase):
             + str(self.root)
             + " --project-name devops-hub up -d --wait --remove-orphans",
             self.log.read_text(),
-            self.command_log.read_text() + result.stderr,
+            (self.command_log.read_text() if self.command_log.exists() else "") + result.stderr,
         )
         self.assertIn(" build api opa", self.log.read_text())
         self.assertNotIn("profile", result.stderr.lower())

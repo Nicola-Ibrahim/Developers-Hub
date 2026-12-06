@@ -35,16 +35,14 @@ db_validate_args() {
   return 0
 }
 
-db_validate_local() {
-  python3 "${SCRIPT_DIR}/helpers/local_database.py" --root "$REPO_ROOT"
-}
-
 db_compose_alembic() {
+  require_doppler_ready || return $?
   require_local_docker || return $?
   local_compose run --rm --no-deps --pull never migrate alembic "$@"
 }
 
 db_psql() {
+  require_doppler_ready || return $?
   require_local_docker || return $?
   local exec_args=(exec --user postgres)
   [[ -t 0 ]] || exec_args+=(-T)
@@ -63,7 +61,6 @@ db_run_action() {
     fi
     [[ "${MENU_QUIT:-0}" != 1 ]] || return 0
   fi
-  db_validate_local || return $?
   if [[ "$ACTION" == psql ]]; then
     db_psql
     return $?

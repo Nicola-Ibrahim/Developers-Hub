@@ -34,7 +34,7 @@ class WorkerBackendRuntime:
 
             from shared.taskiq.provider import TaskiqRuntimeProvider
 
-            settings = backend_settings or WorkerBackendSettings()
+            settings = backend_settings or WorkerBackendSettings()  # type: ignore[call-arg]
             database_config = database_settings or DatabaseSettings()  # type: ignore[call-arg]
             self.container = make_backend_container(
                 settings,

@@ -39,6 +39,46 @@ jobs:
     env:
       PLATFORM_TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/devops_hub_test
       PLATFORM_TEST_DOCKER_URL: unix:///var/run/docker.sock
+      BACKEND_ENVIRONMENT: test
+      BACKEND_TOKEN_PEPPER: ci-test-backend-token-pepper-at-least-32-characters
+      BACKEND_RESOURCE_KEY_ID: test
+      BACKEND_DOCKER_URL: unix:///var/run/docker.sock
+      BACKEND_POSTGRES_IMAGE: postgres:16
+      BACKEND_ADVERTISED_HOST: 127.0.0.1
+      BACKEND_LOCAL_PROVIDER_ENABLED: "false"
+      BACKEND_OPA_URL: http://opa:8181
+      BACKEND_GITHUB_API_URL: https://api.github.com
+      BACKEND_PREVIEW_TTL_SECONDS: "14400"
+      BACKEND_APPROVED_LOCAL_IMAGES: "[]"
+      API_TITLE: DevOps Hub API
+      API_VERSION: 0.1.0
+      API_DESCRIPTION: CI application settings
+      API_OPENAPI_URL: /openapi.json
+      API_DOCS_URL: /docs
+      API_REDOC_URL: /redoc
+      API_ALLOWED_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000"]'
+      API_TRUSTED_HOSTS: "[]"
+      API_COOKIE_SECURE: "true"
+      DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/devops_hub_test
+      DATABASE_CONNECT_TIMEOUT: "3"
+      DATABASE_POOL_SIZE: "5"
+      DATABASE_MAX_OVERFLOW: "5"
+      DATABASE_POOL_TIMEOUT: "30"
+      DATABASE_POOL_RECYCLE_SECONDS: "1800"
+      TASKIQ_REDIS_URL: redis://redis:6379/0
+      TASKIQ_QUEUE_NAME: devops-hub:tasks
+      TASKIQ_CONSUMER_GROUP: devops-hub-workers
+      TASKIQ_MAX_CONNECTIONS: "20"
+      TASKIQ_STREAM_MAX_LENGTH: "100000"
+      TASKIQ_IDLE_TIMEOUT_MS: "3600000"
+      TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS: "30"
+      TASKIQ_OUTBOX_BATCH_SIZE: "100"
+      TASKIQ_OUTBOX_LEASE_SECONDS: "60"
+      TASKIQ_OUTBOX_RETRY_DELAY_SECONDS: "5"
+      TASKIQ_RECOVERY_REARM_SECONDS: "300"
+      TASKIQ_RETRY_COUNT: "5"
+      TASKIQ_RETRY_DELAY_SECONDS: "5"
+      TASKIQ_RETRY_MAX_DELAY_SECONDS: "120"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +89,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
+      - uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
+        with:
+          version: v5.8.1
       - name: Lint, type check and format
         run: |
           uv run --frozen ruff check src migrations tests
@@ -135,14 +178,6 @@ jobs:
           POSTGRES_USER: platform
           POSTGRES_PASSWORD: ci-test-password
           DATABASE_URL: postgresql+psycopg://platform:ci-test-password@postgres:5432/platform
-          BACKEND_ENVIRONMENT: local
-          BACKEND_TOKEN_PEPPER: ci-test-token-pepper-at-least-32-characters
-          BACKEND_INSTALLATION_ID: 00000000-0000-0000-0000-000000000001
-          BACKEND_RESOURCE_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-          BACKEND_RESOURCE_KEY_ID: ci
-          BACKEND_GITHUB_TOKEN: ""
-          BACKEND_GITHUB_WEBHOOK_SECRET: ""
-          API_METRICS_TOKEN: ""
-          BACKEND_OPA_URL: http://opa:8181
-          API_COOKIE_SECURE: "false"
-        run: bash scripts/smoke_stack.sh
+          API_ALLOWED_ORIGINS: '["http://127.0.0.1:8000"]'
+        run: |
+          bash scripts/smoke_stack.sh

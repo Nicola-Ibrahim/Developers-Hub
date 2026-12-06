@@ -8,102 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HELPER = ROOT / "scripts" / "helpers" / "local_database.py"
 ENTRYPOINT = ROOT / "scripts" / "db.sh"
-
-
-class LocalDatabaseHelperTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        (self.root / ".env").write_text("", encoding="utf-8")
-
-    def tearDown(self) -> None:
-        self.temp.cleanup()
-
-    def run_helper(self, content: str = "", env: dict[str, str] | None = None):
-        (self.root / ".env").write_text(content, encoding="utf-8")
-        merged = {
-            key: value
-            for key, value in os.environ.items()
-            if key in ("PATH", "SYSTEMROOT", "TMPDIR")
-        }
-        merged.update(env or {})
-        return subprocess.run(
-            ["python3", str(HELPER), "--root", str(self.root)],
-            text=True,
-            capture_output=True,
-            env=merged,
-            check=False,
-        )
-
-    def test_valid_compose_url_matches_postgres_credentials_without_echo(self) -> None:
-        url = "postgresql+psycopg://tester:synthetic@postgres:5432/app"
-        result = self.run_helper(
-            "POSTGRES_USER=tester\nPOSTGRES_PASSWORD=synthetic\nPOSTGRES_DB=app\n"
-            f"DATABASE_URL={url}\n"
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(url, result.stdout + result.stderr)
-        self.assertEqual(result.stdout, "")
-
-    def test_process_environment_overrides_compose_file(self) -> None:
-        result = self.run_helper(
-            "POSTGRES_USER=file-user\nPOSTGRES_PASSWORD=file-password\nPOSTGRES_DB=file-db\n"
-            "DATABASE_URL=postgresql+psycopg://file-user:file-password@postgres:5432/file-db\n",
-            env={
-                "POSTGRES_USER": "system-user",
-                "POSTGRES_PASSWORD": "system-password",
-                "POSTGRES_DB": "system-db",
-                "DATABASE_URL": "postgresql+psycopg://system-user:system-password@postgres:5432/system-db",
-            },
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_rejects_mismatched_credentials_without_echoing_them(self) -> None:
-        result = self.run_helper(
-            "POSTGRES_USER=platform\nPOSTGRES_PASSWORD=expected-secret\nPOSTGRES_DB=platform\n"
-            "DATABASE_URL=postgresql+psycopg://platform:other-secret@postgres:5432/platform\n"
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("must match POSTGRES_PASSWORD", result.stderr)
-        self.assertNotIn("expected-secret", result.stderr)
-        self.assertNotIn("other-secret", result.stderr)
-
-    def test_rejects_file_interpolation_and_non_compose_urls(self) -> None:
-        invalid = (
-            "DATABASE_URL=${DATABASE_URL}\n",
-            "DATABASE_URL_FILE=/run/secrets/db\n",
-            "DATABASE_URL=postgresql+psycopg://u:p@localhost:5432/db\n",
-            "DATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db?host=remote\n",
-        )
-        for content in invalid:
-            with self.subTest(content=content):
-                result = self.run_helper(content)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("postgresql+psycopg://", result.stderr)
-
-    def test_rejects_libpq_redirects_and_non_local_environment(self) -> None:
-        url = "postgresql+psycopg://u:p@postgres:5432/db"
-        valid = f"POSTGRES_PASSWORD=p\nDATABASE_URL={url}\n"
-        for content in (
-            valid + "PGSERVICE=remote\n",
-            valid + "BACKEND_ENVIRONMENT=production\n",
-        ):
-            result = self.run_helper(content)
-            self.assertNotEqual(result.returncode, 0)
-
-    def test_process_database_url_file_and_case_conflicts_are_refused(self) -> None:
-        file_path = self.root / "url"
-        file_path.write_text("postgresql+psycopg://u:p@postgres:5432/db")
-        result = self.run_helper(
-            "POSTGRES_PASSWORD=p\nDATABASE_URL=postgresql+psycopg://u:p@postgres:5432/db\n",
-            env={"DATABASE_URL_FILE": str(file_path)},
-        )
-        self.assertNotEqual(result.returncode, 0)
-        result = self.run_helper(env={"database_url": "postgresql+psycopg://u:p@remote.invalid/db"})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("remote.invalid", result.stderr)
 
 
 class DatabaseCommandTests(unittest.TestCase):
@@ -111,16 +16,9 @@ class DatabaseCommandTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
         self.root.mkdir(parents=True)
-        (self.root / "scripts/helpers").mkdir(parents=True)
         shutil.copytree(ROOT / "scripts/shell", self.root / "scripts/shell")
         shutil.copy(ENTRYPOINT, self.root / "scripts/db.sh")
-        shutil.copy(HELPER, self.root / "scripts/helpers/local_database.py")
         self.entrypoint = self.root / "scripts/db.sh"
-        (self.root / ".env").write_text(
-            "BACKEND_ENVIRONMENT=local\nPOSTGRES_USER=fake\nPOSTGRES_PASSWORD=synthetic\n"
-            "POSTGRES_DB=local\n"
-            "DATABASE_URL=postgresql+psycopg://fake:synthetic@postgres:5432/local\n"
-        )
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()
         self.log = self.bin / "commands.log"
@@ -134,6 +32,29 @@ class DatabaseCommandTests(unittest.TestCase):
                 encoding="utf-8",
             )
             command.chmod(0o755)
+        doppler = self.bin / "doppler"
+        doppler.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = configure ]; then\n'
+            '  [ "${DOPPLER_TEST_AUTH:-0}" = 0 ] || exit "$DOPPLER_TEST_AUTH"\n'
+            '  case "$3" in\n'
+            '    token) printf "mock-token\\n" ;;\n'
+            '    project) printf "developers-hub\\n" ;;\n'
+            '    config) printf "dev\\n" ;;\n'
+            '  esac\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [ "$1" = me ]; then exit "${DOPPLER_TEST_AUTH:-0}"; fi\n'
+            'if [ "$1" = run ]; then\n'
+            '  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+            '  [ "$#" -gt 0 ] && shift\n'
+            '  exec "$@"\n'
+            'fi\n'
+            'if [ "$1" = login ]; then exit "${DOPPLER_TEST_LOGIN:-0}"; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        doppler.chmod(0o755)
         self.env = {
             key: value
             for key, value in os.environ.items()
@@ -143,6 +64,7 @@ class DatabaseCommandTests(unittest.TestCase):
             {
                 "PATH": f"{self.bin}:{self.env['PATH']}",
                 "DB_TEST_LOG": str(self.log),
+                "DOPPLER_TEST_AUTH": "0",
                 "DOCKER_HOST": "unix:///var/run/docker.sock",
             }
         )

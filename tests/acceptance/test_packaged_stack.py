@@ -66,55 +66,74 @@ def test_packaged_stack():
         login_password = secrets.token_hex(24)
         (path / "password").write_text(login_password)
         (path / "password").chmod(0o600)
-        backend_env = path / ".env"
         docker_socket_gid = str(Path(docker_url.removeprefix("unix://")).stat().st_gid)
-        backend_env.write_text(
-            "\n".join(
-                [
-                    "POSTGRES_DB=platform",
-                    "POSTGRES_USER=platform",
-                    "POSTGRES_PASSWORD=" + password,
-                    "DATABASE_URL=" + values["platform_database_url"],
-                    "BACKEND_TOKEN_PEPPER=" + values["platform_token_pepper"],
-                    "BACKEND_ENVIRONMENT=local",
-                    "BACKEND_INSTALLATION_ID=" + installation,
-                    "BACKEND_RESOURCE_KEY=" + values["platform_resource_encryption_key"],
-                    "BACKEND_RESOURCE_KEY_ID=acceptance",
-                    "BACKEND_GITHUB_TOKEN=",
-                    "BACKEND_GITHUB_WEBHOOK_SECRET=",
-                    "BACKEND_OPA_URL=http://opa:8181",
-                    "BACKEND_LOCAL_PROVIDER_ENABLED=true",
-                    "BACKEND_DOCKER_URL=unix:///var/run/docker.sock",
-                    "BACKEND_POSTGRES_IMAGE=postgres:16",
-                    "BACKEND_ADVERTISED_HOST=127.0.0.1",
-                    "DOCKER_SOCKET_PATH=" + docker_url.removeprefix("unix://"),
-                    "DOCKER_SOCKET_GID=" + docker_socket_gid,
-                    "API_IMAGE=devops-hub-api:local",
-                    "OPA_IMAGE=devops-hub-opa:local",
-                    "POSTGRES_IMAGE=postgres:16.6",
-                    "REDIS_IMAGE=redis:7.4-alpine",
-                    "API_PORT=8000",
-                    "TASKIQ_REDIS_MAX_MEMORY=256mb",
-                    "API_METRICS_TOKEN=" + values["platform_metrics_token"],
-                    "TASKIQ_REDIS_URL=redis://redis:6379/0",
-                    "API_COOKIE_SECURE=false",
-                    "API_ALLOWED_ORIGINS=http://127.0.0.1:8000",
-                ]
-            )
-            + "\n"
-        )
-        backend_env.chmod(0o600)
         env = acceptance_environment(docker_url)
+        env.update(
+            {
+                "POSTGRES_DB": "platform",
+                "POSTGRES_USER": "platform",
+                "POSTGRES_PASSWORD": password,
+                "DATABASE_URL": values["platform_database_url"],
+                "BACKEND_ENVIRONMENT": "local",
+                "BACKEND_TOKEN_PEPPER": values["platform_token_pepper"],
+                "BACKEND_INSTALLATION_ID": installation,
+                "BACKEND_RESOURCE_KEY": values["platform_resource_encryption_key"],
+                "BACKEND_RESOURCE_KEY_ID": "acceptance",
+                "BACKEND_DOCKER_URL": "unix:///var/run/docker.sock",
+                "BACKEND_POSTGRES_IMAGE": "postgres:16",
+                "BACKEND_ADVERTISED_HOST": "127.0.0.1",
+                "BACKEND_LOCAL_PROVIDER_ENABLED": "true",
+                "BACKEND_OPA_URL": "http://opa:8181",
+                "BACKEND_GITHUB_API_URL": "https://api.github.com",
+                "BACKEND_PREVIEW_TTL_SECONDS": "14400",
+                "BACKEND_APPROVED_LOCAL_IMAGES": "[]",
+                "API_TITLE": "DevOps Hub API",
+                "API_VERSION": "0.1.0",
+                "API_DESCRIPTION": "Packaged acceptance settings",
+                "API_OPENAPI_URL": "/openapi.json",
+                "API_DOCS_URL": "/docs",
+                "API_REDOC_URL": "/redoc",
+                "API_COOKIE_SECURE": "false",
+                "API_ALLOWED_ORIGINS": '["http://127.0.0.1:8000"]',
+                "API_TRUSTED_HOSTS": "[]",
+                "API_METRICS_TOKEN": values["platform_metrics_token"],
+                "DATABASE_CONNECT_TIMEOUT": "3",
+                "DATABASE_POOL_SIZE": "5",
+                "DATABASE_MAX_OVERFLOW": "5",
+                "DATABASE_POOL_TIMEOUT": "30",
+                "DATABASE_POOL_RECYCLE_SECONDS": "1800",
+                "TASKIQ_REDIS_URL": "redis://redis:6379/0",
+                "TASKIQ_QUEUE_NAME": "devops-hub:tasks",
+                "TASKIQ_CONSUMER_GROUP": "devops-hub-workers",
+                "TASKIQ_MAX_CONNECTIONS": "20",
+                "TASKIQ_STREAM_MAX_LENGTH": "100000",
+                "TASKIQ_IDLE_TIMEOUT_MS": "3600000",
+                "TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS": "30",
+                "TASKIQ_OUTBOX_BATCH_SIZE": "100",
+                "TASKIQ_OUTBOX_LEASE_SECONDS": "60",
+                "TASKIQ_OUTBOX_RETRY_DELAY_SECONDS": "5",
+                "TASKIQ_RECOVERY_REARM_SECONDS": "300",
+                "TASKIQ_RETRY_COUNT": "5",
+                "TASKIQ_RETRY_DELAY_SECONDS": "5",
+                "TASKIQ_RETRY_MAX_DELAY_SECONDS": "120",
+                "API_PORT": "8000",
+                "API_IMAGE": "devops-hub-api:local",
+                "OPA_IMAGE": "devops-hub-opa:local",
+                "POSTGRES_IMAGE": "postgres:16.6",
+                "REDIS_IMAGE": "redis:7.4-alpine",
+                "TASKIQ_REDIS_MAX_MEMORY": "256mb",
+            }
+        )
         docker_cli = ["docker", "--host", docker_url]
         env["DOCKER_SOCKET_GID"] = docker_socket_gid
         rendered = subprocess.run(
             [
                 *docker_cli,
                 "compose",
-                "--env-file",
-                str(backend_env),
                 "-p",
                 project,
+                "--project-directory",
+                str(path),
                 "-f",
                 str(root / "compose.yaml"),
                 "config",
@@ -143,16 +162,6 @@ def test_packaged_stack():
             }
         ]
         model["services"]["task-worker"]["group_add"] = [docker_socket_gid]
-        model["services"]["task-worker"]["environment"]["BACKEND_TOKEN_PEPPER_FILE"] = (
-            "/run/secrets/backend_token_pepper"
-        )
-        model["services"]["task-worker"]["secrets"].append(
-            next(
-                secret
-                for secret in model["services"]["api"]["secrets"]
-                if secret["source"] == "backend_token_pepper"
-            )
-        )
         assert model["services"]["task-worker"]["group_add"] == [docker_socket_gid]
         for name, service in model["services"].items():
             service.pop("build", None)
@@ -169,6 +178,8 @@ def test_packaged_stack():
             "compose",
             "-p",
             project,
+            "--project-directory",
+            str(path),
             "-f",
             str(override),
         ]

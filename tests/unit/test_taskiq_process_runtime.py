@@ -30,6 +30,50 @@ def _isolated_environment() -> dict[str, str]:
         if key in os.environ
     }
     environment["DATABASE_URL"] = DATABASE_URL
+    environment.update(
+        {
+            "BACKEND_ENVIRONMENT": "test",
+            "BACKEND_RESOURCE_KEY_ID": "test",
+            "BACKEND_DOCKER_URL": "unix:///var/run/docker.sock",
+            "BACKEND_POSTGRES_IMAGE": "postgres:16",
+            "BACKEND_ADVERTISED_HOST": "127.0.0.1",
+            "BACKEND_LOCAL_PROVIDER_ENABLED": "false",
+            "BACKEND_OPA_URL": "http://opa:8181",
+            "BACKEND_GITHUB_API_URL": "https://api.github.com",
+            "BACKEND_PREVIEW_TTL_SECONDS": "14400",
+            "BACKEND_APPROVED_LOCAL_IMAGES": "[]",
+            "DATABASE_CONNECT_TIMEOUT": "3",
+            "DATABASE_POOL_SIZE": "5",
+            "DATABASE_MAX_OVERFLOW": "5",
+            "DATABASE_POOL_TIMEOUT": "30",
+            "DATABASE_POOL_RECYCLE_SECONDS": "1800",
+            "API_TITLE": "DevOps Hub API",
+            "API_VERSION": "0.1.0",
+            "API_DESCRIPTION": (
+                "Developer platform API for identity, projects, approved resources, "
+                "application templates, and durable delivery workflows."
+            ),
+            "API_OPENAPI_URL": "/openapi.json",
+            "API_DOCS_URL": "/docs",
+            "API_REDOC_URL": "/redoc",
+            "API_ALLOWED_ORIGINS": '["http://localhost:3000","http://127.0.0.1:3000"]',
+            "API_TRUSTED_HOSTS": "[]",
+            "API_COOKIE_SECURE": "true",
+            "TASKIQ_QUEUE_NAME": "devops-hub:tasks",
+            "TASKIQ_CONSUMER_GROUP": "devops-hub-workers",
+            "TASKIQ_MAX_CONNECTIONS": "20",
+            "TASKIQ_STREAM_MAX_LENGTH": "100000",
+            "TASKIQ_IDLE_TIMEOUT_MS": "3600000",
+            "TASKIQ_RECLAIM_LOCK_TIMEOUT_SECONDS": "30",
+            "TASKIQ_OUTBOX_BATCH_SIZE": "100",
+            "TASKIQ_OUTBOX_LEASE_SECONDS": "60",
+            "TASKIQ_OUTBOX_RETRY_DELAY_SECONDS": "5",
+            "TASKIQ_RECOVERY_REARM_SECONDS": "300",
+            "TASKIQ_RETRY_COUNT": "5",
+            "TASKIQ_RETRY_DELAY_SECONDS": "5",
+            "TASKIQ_RETRY_MAX_DELAY_SECONDS": "120",
+        }
+    )
     environment["TASKIQ_REDIS_URL"] = "redis://127.0.0.1:6379/15"
     # Deliberately omit BACKEND_TOKEN_PEPPER: the worker does not need API credentials.
     environment.pop("BACKEND_TOKEN_PEPPER", None)

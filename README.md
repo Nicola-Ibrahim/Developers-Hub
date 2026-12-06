@@ -23,16 +23,21 @@ The frontend is an external system that consumes the API. Its source and deploym
 
 ## Run the Docker workspace
 
-Requires Docker Engine or Docker Desktop, Docker Compose 2.34+, Bash, and
-Python 3. Copy `.env.example` to `.env` for Compose settings and credentials.
-Keep optional secret entries in `.env` even when unused; leave their values
-blank to disable GitHub integration or API metrics authentication. Compose
-requires environment-backed secret names to be defined before it starts services.
+Requires Docker Engine or Docker Desktop, Docker Compose v5.8.1, Bash, Python 3,
+and the Doppler CLI. Log in with `doppler login` and configure the project once
+with `doppler setup --config dev`. The developer CLI selects the `dev` config
+and disables Compose `.env` loading for every operation. Pydantic reads
+Doppler-injected process values directly. Optional integration credentials can
+be omitted or left empty to disable those integrations.
 Start the interactive developer menu from the repository root:
 
 ```sh
 scripts/dev.sh
 ```
+
+The first interactive Docker or database action starts the Doppler login flow
+if the CLI has no authenticated token. Noninteractive commands stop and ask
+you to run `doppler login` explicitly.
 
 The home menu routes directly to **Docker management** or **Database
 management**. Docker management builds and starts the platform, reports
@@ -50,11 +55,11 @@ scripts/db.sh upgrade --yes
 ```
 
 All application, database, and migration processes run in Docker. There is no
-host-native FastAPI or Alembic startup path. The equivalent standard Compose
-startup is:
+host-native FastAPI or Alembic startup path. Build and start from the source
+checkout with:
 
 ```sh
-docker compose up --detach --wait --build
+doppler run -- docker compose up -d --wait --build
 ```
 
 PostgreSQL and Redis data live in Compose-managed volumes. Alembic completes
@@ -71,8 +76,8 @@ Redis data volumes.
 ## Services and configuration
 
 FastAPI, the Taskiq worker, and the single Taskiq scheduler are separate Compose
-services that use the same backend image. A regular `docker compose up` starts
-the whole platform. The API receives database, backend and HTTP settings; the
+services that use the same backend image. The developer CLI starts the whole
+platform through Doppler. The API receives database, backend and HTTP settings; the
 worker receives the backend and broker settings needed for durable task
 execution; the scheduler receives only shared broker settings. The webhook signing secret and authorized
 repository owner are API-only. The GitHub token is worker-only. The API and
@@ -84,13 +89,19 @@ Resource provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an
 installation ID and the resource encryption key. The application Docker adapter
 also uses an operator-approved image allowlist.
 
-Runtime defaults live in Pydantic settings. Non-sensitive values can be set in
-`.env` or the invoking environment, and credentials are mounted as service-scoped
-Compose secrets. The backend image runs as UID/GID 10001, and Compose grants its
-secret files to that identity. The release workflow publishes `compose.yaml`
-alone because OCI artifacts cannot contain bind mounts. Its worker runs without
-host Docker access; Docker-backed provider effects require a host-specific
-Compose configuration supplied by the operator.
+Pydantic settings validate process values supplied by Doppler. Compose forwards
+each setting only to the services that need it and contains no application
+values. Database credentials, backend settings,
+API settings, and Taskiq settings are provided explicitly; optional integration
+credentials can be empty. The backend image runs as UID/GID 10001. The single Compose file
+contains local build targets and is also published to OCI; OCI consumers use
+the pinned image digests with `--no-build`. The published stack has no source
+bind mounts or Docker socket access. Docker-backed provider effects require
+host-specific configuration supplied by the operator.
+
+Doppler credentials are passed as container environment variables, so users
+with Docker daemon access can inspect them. Restrict Doppler and Docker access
+to trusted developers.
 
 Run checks with:
 
@@ -106,29 +117,31 @@ Integration tests may require a disposable PostgreSQL database or Docker dependi
 ## Published stack
 
 After a version is released, consumers can start it from an empty directory
-with Docker Compose 2.34+, Python 3, and curl. Set `version` to an available
-release tag and authenticate to GHCR first if the packages are private.
+with Docker Compose v5.8.1. Set `version` to an available release tag and
+authenticate to GHCR first if the packages are private. Doppler must provide
+`POSTGRES_PASSWORD`, `DATABASE_URL`,
+and `BACKEND_TOKEN_PEPPER`. Use the same username, password, and database in
+`DATABASE_URL` that you provide to PostgreSQL.
 
 ```sh
 version=v1.0.0
 project=devops-hub
-curl --fail --silent --show-error --location \
-  "https://raw.githubusercontent.com/Nicola-Ibrahim/Devops-Hub/${version}/.env.example" \
-  --output .env.example
-cp .env.example .env
-# Fill required values, or inject them through the environment/secret provider.
-docker compose --env-file .env --project-name "$project" \
+doppler run -- docker compose --project-name "$project" \
+  --project-directory "$PWD" \
   -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" \
   up --detach --wait --pull always --no-build --yes
 ```
 
-The versioned Compose OCI artifact references immutable image digests and
-loads values from your local `.env` and the invoking environment. Keep the
-file private and retain matching database credentials for the project volume. On a
+The versioned Compose OCI artifact references immutable image digests. Doppler
+injects values into Compose at runtime. Keep the same database credentials for
+the project volume. On a
 machine with an existing checkout stack, stop it first to free port 8000
 and choose a distinct project name for a separate database. Use the same
 Compose arguments with `down` to stop the stack and preserve its data.
 See [Docker's Compose OCI guide](https://docs.docker.com/compose/how-tos/oci-artifact/).
+GitHub Actions secrets are available only inside workflows that explicitly map
+them; they are not included in the OCI artifact. A consumer workflow must map
+its secrets to runtime variables when starting the stack.
 
 ## Releases
 
@@ -146,9 +159,10 @@ are in place.
 The tag workflow reuses CI validation against the tagged commit, builds each
 AMD64 and ARM64 API and OPA image once, and scans their immutable digests. It
 publishes a candidate Compose OCI artifact, starts it from an empty working
-directory using only registry content, then promotes the verified image
-digests to the release version and publishes the final artifact. Publishing is
-separate from deployment; AWS mirroring is currently disabled.
+directory without backend source using only registry content, then promotes
+the verified image digests and copies the exact tested Compose artifact to the
+release tag. Publishing is separate from deployment; AWS mirroring is currently
+disabled.
 
 ## Repository map
 

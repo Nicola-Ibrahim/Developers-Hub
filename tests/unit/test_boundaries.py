@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -473,6 +474,9 @@ def test_initial_migration_is_explicit_snapshot():
     assert "registered_metadata" not in initial
 
     outbox = migration_paths["47e65e985b56_add_transactional_outbox.py"]
-    assert "revision: str = '47e65e985b56'" in outbox
-    assert "down_revision: str | Sequence[str] | None = 'c240d991a1c6'" in outbox
-    assert "op.create_table('outbox_messages'" in outbox
+    assert re.search(r"revision: str = ['\"]47e65e985b56['\"]", outbox)
+    assert re.search(
+        r"down_revision: str \| Sequence\[str\] \| None = ['\"]c240d991a1c6['\"]",
+        outbox,
+    )
+    assert re.search(r"op.create_table\(\s*['\"]outbox_messages['\"]", outbox)
