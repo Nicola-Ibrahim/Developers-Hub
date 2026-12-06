@@ -11,7 +11,10 @@ from test_foundation_postgres import async_engine_for, dispatch_browser
 
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
+from hub.infra.persistence.models.project_access import (
+    ProjectMembershipRow,
+    ProjectRow,
+)
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand

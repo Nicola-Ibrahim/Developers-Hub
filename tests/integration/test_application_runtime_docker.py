@@ -16,32 +16,36 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from devops_platform.application.interfaces.resources import (
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     ProvisioningJob,
 )
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
 )
-from devops_platform.infra.persistence.application_bindings import (
+from hub.infra.persistence.application_bindings import (
     SQLAlchemyApplicationDatabaseBindings,
 )
-from devops_platform.infra.persistence.models.delivery import ApplicationRow
-from devops_platform.infra.persistence.models.project import (
+from hub.infra.persistence.models.delivery import ApplicationRow
+from hub.infra.persistence.models.project import (
+    PlatformProjectRow,
     ProjectEnvironmentRow,
-    ProjectRegistrationRow,
 )
-from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from devops_platform.infra.persistence.models.resources import (
+from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.infra.persistence.models.resources import (
     Resource,
     ResourceSecret,
 )
-from devops_platform.infra.provisioning.adapters.application_runtime import (
+from hub.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
-from devops_platform.infra.provisioning.adapters.docker_application import DockerApplicationAdapter
-from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
-from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
+from hub.infra.provisioning.adapters.docker_application import (
+    DockerApplicationAdapter,
+)
+from hub.infra.provisioning.adapters.docker_postgres import (
+    DockerPostgresProvider,
+)
+from hub.infra.security.credentials import FernetResourceCredentialCipher
 from identity.infra.persistence.models.user import InternalUserRow
 
 pytestmark = pytest.mark.postgres
@@ -78,7 +82,7 @@ def test_owned_application_reads_private_database_file_and_runtime_cleanup_leave
         )
         session.flush()
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name=project_name,
                 owning_team_id=team_id,

@@ -16,12 +16,14 @@ from api.identity.authentication.credentials import (
     require_cookie_session,
 )
 from api.platform.projects.schemas import MembershipBody, ProjectMemberView
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.project_access.list_project_members.query import ListProjectMembers
-from devops_platform.application.project_access.manage_project_membership.command import (
+from hub.application.interfaces.module import PlatformModule
+from hub.application.project_access.list_project_members.query import (
+    ListProjectMembers,
+)
+from hub.application.project_access.manage_project_membership.command import (
     ManageProjectMembership,
 )
-from devops_platform.application.shared.dto import AccessContext
+from hub.application.shared.dto import AccessContext
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.domain.session_errors import SessionAuthenticationRejected
@@ -90,7 +92,7 @@ async def list_project_members(
     project_id: UUID,
     response: Response,
     access: Annotated[AccessContext, Depends(member_access)],
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> list[ProjectMemberView]:
     response.headers["Cache-Control"] = "no-store"
     result = await module.query(ListProjectMembers(access=access, project_id=project_id))
@@ -113,7 +115,7 @@ async def set_project_member(
     user_id: UUID,
     body: MembershipBody,
     access: Annotated[AccessContext, Depends(member_write_access)],
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> Response:
     result = await module.execute(
         ManageProjectMembership(
@@ -139,7 +141,7 @@ async def remove_project_member(
     project_id: UUID,
     user_id: UUID,
     access: Annotated[AccessContext, Depends(member_write_access)],
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> Response:
     result = await module.execute(
         ManageProjectMembership(

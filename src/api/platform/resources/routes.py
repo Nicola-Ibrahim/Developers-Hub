@@ -29,26 +29,26 @@ from api.platform.resources.schemas import (
     ResourceStatus,
     ResourceView,
 )
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.resource_management.delete_database.command import (
+from hub.application.interfaces.module import PlatformModule
+from hub.application.resource_management.delete_database.command import (
     DeleteDatabase,
 )
-from devops_platform.application.resource_management.get_resource.query import (
+from hub.application.resource_management.get_resource.query import (
     ReadResource,
 )
-from devops_platform.application.resource_management.list_resources.query import (
+from hub.application.resource_management.list_resources.query import (
     ReadResources,
 )
-from devops_platform.application.resource_management.read_activity.query import (
+from hub.application.resource_management.read_activity.query import (
     ReadResourceActivity,
 )
-from devops_platform.application.resource_management.read_connection.query import (
+from hub.application.resource_management.read_connection.query import (
     ReadDatabaseConnection,
 )
-from devops_platform.application.resource_management.renew_lease.command import (
+from hub.application.resource_management.renew_lease.command import (
     RenewDatabase,
 )
-from devops_platform.application.resource_management.submit_database_request.command import (
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
     RequestTemporaryDatabase,
 )
@@ -73,7 +73,7 @@ async def request_database(
     request: Request,
     response: Response,
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     idempotency_key: Annotated[
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
@@ -113,7 +113,7 @@ async def request_database(
 async def resources(
     project_id: UUID,
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     status: ResourceStatus | None = None,
@@ -144,7 +144,7 @@ async def resources(
 )
 @inject
 async def resource(
-    resource_id: UUID, access: TargetAccess, module: FromDishka[DeveloperPlatformModule]
+    resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> ResourceView:
     message = ReadResource(access=access, resource_id=resource_id)
     result = await module.query(message)
@@ -164,7 +164,7 @@ async def renew(
     resource_id: UUID,
     command: RenewRequest,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> ResourceView:
     message = RenewDatabase(
         access=access,
@@ -194,7 +194,7 @@ async def delete_resource(
     request: Request,
     response: Response,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> AcceptedWork:
     message = DeleteDatabase(access=access, resource_id=resource_id)
     result = await module.execute(message)
@@ -224,7 +224,7 @@ async def delete_resource(
 )
 @inject
 async def connection(
-    resource_id: UUID, access: TargetAccess, module: FromDishka[DeveloperPlatformModule]
+    resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> ConnectionView:
     message = ReadDatabaseConnection(access=access, resource_id=resource_id)
     result = await module.query(message)
@@ -243,7 +243,7 @@ async def connection(
 async def activity(
     project_id: UUID,
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     event_type: Annotated[str | None, Query(min_length=1, max_length=64)] = None,

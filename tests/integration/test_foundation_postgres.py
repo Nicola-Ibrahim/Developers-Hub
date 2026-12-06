@@ -20,13 +20,18 @@ from api.app import create_app
 from api.core.errors import APIError
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
-from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
-from devops_platform.infra.persistence.models.resources import Resource
-from devops_platform.infra.persistence.repositories.project_access import (
+from hub.application.projects.register_project.command import (
+    RegisterProjectCommand,
+)
+from hub.infra.persistence.models.project_access import (
+    ProjectMembershipRow,
+    ProjectRow,
+)
+from hub.infra.persistence.models.resources import Resource
+from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRules,
 )
-from devops_platform.infra.project_registration import RegisterProjectCommandHandler
+from hub.infra.project_registration import RegisterProjectCommandHandler
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_api_token.handler import RevokeApiTokenHandler
@@ -434,7 +439,7 @@ def test_token_authentication_observes_role_committed_during_lock_wait(postgres_
 
 def test_disabled_account_cannot_receive_token_for_current_membership(postgres_engine):
     token_id, _ = issue(postgres_engine)
-    from devops_platform.infra.persistence.models.project_access import ProjectRow
+    from hub.infra.persistence.models.project_access import ProjectRow
 
     with Session(postgres_engine) as session, session.begin():
         session.get(

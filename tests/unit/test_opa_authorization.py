@@ -13,31 +13,31 @@ from dishka.exceptions import NoFactoryError
 
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.applications.create_application.command import (
+from hub.application.applications.create_application.command import (
     ApplicationRegistration,
     CreateApplication,
 )
-from devops_platform.application.projects.list_projects.query import ReadProjects
-from devops_platform.application.resource_management.submit_database_request.command import (
+from hub.application.projects.list_projects.query import ReadProjects
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
     RequestTemporaryDatabase,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import CatalogForbidden, PlatformRequestError
-from devops_platform.application.software_delivery.attach_database.command import (
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import CatalogForbidden, PlatformRequestError
+from hub.application.software_delivery.attach_database.command import (
     AttachDatabase,
     ResourceAttachmentSpec,
 )
-from devops_platform.application.software_delivery.create_local_preview.command import (
+from hub.application.software_delivery.create_local_preview.command import (
     CreateLocalPreview,
     LocalPreviewRegistration,
 )
-from devops_platform.application.software_delivery.deploy_application.command import (
+from hub.application.software_delivery.deploy_application.command import (
     DeployApplication,
     DeploymentSpec,
 )
-from devops_platform.infra.handlers import PLATFORM_HANDLER_REGISTRY
-from devops_platform.infra.module import DeveloperPlatformModule
+from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
+from hub.infra.module import PlatformModule
 from identity.application.interfaces.security import TokenHasher
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
@@ -178,7 +178,9 @@ def test_registered_operations_have_unique_ids_and_explicit_policy_coverage():
     policy_ids = {
         match
         for policy in policy_dir.glob("*.rego")
-        for match in re.findall(r'"((?:identity|devops_platform)\.[\w.]+)"', policy.read_text())
+        for match in re.findall(
+            r'"((?:identity|hub)\.[\w.]+)"', policy.read_text()
+        )
     }
     assert protected <= policy_ids
     assert policy_ids <= set(identifiers)
@@ -343,10 +345,10 @@ def test_all_protected_operations_stop_at_the_policy_boundary(
             return {project_id: access.role}
 
         monkeypatch.setattr(
-            "devops_platform.infra.module.project_roles_for_operation",
+            "hub.infra.module.project_roles_for_operation",
             membership_roles,
         )
-        host = DeveloperPlatformModule(fixtures, decisions)
+        host = PlatformModule(fixtures, decisions)
         dispatch = host.execute if isinstance(message, Command) else host.query
         operation = dispatch(message)
 
@@ -409,6 +411,6 @@ def test_platform_rejects_unknown_operations_before_opening_an_action_scope():
         access: AccessContext
 
     access = AccessContext(uuid4(), uuid4(), "developer", frozenset())
-    host = DeveloperPlatformModule(object(), object())
+    host = PlatformModule(object(), object())
     with pytest.raises(TypeError, match="[Uu]n(registered|supported)"):
         asyncio.run(host.execute(UnknownCommand(access)))

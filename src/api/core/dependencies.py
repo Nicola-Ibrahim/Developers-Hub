@@ -19,8 +19,8 @@ from api.identity.authentication.credentials import (
     require_cookie_session,
 )
 from api.identity.principal.schemas import PrincipalView
-from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
-from devops_platform.application.shared.errors import PlatformRequestError
+from hub.application.shared.dto import AccessContext, BrowserTargetAccess
+from hub.application.shared.errors import PlatformRequestError
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.interfaces.dispatch import IdentityModule

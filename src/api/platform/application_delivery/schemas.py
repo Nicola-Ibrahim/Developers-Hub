@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field
 
 from api.core.schemas import Contract
-from devops_platform.application.software_delivery.shared.models import (
+from hub.application.software_delivery.shared.models import (
     DeploymentStatus,
     StepKind,
     StepStatus,

@@ -7,8 +7,8 @@ from dishka import AsyncContainer, Provider, make_async_container
 
 from backend_composition import IdentityApiTransactionProvider, IdentityPlatformIntegrationProvider
 from backend_settings import BackendSettings
-from devops_platform.authorization import ALL_SCOPES
-from devops_platform.infra.providers import DeveloperPlatformProvider
+from hub.authorization import ALL_SCOPES
+from hub.infra.providers import PlatformProvider
 from identity.infra.providers import IdentityProvider, IdentityTokenScopePolicy
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
@@ -45,7 +45,7 @@ def make_backend_container(
         RuntimeContext(),
         DatabaseProvider(),
         AuthorizationProvider(),
-        DeveloperPlatformProvider(),
+        PlatformProvider(),
     )
     identity_providers: tuple[Provider, ...] = (IdentityPlatformIntegrationProvider(),)
     identity_handler_providers: tuple[Provider, ...] = (

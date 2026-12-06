@@ -10,29 +10,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
-from devops_platform.application.resource_management.catalog.models import (
+from hub.application.projects.register_project.command import (
+    RegisterProjectCommand,
+)
+from hub.application.resource_management.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from devops_platform.application.resource_management.submit_database_request.command import (
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import PlatformRequestError
-from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
-from devops_platform.domain.value_objects.environment_name import EnvironmentName
-from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
-from devops_platform.domain.value_objects.project_identifier import ProjectIdentifier
-from devops_platform.domain.value_objects.project_registration import ProjectRegistration
-from devops_platform.domain.value_objects.repository_slug import RepositorySlug
-from devops_platform.domain.value_objects.resource_name import ResourceName
-from devops_platform.domain.value_objects.resource_spec import ResourceSpec
-from devops_platform.infra.persistence.models.project import (
-    ProjectRegistrationRow,
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import PlatformRequestError
+from hub.domain.integrations.repository_slug import RepositorySlug
+from hub.domain.projects.environment import EnvironmentName
+from hub.domain.projects.project import Project
+from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource_name import ResourceName
+from hub.domain.resource_management.resource_spec import ResourceSpec
+from hub.domain.software_delivery.idempotency_key import IdempotencyKey
+from hub.infra.persistence.models.project import (
+    PlatformProjectRow,
 )
-from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from devops_platform.infra.persistence.models.resources import (
+from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
     Operation,
     QuotaBudget,
@@ -40,10 +42,12 @@ from devops_platform.infra.persistence.models.resources import (
     Resource,
     ResourceActivityRow,
 )
-from devops_platform.infra.persistence.repositories.project_registration import (
-    SQLAlchemyProjectRegistrationRepository,
+from hub.infra.persistence.repositories.project_registration import (
+    SQLAlchemyProjectRepository,
 )
-from devops_platform.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
+from hub.infra.persistence.repositories.resource import (
+    SQLAlchemyResourceRepository,
+)
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.outbox.model import OutboxMessage
 
@@ -83,13 +87,13 @@ def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
 
 async def register(database, command, project_id, team_id):
     async with AsyncSession(database) as session, session.begin():
-        registration = ProjectRegistration(
+        registration = Project(
             ProjectIdentifier(command.name),
             ProjectIdentifier(command.owning_team),
             RepositorySlug(command.repository),
             tuple(EnvironmentName(name) for name in command.environments),
         )
-        return await SQLAlchemyProjectRegistrationRepository(session).register_project(
+        return await SQLAlchemyProjectRepository(session).register_project(
             registration, project_id, team_id
         )
 
@@ -193,7 +197,7 @@ def test_legacy_registration_can_be_configured_once(postgres_engine):
     _user_id, project_id, team_id = seed_identity(postgres_engine)
     with Session(postgres_engine) as session, session.begin():
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name="demo",
                 owning_team_id=None,

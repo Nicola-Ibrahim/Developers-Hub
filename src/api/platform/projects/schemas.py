@@ -13,12 +13,11 @@ class EnvironmentView(Contract):
     name: str
 
 
-class ProjectRegistrationView(Contract):
+class ProjectView(Contract):
     project_id: UUID
     name: str
     owning_team_id: UUID | None
     owning_team_name: str | None
-    repository: str | None
     configured: bool
     environments: list[EnvironmentView]
 

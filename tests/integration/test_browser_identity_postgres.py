@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from devops_platform.domain.value_objects.project_role import ProjectRole
-from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
-from devops_platform.infra.persistence.repositories.project_access import (
+from hub.domain.projects.project_role import ProjectRole
+from hub.infra.persistence.models.project_access import (
+    ProjectMembershipRow,
+    ProjectRow,
+)
+from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRepository,
     SQLAlchemyProjectAccessRules,
 )

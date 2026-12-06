@@ -4,14 +4,16 @@ import asyncio
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from devops_platform.application.interfaces.resources import (
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     DatabaseEndpoint,
     DeletionObservation,
     ProviderFailure,
     ProvisioningJob,
 )
-from devops_platform.application.workers.resource_operations.handler import ResourceWorkerHandler
+from hub.application.workers.resource_operations.handler import (
+    ResourceWorkerHandler,
+)
 
 
 def job(action: str = "provision") -> ProvisioningJob:

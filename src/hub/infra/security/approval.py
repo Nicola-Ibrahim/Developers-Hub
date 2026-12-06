@@ -1,0 +1,33 @@
+# ruff: noqa: F401
+"""Safe local adapters for approved templates and explicitly configured providers."""
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from hub.application.interfaces.software_delivery import (
+    ApplicationDeliveryFailure,
+    ApprovedImageCatalog,
+    RequestFingerprint,
+    TemplateCatalog,
+    WebhookSignatureVerifier,
+)
+from hub.application.software_delivery.shared.models import (
+    GeneratedFile,
+    TemplateVersion,
+)
+
+
+class StaticApprovedImageCatalog(ApprovedImageCatalog):
+    """Exact allowlist for immutable digest references."""
+
+    def __init__(self, approved: dict[str, frozenset[str]]) -> None:
+        self.approved = approved
+
+    def is_approved(self, digest: str, target_id: str) -> bool:
+        return digest in self.approved.get(target_id, frozenset())

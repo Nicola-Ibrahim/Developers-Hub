@@ -3,16 +3,16 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.domain.aggregates.project_access import ProjectAccess
-from devops_platform.domain.aggregates.resource_lifecycle import ResourceLifecycle
-from devops_platform.domain.entities.project_membership import ProjectMembership
-from devops_platform.domain.errors import DomainError, InvalidProjectRole
-from devops_platform.domain.value_objects.capacity import Capacity
-from devops_platform.domain.value_objects.project_role import ProjectRole
-from devops_platform.domain.value_objects.resource_name import ResourceName
-from devops_platform.domain.value_objects.resource_spec import ResourceSpec
-from devops_platform.domain.value_objects.revision import ResourceRevision
-from devops_platform.domain.value_objects.statuses import DesiredState, ResourceStatus
+from hub.domain.errors import DomainError, InvalidProjectRole
+from hub.domain.projects.membership_policy import ProjectMembershipPolicy
+from hub.domain.projects.project_membership import ProjectMembership
+from hub.domain.projects.project_role import ProjectRole
+from hub.domain.resource_management.capacity import Capacity
+from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource_name import ResourceName
+from hub.domain.resource_management.resource_spec import ResourceSpec
+from hub.domain.resource_management.revision import ResourceRevision
+from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
 
 
 def test_membership_role_change_preserves_identity_and_validates_role() -> None:
@@ -29,20 +29,20 @@ def test_membership_role_change_preserves_identity_and_validates_role() -> None:
 def test_project_membership_change_preserves_admin_and_disallows_self_demotion() -> None:
     actor, member = uuid4(), uuid4()
     with pytest.raises(DomainError, match="retain at least one"):
-        ProjectAccess(1).require_membership_change(
+        ProjectMembershipPolicy(1).require_membership_change(
             actor_id=actor,
             member_id=member,
             current_role=ProjectRole("admin"),
             role=None,
         )
-    ProjectAccess(2).require_membership_change(
+    ProjectMembershipPolicy(2).require_membership_change(
         actor_id=actor,
         member_id=member,
         current_role=ProjectRole("admin"),
         role=None,
     )
     with pytest.raises(DomainError, match="Ask another"):
-        ProjectAccess(2).require_membership_change(
+        ProjectMembershipPolicy(2).require_membership_change(
             actor_id=actor,
             member_id=actor,
             current_role=ProjectRole("admin"),

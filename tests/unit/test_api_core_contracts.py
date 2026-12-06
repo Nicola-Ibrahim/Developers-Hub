@@ -15,7 +15,7 @@ from api.core.middlewares.request_boundary import request_boundary
 from api.core.pagination import decode_cursor, encode_cursor, parse_cursor_timestamp
 from api.core.schemas import Contract
 from api.settings.config import BrowserCookiePolicy
-from devops_platform.application.shared.dto import BrowserTargetAccess
+from hub.application.shared.dto import BrowserTargetAccess
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.interfaces.dispatch import IdentityModule

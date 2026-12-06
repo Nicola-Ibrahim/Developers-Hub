@@ -7,16 +7,22 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
     TemplateVersion,
 )
-from devops_platform.domain.aggregates.application_delivery import ApplicationDelivery
-from devops_platform.domain.entities.application import Application, DeliveryStep
-from devops_platform.infra.security.webhooks import HmacGitHubWebhookVerifier
-from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
+from hub.domain.software_delivery.application import Application
+from hub.domain.software_delivery.application_delivery import (
+    ApplicationDelivery,
+)
+from hub.domain.software_delivery.delivery_step import DeliveryStep
+from hub.domain.software_delivery.workflow_run import WorkflowRun
+from hub.infra.security.webhooks import HmacGitHubWebhookVerifier
+from hub.infra.templates.catalog import FilesystemTemplateCatalog
 
-TEMPLATE_ROOT = Path(__file__).resolve().parents[2] / "src/devops_platform/infra/templates/catalogs"
+TEMPLATE_ROOT = (
+    Path(__file__).resolve().parents[2] / "src/hub/infra/templates/catalogs"
+)
 
 
 def test_delivery_aggregate_retry_resets_failed_step_and_application_state() -> None:
@@ -29,7 +35,6 @@ def test_delivery_aggregate_retry_resets_failed_step_and_application_state() -> 
         Application(
             id=application_id,
             project_id=uuid4(),
-            environment_id=uuid4(),
             owner_id=uuid4(),
             name="example",
             template_id="python-fastapi",
@@ -38,16 +43,20 @@ def test_delivery_aggregate_retry_resets_failed_step_and_application_state() -> 
             created_at=now,
             updated_at=now,
         ),
-        (
-            DeliveryStep(
-                id=step_id,
-                application_id=application_id,
-                kind="repository",
-                status="failed",
-                attempts=2,
-                created_at=now,
-                updated_at=now,
-                error_code="provider_unavailable",
+        WorkflowRun(
+            id=application_id,
+            application_id=application_id,
+            steps=(
+                DeliveryStep(
+                    id=step_id,
+                    application_id=application_id,
+                    kind="repository",
+                    status="failed",
+                    attempts=2,
+                    created_at=now,
+                    updated_at=now,
+                    error_code="provider_unavailable",
+                ),
             ),
         ),
     )
@@ -134,7 +143,7 @@ def test_template_file_symlink_is_rejected(tmp_path: Path) -> None:
 
 
 def test_disabled_repository_adapter_does_not_claim_success() -> None:
-    from devops_platform.infra.github import GitHubRepositoryAdapter
+    from hub.infra.github import GitHubRepositoryAdapter
 
     adapter = GitHubRepositoryAdapter("", None)
 
@@ -157,8 +166,8 @@ def test_template_update_pr_preserves_user_changes_and_uses_owned_branch(monkeyp
 
     import httpx
 
-    from devops_platform.application.interfaces.software_delivery import GeneratedFile
-    from devops_platform.infra.github import GitHubRepositoryAdapter
+    from hub.application.interfaces.software_delivery import GeneratedFile
+    from hub.infra.github import GitHubRepositoryAdapter
 
     def digest(value):
         return hashlib.sha256(value).hexdigest()

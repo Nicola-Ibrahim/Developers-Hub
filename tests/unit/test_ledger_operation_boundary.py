@@ -10,16 +10,16 @@ from test_operation_lifecycle import CapturedResponses, FakeSession
 from api.app import create_app
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.resource_management.list_resources.handler import (
+from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
-from devops_platform.application.resource_management.submit_database_request.handler import (
+from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from devops_platform.application.resource_management.submit_database_request.result import (
+from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
-from devops_platform.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import PlatformRequestError
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.contracts import AuthenticatedPrincipal
@@ -92,7 +92,9 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
         events.append("membership")
         return {} if outcome == "membership_revoked" else {project: "developer"}
 
-    monkeypatch.setattr("devops_platform.infra.module.project_roles_for_operation", current_roles)
+    monkeypatch.setattr(
+        "hub.infra.module.project_roles_for_operation", current_roles
+    )
 
     class Requester:
         async def execute(self, message):

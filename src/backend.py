@@ -46,7 +46,7 @@ class BackendContainer:
         )
 
     def combined(self) -> AsyncContainer:
-        from devops_platform.infra.worker_provider import ApplicationWorkerProvider
+        from hub.infra.worker_provider import ApplicationWorkerProvider
 
         api_settings = self._api_settings or get_api_settings()
         return self._compose(

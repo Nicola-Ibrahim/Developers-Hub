@@ -37,7 +37,7 @@ only-include = [
     "src/backend.py",
     "src/backend_composition.py",
     "src/backend_settings.py",
-    "src/devops_platform",
+    "src/hub",
     "src/identity",
     "src/shared",
     "src/taskiq_scheduler.py",
@@ -63,7 +63,7 @@ select = ["E", "F", "I", "UP", "B"]
 python_version = "3.12"
 files = ["src"]
 strict = true
-exclude = ["^src/devops_platform/infra/templates/catalogs/"]
+exclude = ["^src/hub/infra/templates/catalogs/"]
 
 
 # ====================================================================================

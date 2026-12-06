@@ -1,6 +1,6 @@
 """Taskiq scheduler entry point loading task registrations from each context."""
 
-from devops_platform.infra.provisioning.workers import (  # noqa: F401
+from hub.infra.provisioning.workers import (  # noqa: F401
     application_tasks,
     resource_tasks,
 )

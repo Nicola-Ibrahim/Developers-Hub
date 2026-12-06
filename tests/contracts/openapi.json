@@ -1480,7 +1480,7 @@
         "title": "ProjectMemberView",
         "type": "object"
       },
-      "ProjectRegistrationView": {
+      "ProjectView": {
         "additionalProperties": false,
         "properties": {
           "configured": {
@@ -1525,17 +1525,6 @@
             "format": "uuid",
             "title": "Project Id",
             "type": "string"
-          },
-          "repository": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository"
           }
         },
         "required": [
@@ -1543,11 +1532,10 @@
           "name",
           "owning_team_id",
           "owning_team_name",
-          "repository",
           "configured",
           "environments"
         ],
-        "title": "ProjectRegistrationView",
+        "title": "ProjectView",
         "type": "object"
       },
       "ReadinessResponse": {
@@ -4575,7 +4563,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/ProjectRegistrationView"
+                    "$ref": "#/components/schemas/ProjectView"
                   },
                   "title": "Response Projects Api V1 Projects Get",
                   "type": "array"
@@ -4656,7 +4644,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectRegistrationView"
+                  "$ref": "#/components/schemas/ProjectView"
                 }
               }
             },

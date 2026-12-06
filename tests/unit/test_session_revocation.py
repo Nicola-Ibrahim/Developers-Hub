@@ -6,6 +6,10 @@ from uuid import uuid4
 from dishka import Provider, Scope, make_async_container, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend_composition import (
+    IdentityApiTransactionProvider,
+    IdentityPlatformIntegrationProvider,
+)
 from backend_settings import BackendSettings
 from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
 from identity.application.authentication.authenticate_session.handler import (
@@ -31,10 +35,6 @@ from identity.infra.providers import (
     IdentityTokenScopePolicy,
 )
 from shared.authorization.credentials import RequestCredentials
-from shared.backend.providers import (
-    IdentityApiTransactionProvider,
-    IdentityPlatformIntegrationProvider,
-)
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 

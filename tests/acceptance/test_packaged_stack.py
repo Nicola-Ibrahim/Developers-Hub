@@ -248,16 +248,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from dishka import Scope
 from backend import BackendContainer
-from devops_platform.infra.project_registration import RegisterProjectCommandHandler
-from devops_platform.application.project_access.bootstrap_first_admin.command import (
+from hub.infra.project_registration import RegisterProjectCommandHandler
+from hub.application.project_access.bootstrap_first_admin.command import (
     BootstrapFirstAdmin,
 )
-from devops_platform.application.project_access.bootstrap_first_admin.handler import (
+from hub.application.project_access.bootstrap_first_admin.handler import (
     BootstrapFirstAdminHandler,
 )
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
+from hub.application.projects.register_project.command import (
+    RegisterProjectCommand,
+)
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
 
@@ -317,12 +319,14 @@ asyncio.run(seed())
 import asyncio, secrets
 from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
-from devops_platform.application.interfaces.resources import (
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     ProvisioningJob,
 )
-from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
-from devops_platform.infra.persistence.models.resources import QuotaBudget
+from hub.infra.provisioning.adapters.docker_postgres import (
+    DockerPostgresProvider,
+)
+from hub.infra.persistence.models.resources import QuotaBudget
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
 from shared.db.engine import create_async_database_engine

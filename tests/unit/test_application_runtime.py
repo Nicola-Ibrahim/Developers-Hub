@@ -10,13 +10,15 @@ from uuid import uuid4
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
 )
-from devops_platform.application.software_delivery.shared.database_binding import (
+from hub.application.software_delivery.shared.database_binding import (
     ApplicationDatabaseBinding,
 )
-from devops_platform.infra.provisioning.adapters.docker_application import DockerApplicationAdapter
+from hub.infra.provisioning.adapters.docker_application import (
+    DockerApplicationAdapter,
+)
 
 #
 

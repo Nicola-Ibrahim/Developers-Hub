@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.infra.persistence.repositories.worker_queue import (
+from hub.infra.persistence.repositories.worker_queue import (
     PostgresResourceEffectGuard,
 )
 

@@ -1,0 +1,132 @@
+"""Record database requests for application delivery in the Platform resource ledger."""
+
+import hashlib
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from hub.application.interfaces.software_delivery import (
+    ApplicationDeliveryFailure,
+    RequestFingerprint,
+    ResourceProvisioner,
+)
+from hub.application.resource_management.catalog.catalog import (
+    ApprovedPostgresCatalog,
+)
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
+    DatabaseRequest,
+    RequestTemporaryDatabase,
+)
+from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
+    RequestTemporaryDatabaseHandler,
+)
+from hub.application.shared.dto import AccessContext
+from hub.application.software_delivery.attach_database.command import (
+    ResourceAttachmentSpec,
+)
+from hub.authorization import ALL_SCOPES, authorization_facts
+from hub.infra.persistence.models.resources import Resource
+from hub.infra.persistence.repositories.resource import (
+    SQLAlchemyResourceRepository,
+)
+from hub.infra.persistence.resource_request_authority import (
+    resource_request_role,
+)
+from shared.authorization.dispatch import require_authorized
+from shared.authorization.interfaces import AuthorizationDecisionPort
+
+
+class LedgerApplicationResources(ResourceProvisioner):
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        catalog: ApprovedPostgresCatalog,
+        fingerprint: RequestFingerprint,
+        installation_id: UUID | None,
+        authorizer: AuthorizationDecisionPort,
+    ) -> None:
+        self.sessions, self.catalog = sessions, catalog
+        self.fingerprint, self.installation_id = fingerprint, installation_id
+        self.authorizer = authorizer
+
+    async def request(
+        self,
+        *,
+        project_id: UUID,
+        environment_id: UUID,
+        owner_id: UUID,
+        command: ResourceAttachmentSpec,
+        idempotency_key: str,
+    ) -> UUID:
+        async with self.sessions() as session, session.begin():
+            role = await resource_request_role(session, owner_id, project_id)
+            if role is None:
+                raise ApplicationDeliveryFailure("resource_owner_not_authorized", retryable=False)
+            access = AccessContext(owner_id, project_id, role, frozenset(ALL_SCOPES))
+            request = DatabaseRequest(
+                project_id,
+                environment_id,
+                "application-database",
+                command.template_id,
+                command.version,
+                command.target_id,
+                command.size_id,
+                command.ttl_seconds,
+            )
+            # Hash delivery keys to fit the resource ledger's bounded key contract.
+            key = "app:" + hashlib.sha256(idempotency_key.encode()).hexdigest()
+            message = RequestTemporaryDatabase(
+                access=access, request=request, idempotency_key=key, now=datetime.now(UTC)
+            )
+            await require_authorized(
+                self.authorizer,
+                message,
+                authorization_facts(message, access, project_id=project_id),
+                ApplicationDeliveryFailure("resource_owner_not_authorized", retryable=False),
+            )
+            handler = RequestTemporaryDatabaseHandler(
+                SQLAlchemyResourceRepository(session),
+                self.catalog,
+                self.fingerprint,
+                self.installation_id,
+            )
+            return (await handler.execute(message)).resource_id
+
+    async def ready(self, project_id: UUID, resource_id: UUID) -> bool:
+        async with self.sessions() as session:
+            row = await session.scalar(
+                select(Resource).where(
+                    Resource.id == resource_id, Resource.project_id == project_id
+                )
+            )
+            return bool(
+                row is not None
+                and row.status == "ready"
+                and row.desired_state == "running"
+                and row.expires_at > datetime.now(UTC)
+            )
+
+    async def delete(
+        self, project_id: UUID, owner_id: UUID, resource_id: UUID, idempotency_key: str
+    ) -> None:
+        async with self.sessions() as session, session.begin():
+            resource = await session.scalar(
+                select(Resource)
+                .where(
+                    Resource.id == resource_id,
+                    Resource.project_id == project_id,
+                    Resource.owner_id == owner_id,
+                )
+                .with_for_update()
+            )
+            if resource is None:
+                raise ApplicationDeliveryFailure("resource_identity_mismatch", retryable=False)
+            if resource.status == "deleted":
+                return
+            await SQLAlchemyResourceRepository(session).mark_for_deletion(
+                resource, "pr_closed", None, datetime.now(UTC)
+            )
+        # Cleanup completes only after the database worker confirms physical deletion.
+        raise ApplicationDeliveryFailure("resource_cleanup_pending")

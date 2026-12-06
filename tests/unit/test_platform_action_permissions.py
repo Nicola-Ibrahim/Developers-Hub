@@ -5,14 +5,14 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.application.projects.get_project.query import ReadProject
-from devops_platform.application.projects.list_projects.query import ReadProjects
-from devops_platform.application.resource_management.read_connection.query import (
+from hub.application.projects.get_project.query import ReadProject
+from hub.application.projects.list_projects.query import ReadProjects
+from hub.application.resource_management.read_connection.query import (
     ReadDatabaseConnection,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import CatalogForbidden
-from devops_platform.authorization import ALL_SCOPES, authorization_facts
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import CatalogForbidden
+from hub.authorization import ALL_SCOPES, authorization_facts
 from shared.authorization.dispatch import operation_id, require_authorized
 from shared.authorization.models import AuthorizationDecision
 

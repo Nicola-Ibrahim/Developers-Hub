@@ -1,7 +1,7 @@
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 
-from devops_platform.domain import (
+from hub.domain import (
     DeletionReason,
     DesiredState,
     DomainError,

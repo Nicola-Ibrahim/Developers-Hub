@@ -1,7 +1,7 @@
 import asyncio
 from uuid import UUID
 
-from devops_platform.infra.operation_progress import (
+from hub.infra.operation_progress import (
     _PollingOperationProgressSubscription,
     _PostgresOperationProgressSubscription,
 )

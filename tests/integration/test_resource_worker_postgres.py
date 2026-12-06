@@ -10,20 +10,20 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from devops_platform.application.interfaces.resources import (
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     DatabaseEndpoint,
     DeletionObservation,
     ProviderFailure,
 )
-from devops_platform.domain.value_objects.lease import LeasePolicy
-from devops_platform.domain.value_objects.statuses import DesiredState, ResourceStatus
-from devops_platform.infra.persistence.models.project import (
+from hub.domain.resource_management.lease import LeasePolicy
+from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.infra.persistence.models.project import (
+    PlatformProjectRow,
     ProjectEnvironmentRow,
-    ProjectRegistrationRow,
 )
-from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from devops_platform.infra.persistence.models.resources import (
+from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.infra.persistence.models.resources import (
     Operation,
     ProviderOrphanRow,
     QuotaBudget,
@@ -31,12 +31,14 @@ from devops_platform.infra.persistence.models.resources import (
     Resource,
     ResourceSecret,
 )
-from devops_platform.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from devops_platform.infra.persistence.repositories.worker_queue import (
+from hub.infra.persistence.repositories.resource import (
+    SQLAlchemyResourceRepository,
+)
+from hub.infra.persistence.repositories.worker_queue import (
     PostgresResourceEffectGuard,
     SqlAlchemyProvisioningQueue,
 )
-from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
+from hub.infra.security.credentials import FernetResourceCredentialCipher
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.outbox.model import OutboxMessage
 
@@ -82,7 +84,7 @@ def seed_resource(engine, *, status="pending", expires_in=3600, action="provisio
         )
         session.flush()
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name=f"worker-project-{project_id}",
                 owning_team_id=team_id,

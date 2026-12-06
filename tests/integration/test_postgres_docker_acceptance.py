@@ -19,20 +19,24 @@ from test_foundation_postgres import (
 )
 
 from backend_settings import BackendSettings
-from devops_platform.application.workers.resource_operations.handler import ResourceWorkerHandler
-from devops_platform.infra.persistence.models.resources import (
+from hub.application.workers.resource_operations.handler import (
+    ResourceWorkerHandler,
+)
+from hub.infra.persistence.models.resources import (
     Operation,
     QuotaBudget,
     Reservation,
     Resource,
     ResourceSecret,
 )
-from devops_platform.infra.persistence.repositories.worker_queue import (
+from hub.infra.persistence.repositories.worker_queue import (
     PostgresResourceEffectGuard,
     SqlAlchemyProvisioningQueue,
 )
-from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
-from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
+from hub.infra.provisioning.adapters.docker_postgres import (
+    DockerPostgresProvider,
+)
+from hub.infra.security.credentials import FernetResourceCredentialCipher
 from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres

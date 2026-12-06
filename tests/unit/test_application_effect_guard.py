@@ -5,11 +5,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.software_delivery import (
     DeliveryClaim,
     DeliveryResult,
 )
-from devops_platform.infra.provisioning.workers.application_host import ApplicationDeliveryHost
+from hub.infra.provisioning.workers.application_host import (
+    ApplicationDeliveryHost,
+)
 
 
 def test_application_effect_and_completion_keep_exclusive_ownership():

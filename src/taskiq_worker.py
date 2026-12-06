@@ -1,6 +1,6 @@
 """Taskiq worker entry point: load bounded-context task registrations then broker."""
 
-from devops_platform.infra.provisioning.workers import (  # noqa: F401
+from hub.infra.provisioning.workers import (  # noqa: F401
     application_tasks,
     resource_tasks,
 )

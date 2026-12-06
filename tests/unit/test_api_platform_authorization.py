@@ -9,8 +9,8 @@ from dishka import Scope
 from api.core.errors import APIError
 from api.platform.application_delivery.routes import applications
 from api.platform.catalog.routes import catalog
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.infra.module import DeveloperPlatformModule
+from hub.application.shared.dto import AccessContext
+from hub.infra.module import PlatformModule
 from shared.authorization.models import AuthorizationDecision
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -71,9 +71,11 @@ def test_denied_platform_action_does_not_dispatch(route, monkeypatch) -> None:
     async def project_roles(*_args, **_kwargs):
         return {access.project_id: access.role}
 
-    monkeypatch.setattr("devops_platform.infra.module.project_roles_for_operation", project_roles)
+    monkeypatch.setattr(
+        "hub.infra.module.project_roles_for_operation", project_roles
+    )
     handler = route.__dishka_orig_func__
-    host = DeveloperPlatformModule(Container(), DenyAuthorization())
+    host = PlatformModule(Container(), DenyAuthorization())
 
     async def invoke() -> None:
         with pytest.raises(APIError) as error:

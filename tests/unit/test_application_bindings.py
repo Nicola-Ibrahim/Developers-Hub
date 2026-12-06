@@ -9,16 +9,16 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import Select
 
-from devops_platform.application.interfaces.resources import DatabaseCredentials
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.resources import DatabaseCredentials
+from hub.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
 )
-from devops_platform.infra.persistence.application_bindings import (
+from hub.infra.persistence.application_bindings import (
     SQLAlchemyApplicationDatabaseBindings,
 )
-from devops_platform.infra.persistence.models.delivery import ApplicationRow
-from devops_platform.infra.persistence.models.resources import Resource, ResourceSecret
-from devops_platform.infra.provisioning.adapters.application_runtime import (
+from hub.infra.persistence.models.delivery import ApplicationRow
+from hub.infra.persistence.models.resources import Resource, ResourceSecret
+from hub.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
 

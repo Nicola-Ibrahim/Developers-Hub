@@ -11,33 +11,35 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for, client_for, issue
 
-from devops_platform.application.interfaces.software_delivery import (
+from hub.application.interfaces.software_delivery import (
     ApplicationDeliveryFailure,
 )
-from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from devops_platform.application.resource_management.catalog.models import PostgresOption
-from devops_platform.application.software_delivery.attach_database.command import (
+from hub.application.resource_management.catalog.catalog import (
+    ApprovedPostgresCatalog,
+)
+from hub.application.resource_management.catalog.models import PostgresOption
+from hub.application.software_delivery.attach_database.command import (
     ResourceAttachmentSpec,
 )
-from devops_platform.infra.persistence.application_bindings import (
+from hub.infra.persistence.application_bindings import (
     SQLAlchemyApplicationDatabaseBindings,
 )
-from devops_platform.infra.persistence.models.delivery import ApplicationRow
-from devops_platform.infra.persistence.models.project_access import ProjectMembershipRow
-from devops_platform.infra.persistence.models.resources import (
+from hub.infra.persistence.models.delivery import ApplicationRow
+from hub.infra.persistence.models.project_access import ProjectMembershipRow
+from hub.infra.persistence.models.resources import (
     QuotaBudget,
     Reservation,
     Resource,
     ResourceSecret,
 )
-from devops_platform.infra.provisioning.adapters.application_runtime import (
+from hub.infra.provisioning.adapters.application_runtime import (
     managed_resource_container_name,
 )
-from devops_platform.infra.provisioning.workers.application_resources import (
+from hub.infra.provisioning.workers.application_resources import (
     LedgerApplicationResources,
 )
-from devops_platform.infra.security.credentials import FernetResourceCredentialCipher
-from devops_platform.infra.security.fingerprint import ResourceLedgerRequestFingerprint
+from hub.infra.security.credentials import FernetResourceCredentialCipher
+from hub.infra.security.fingerprint import ResourceLedgerRequestFingerprint
 from shared.authorization.models import AuthorizationDecision
 
 pytestmark = pytest.mark.postgres
@@ -251,7 +253,7 @@ def test_attachment_replays_and_cleanup_keeps_reservation_until_worker_confirms(
         assert await adapter.request(**kwargs) == first
         assert len(authorizer.requests) == 2
         expected_action = (
-            "devops_platform.application.resource_management.submit_database_request.command."
+            "hub.application.resource_management.submit_database_request.command."
             "RequestTemporaryDatabase"
         )
         assert all(request.action == expected_action for request in authorizer.requests)

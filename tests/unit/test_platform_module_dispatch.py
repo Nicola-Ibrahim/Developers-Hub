@@ -7,23 +7,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.interfaces.resources import ResourceRepository
-from devops_platform.application.resource_management.list_resources.handler import (
+from hub.application.interfaces.resources import ResourceRepository
+from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
-from devops_platform.application.resource_management.read_activity.handler import (
+from hub.application.resource_management.read_activity.handler import (
     ListResourceActivityQueryHandler,
 )
-from devops_platform.application.resource_management.read_connection.handler import (
+from hub.application.resource_management.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
-from devops_platform.application.resource_management.renew_lease.handler import (
+from hub.application.resource_management.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
-from devops_platform.application.resource_management.submit_database_request.handler import (
+from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from devops_platform.infra.handlers import PLATFORM_HANDLER_REGISTRY
+from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from shared.db.settings import DatabaseSettings
 
 
@@ -32,7 +32,9 @@ def test_every_platform_message_is_registered_once() -> None:
     assert len(registered) == len(PLATFORM_HANDLER_REGISTRY.commands) + len(
         PLATFORM_HANDLER_REGISTRY.queries
     )
-    assert all(message.__module__ != "devops_platform.application.module" for message in registered)
+    assert all(
+        message.__module__ != "hub.application.module" for message in registered
+    )
 
 
 def test_every_platform_handler_resolves_in_operation_scope_without_database_io() -> None:

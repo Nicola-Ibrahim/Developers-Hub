@@ -3,8 +3,8 @@
 from dishka import AnyOf, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from devops_platform.application.interfaces.project_access import ProjectAccessRepository
-from devops_platform.infra.persistence.repositories.project_access import (
+from hub.application.interfaces.project_access import ProjectAccessRepository
+from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRepository,
     SQLAlchemyProjectAccessRules,
 )

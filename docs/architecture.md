@@ -19,7 +19,7 @@ flowchart TB
     subgraph API["FastAPI control-plane API · Python process"]
         Routes["HTTP routes and schemas<br/>Transport mapping and validation"]
         Identity["Identity module<br/>Accounts, credentials and sessions"]
-        Platform["DeveloperPlatform module<br/>Projects, access, resources and delivery"]
+        Platform["Platform module<br/>Projects, access, resources and delivery"]
         Dispatch["Typed module dispatch<br/>Command/query handler resolution"]
         Domain["Domain models and policies<br/>Invariants and state transitions"]
         Persistence["SQLAlchemy adapters<br/>Repositories and projections"]
@@ -49,11 +49,26 @@ Platform HTTP operations use Dishka `ACTION` scopes. Identity workflows such as 
 | Context | Owns | In the code |
 | --- | --- | --- |
 | **Identity** | Users, credentials, API tokens, browser sessions, authentication and session security | [`src/identity/`](../src/identity/) |
-| **DeveloperPlatform** | Projects, project membership and authorization, resource admission/leases, operations, application delivery | [`src/devops_platform/`](../src/devops_platform/) |
-| **HTTP API** | Request and response mapping, calls to Identity and DeveloperPlatform | [`src/api/`](../src/api/) |
+| **Platform** | Projects, project membership and authorization, resource admission/leases, operations, application delivery | [`src/hub/`](../src/hub/) |
+| **HTTP API** | Request and response mapping, calls to Identity and Platform | [`src/api/`](../src/api/) |
 | **Backend runtime** | Process lifecycle and assembly of context-owned Dishka providers | [`src/backend.py`](../src/backend.py) |
 
 The two contexts share a PostgreSQL control-plane database. Their separation is primarily **code, ownership, and domain behavior**, not separate databases or deployments.
+
+Platform is packaged directly as `hub` to avoid shadowing Python's standard
+library `platform` module. Its domain is grouped by business responsibility:
+
+| Domain slice | Owns |
+| --- | --- |
+| `projects` | Project identity, project membership roles, membership policy, environments |
+| `integrations` | Provider connectors, connected repositories, repository access roles |
+| `software_delivery` | Application identity, delivery workflow runs and steps, deployments |
+| `resource_management` | Resources, lifecycle transitions, operations, leases, capacity |
+
+Project roles (`admin`, `developer`) are independent from repository roles
+(`editor`, `viewer`). A project can have multiple connected repositories. A
+connector stores a credential reference; provider credentials remain in the
+configured secret system.
 
 ## Transaction model
 
@@ -62,7 +77,7 @@ The two contexts share a PostgreSQL control-plane database. Their separation is 
 ```mermaid
 sequenceDiagram
     participant Route as FastAPI route
-    participant Host as DeveloperPlatform module
+    participant Host as Platform module
     participant Action as Dishka ACTION scope
     participant Handler as Application handler
     participant DB as PostgreSQL
@@ -118,11 +133,11 @@ flowchart LR
 | --- | --- |
 | API assembly and routes | [`src/api/`](../src/api/) |
 | Typed dispatch registry | [`src/shared/dispatch.py`](../src/shared/dispatch.py) |
-| Platform HTTP transaction boundary | [`src/devops_platform/infra/module.py`](../src/devops_platform/infra/module.py) |
+| Platform HTTP transaction boundary | [`src/hub/infra/module.py`](../src/hub/infra/module.py) |
 | Backend startup and dependency bindings | [`src/backend.py`](../src/backend.py) |
 | Identity module dispatch | [`src/identity/infra/module.py`](../src/identity/infra/module.py) |
-| Platform per-operation DI | [`src/devops_platform/infra/di/providers_action.py`](../src/devops_platform/infra/di/providers_action.py) |
-| Resource worker | [`src/devops_platform/infra/provisioning/workers/resource_worker.py`](../src/devops_platform/infra/provisioning/workers/resource_worker.py) |
-| Application delivery worker | [`src/devops_platform/infra/provisioning/workers/application_host.py`](../src/devops_platform/infra/provisioning/workers/application_host.py) |
+| Platform per-operation DI | [`src/hub/infra/di/providers_action.py`](../src/hub/infra/di/providers_action.py) |
+| Resource worker | [`src/hub/infra/provisioning/workers/resource_worker.py`](../src/hub/infra/provisioning/workers/resource_worker.py) |
+| Application delivery worker | [`src/hub/infra/provisioning/workers/application_host.py`](../src/hub/infra/provisioning/workers/application_host.py) |
 
 *Diagrams document the architecture visible in the current repository; they do not constitute integration or production-readiness certification.*

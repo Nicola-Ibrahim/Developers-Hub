@@ -2,10 +2,13 @@
 
 from sqlalchemy import MetaData
 
-from devops_platform.infra.persistence.models import delivery as _delivery_models
-from devops_platform.infra.persistence.models import project as _project_models
-from devops_platform.infra.persistence.models import project_access as _project_access_models
-from devops_platform.infra.persistence.models import resources as _platform_models
+from hub.infra.persistence.models import delivery as _delivery_models
+from hub.infra.persistence.models import integrations as _integration_models
+from hub.infra.persistence.models import project as _project_models
+from hub.infra.persistence.models import (
+    project_access as _project_access_models,
+)
+from hub.infra.persistence.models import resources as _platform_models
 from identity.infra.persistence.models import activity as _identity_activity
 from identity.infra.persistence.models import api_token as _identity_tokens
 from identity.infra.persistence.models import session as _identity_sessions
@@ -28,6 +31,7 @@ def registered_metadata() -> MetaData:
         _project_models,
         _project_access_models,
         _delivery_models,
+        _integration_models,
         _outbox_models,
     )
     return Base.metadata

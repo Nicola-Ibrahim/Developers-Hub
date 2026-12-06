@@ -7,13 +7,13 @@ Developers-Hub is a self-service internal developer platform and backend enginee
 ## Capabilities
 
 - **Identity:** accounts, browser sessions, API tokens, project roles, and authorization.
-- **DeveloperPlatform:** project membership, temporary PostgreSQL resources, leases, operations, and application delivery.
+- **Platform:** project membership, temporary PostgreSQL resources, leases, operations, and application delivery.
 - **Durable execution:** workers claim jobs from PostgreSQL, perform external effects outside database transactions, and persist outcomes for retries and recovery.
 - **Starter applications:** versioned FastAPI, Node.js, and ASP.NET Core templates, with optional GitHub integration.
 
 ## Architecture
 
-Identity and DeveloperPlatform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate worker processes execute long-running resource and delivery operations.
+Identity and Platform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate worker processes execute long-running resource and delivery operations.
 
 ![Developers-Hub system context](docs/c4/system-context.svg)
 
@@ -170,7 +170,7 @@ disabled.
 | --- | --- |
 | `src/api/` | FastAPI routes and transport schemas |
 | `src/identity/` | Identity bounded context |
-| `src/devops_platform/` | DeveloperPlatform bounded context, including provisioning and delivery adapters |
+| `src/hub/` | Platform bounded context, including provisioning and delivery adapters |
 | `src/shared/` | Cross-context technical primitives |
 | `src/backend.py` | Backend runtime lifecycle and dependency assembly |
 | `tests/` | Unit, integration, and acceptance coverage |
@@ -179,7 +179,7 @@ disabled.
 | `scripts/` | Local developer tooling |
 | `docs/` | Architecture documentation and diagrams |
 
-DeveloperPlatform workers use durable operation records and preserve resource identity through scoped ownership labels and reconciliation. Terraform state and production hosting configuration remain separate from local emulator state. The [infrastructure guide](infrastructure/README.md) documents operational boundaries.
+Platform workers use durable operation records and preserve resource identity through scoped ownership labels and reconciliation. Terraform state and production hosting configuration remain separate from local emulator state. The [infrastructure guide](infrastructure/README.md) documents operational boundaries.
 
 ## Status
 

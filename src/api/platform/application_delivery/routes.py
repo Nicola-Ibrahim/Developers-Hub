@@ -31,40 +31,40 @@ from api.platform.application_delivery.schemas import (
     WebhookResponse,
 )
 from api.platform.resources.schemas import AcceptedWork
-from devops_platform.application.applications.create_application.command import (
+from hub.application.applications.create_application.command import (
     ApplicationRegistration,
     CreateApplication,
 )
-from devops_platform.application.applications.get_application.query import (
+from hub.application.applications.get_application.query import (
     ReadApplication,
 )
-from devops_platform.application.applications.list_applications.query import (
+from hub.application.applications.list_applications.query import (
     ReadApplications,
 )
-from devops_platform.application.applications.read_templates.query import ReadTemplates
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.software_delivery.attach_database.command import (
+from hub.application.applications.read_templates.query import ReadTemplates
+from hub.application.interfaces.module import PlatformModule
+from hub.application.software_delivery.attach_database.command import (
     AttachDatabase,
     ResourceAttachmentSpec,
 )
-from devops_platform.application.software_delivery.create_local_preview.command import (
+from hub.application.software_delivery.create_local_preview.command import (
     CreateLocalPreview,
     LocalPreviewRegistration,
 )
-from devops_platform.application.software_delivery.deploy_application.command import (
+from hub.application.software_delivery.deploy_application.command import (
     DeployApplication,
     DeploymentSpec,
 )
-from devops_platform.application.software_delivery.handle_preview_webhook.command import (
+from hub.application.software_delivery.handle_preview_webhook.command import (
     ProcessGithubPreviewWebhook,
 )
-from devops_platform.application.software_delivery.read_deployment_history.query import (
+from hub.application.software_delivery.read_deployment_history.query import (
     ReadDeploymentHistory,
 )
-from devops_platform.application.software_delivery.retry_delivery_step.command import (
+from hub.application.software_delivery.retry_delivery_step.command import (
     RetryDeliveryStep,
 )
-from devops_platform.application.software_delivery.shared.models import (
+from hub.application.software_delivery.shared.models import (
     ApplicationDetails,
     DeliveryStepDetails,
     DeploymentDetails,
@@ -95,7 +95,7 @@ def _deployment(row: DeploymentDetails) -> DeploymentView:
     tags=["templates"],
 )
 @inject
-async def templates(module: FromDishka[DeveloperPlatformModule]) -> list[TemplateView]:
+async def templates(module: FromDishka[PlatformModule]) -> list[TemplateView]:
     message = ReadTemplates()
     result = await module.query(message)
     return [
@@ -126,7 +126,7 @@ async def create_application(
     request: Request,
     response: Response,
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     idempotency_key: IdempotencyKey,
 ) -> AcceptedWork:
     message = CreateApplication(
@@ -167,7 +167,7 @@ async def create_local_preview(
     request: Request,
     response: Response,
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     idempotency_key: IdempotencyKey,
 ) -> AcceptedWork:
     message = CreateLocalPreview(
@@ -201,7 +201,7 @@ async def create_local_preview(
 @inject
 async def applications(
     access: ProjectAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     status: WorkloadStatus | None = None,
@@ -234,7 +234,7 @@ async def applications(
 async def application(
     application_id: UUID,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> ApplicationDetail:
     message = ReadApplication(access=access, application_id=application_id)
     result = await module.query(message)
@@ -261,7 +261,7 @@ async def attach_resource(
     application_id: UUID,
     body: ResourceAttachment,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     idempotency_key: IdempotencyKey,
     request: Request,
     response: Response,
@@ -302,7 +302,7 @@ async def deploy(
     application_id: UUID,
     body: DeploymentRequest,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     idempotency_key: IdempotencyKey,
     response: Response,
     request: Request,
@@ -338,7 +338,7 @@ async def deploy(
 async def deployment_history(
     application_id: UUID,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     status: DeploymentStatus | None = None,
@@ -375,7 +375,7 @@ async def retry_step(
     application_id: UUID,
     step_id: UUID,
     access: TargetAccess,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
     response: Response,
     request: Request,
 ) -> AcceptedWork:
@@ -406,7 +406,7 @@ async def retry_step(
 @inject
 async def github_webhook(
     request: Request,
-    module: FromDishka[DeveloperPlatformModule],
+    module: FromDishka[PlatformModule],
 ) -> WebhookResponse:
     content_length = request.headers.get("content-length")
     if content_length is not None:

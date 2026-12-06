@@ -15,9 +15,11 @@ from fastapi.responses import StreamingResponse
 from api.core.dependencies import Credentials, TargetAccess, resolve_target_access
 from api.core.errors import error_responses, raise_application_error
 from api.platform.operations.schemas import OperationView
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.interfaces.operation_progress import OperationProgressReader
-from devops_platform.application.resource_management.get_operation.query import (
+from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.operation_progress import (
+    OperationProgressReader,
+)
+from hub.application.resource_management.get_operation.query import (
     ReadOperation,
 )
 from identity.application.interfaces.dispatch import IdentityModule
@@ -37,7 +39,7 @@ _TERMINAL_OPERATION_STATUSES = {"succeeded", "failed", "cancelled"}
 )
 @inject
 async def operation(
-    operation_id: UUID, access: TargetAccess, module: FromDishka[DeveloperPlatformModule]
+    operation_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
 ) -> OperationView:
     message = ReadOperation(access=access, operation_id=operation_id)
     result = await module.query(message)

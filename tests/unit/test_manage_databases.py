@@ -5,18 +5,18 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.application.interfaces.resources import (
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     ResourceConnectionSecret,
 )
-from devops_platform.application.resource_management.read_connection.handler import (
+from hub.application.resource_management.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
-from devops_platform.application.resource_management.read_connection.query import (
+from hub.application.resource_management.read_connection.query import (
     ReadDatabaseConnection,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import PlatformRequestError
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import PlatformRequestError
 
 
 def test_connection_handler_requires_cipher_before_sensitive_read():

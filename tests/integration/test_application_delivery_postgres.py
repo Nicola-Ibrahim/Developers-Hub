@@ -10,21 +10,21 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for, register_project
 
-from devops_platform.application.applications.create_application.command import (
+from hub.application.applications.create_application.command import (
     ApplicationRegistration,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.infra.persistence.models.delivery import (
+from hub.application.shared.dto import AccessContext
+from hub.infra.persistence.models.delivery import (
     ApplicationDeliveryIdempotencyRow,
     ApplicationDeliveryStepRow,
     ApplicationRow,
 )
-from devops_platform.infra.persistence.models.project import (
+from hub.infra.persistence.models.project import (
+    PlatformProjectRow,
     ProjectEnvironmentRow,
-    ProjectRegistrationRow,
 )
-from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from devops_platform.infra.persistence.repositories.delivery import (
+from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
 )
 from identity.infra.persistence.models.user import InternalUserRow
@@ -107,7 +107,7 @@ def test_duplicate_creation_and_expired_worker_claim_recover(
         )
         session.flush()
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name=project_name,
                 owning_team_id=team_id,
@@ -188,8 +188,8 @@ def test_duplicate_creation_and_expired_worker_claim_recover(
 def test_preview_close_waits_for_claimed_resource_and_carries_late_resource_id(
     postgres_engine,
 ) -> None:
-    from devops_platform.application.interfaces.software_delivery import DeliveryResult
-    from devops_platform.infra.persistence.models.resources import Resource
+    from hub.application.interfaces.software_delivery import DeliveryResult
+    from hub.infra.persistence.models.resources import Resource
 
     user_id, project_id, team_id, environment_id = uuid4(), uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
@@ -204,7 +204,7 @@ def test_preview_close_waits_for_claimed_resource_and_carries_late_resource_id(
         )
         session.flush()
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name=project_name,
                 owning_team_id=team_id,
@@ -374,7 +374,7 @@ def test_preview_close_and_worker_claim_use_consistent_lock_order(postgres_engin
         )
         session.flush()
         session.add(
-            ProjectRegistrationRow(
+            PlatformProjectRow(
                 project_id=project_id,
                 name=project_name,
                 owning_team_id=team_id,
@@ -452,7 +452,7 @@ def test_reopened_preview_reuses_cleanup_and_keeps_failed_deployment_removal_int
 ):
     from test_resource_worker_postgres import seed_resource
 
-    from devops_platform.infra.persistence.models.resources import Resource
+    from hub.infra.persistence.models.resources import Resource
 
     _, resource_id, _, _ = seed_resource(postgres_engine)
     app_id, cleanup_id = uuid4(), uuid4()
@@ -507,7 +507,7 @@ def test_reopened_preview_reuses_cleanup_and_keeps_failed_deployment_removal_int
             assert cleanup.status == "pending"
             assert cleanup.request_payload["remove_deployments"] is True
         async with sessions() as session, session.begin():
-            from devops_platform.application.shared.errors import PlatformRequestError
+            from hub.application.shared.errors import PlatformRequestError
 
             app = await session.get(ApplicationRow, app_id)
             failed = await session.scalar(

@@ -9,14 +9,16 @@ from uuid import UUID, uuid4
 import docker
 import pytest
 
-import devops_platform.infra.provisioning.adapters.docker_postgres as docker_provider
-from devops_platform.application.interfaces.resources import (
+import hub.infra.provisioning.adapters.docker_postgres as docker_provider
+from hub.application.interfaces.resources import (
     DatabaseCredentials,
     DatabaseEndpoint,
     ProviderFailure,
     ProvisioningJob,
 )
-from devops_platform.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
+from hub.infra.provisioning.adapters.docker_postgres import (
+    DockerPostgresProvider,
+)
 
 
 class FakeImage:

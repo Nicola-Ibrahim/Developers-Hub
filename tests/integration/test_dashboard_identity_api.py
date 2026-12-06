@@ -13,7 +13,7 @@ from api.app import create_app
 from api.settings.config import APISettings
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.resource_management.catalog.query import ReadCatalog
+from hub.application.resource_management.catalog.query import ReadCatalog
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.authorization.dispatch import operation_id

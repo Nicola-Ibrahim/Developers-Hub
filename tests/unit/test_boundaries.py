@@ -16,8 +16,8 @@ from shared.db.settings import DatabaseSettings
 
 BACKEND = Path(__file__).parents[2]
 SRC = BACKEND / "src"
-ROOTS = {"api", "identity", "devops_platform", "shared"}
-CONTEXTS = {"identity", "devops_platform"}
+ROOTS = {"api", "identity", "hub", "shared"}
+CONTEXTS = {"identity", "hub"}
 RETIRED_ROOTS = {
     "containers",
     "entrypoints",
@@ -50,13 +50,13 @@ IO_LIBRARIES = {
 
 # Cross-context dependencies of Platform persistence.
 PROJECT_ACCESS_IMPORTS = {
-    "devops_platform.infra.persistence.repositories.project_access": {
+    "hub.infra.persistence.repositories.project_access": {
         "identity.domain.interfaces.project_access",
         "identity.domain.interfaces.project_access.IdentityProjectAccess",
         "identity.infra.persistence.models.user",
         "identity.infra.persistence.models.user.InternalUserRow",
     },
-    "devops_platform.infra.persistence.resource_request_authority": {
+    "hub.infra.persistence.resource_request_authority": {
         "identity.infra.persistence.models.user",
         "identity.infra.persistence.models.user.InternalUserRow",
     },
@@ -82,8 +82,8 @@ BACKEND_COMPOSITION_MODULES = {
 }
 BACKEND_RUNTIME_IMPORTS = {
     "shared.backend.runtime": {
-        "devops_platform.infra.worker_provider",
-        "devops_platform.infra.worker_provider.ApplicationWorkerProvider",
+        "hub.infra.worker_provider",
+        "hub.infra.worker_provider.ApplicationWorkerProvider",
     }
 }
 
@@ -105,8 +105,8 @@ def imports(source, module, is_package=False):
 def context_name(module):
     if module == "identity" or module.startswith("identity."):
         return "identity"
-    if module == "devops_platform" or module.startswith("devops_platform."):
-        return "devops_platform"
+    if module == "hub" or module.startswith("hub."):
+        return "hub"
     return None
 
 
@@ -270,7 +270,8 @@ def test_source_import_contracts():
     }
     assert actual_roots == ROOTS
     assert not (SRC / "api" / "composition").exists()
-    assert not (SRC / "developer_platform").exists()
+    assert (SRC / "hub").is_dir()
+    assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
     assert not (SRC / "platform.py").exists(), (
@@ -280,8 +281,9 @@ def test_source_import_contracts():
 
     assert SRC not in Path(platform.__file__).resolve().parents
     for context in CONTEXTS:
-        assert not (SRC / context / "infra" / "composition").exists()
-        assert (SRC / context / "infra" / "module.py").is_file()
+        context_path = SRC.joinpath(*context.split("."))
+        assert not (context_path / "infra" / "composition").exists()
+        assert (context_path / "infra" / "module.py").is_file()
     sources = {
         "backend": ((SRC / "backend.py").read_text(), False),
         "backend_settings": ((SRC / "backend_settings.py").read_text(), False),
@@ -345,21 +347,21 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ("identity.application.flow", "from shared.mediator import Command", False),
         ("identity.application.flow", "from pydantic import BaseModel", False),
         ("identity.domain.model", "from pydantic import BaseModel", True),
-        ("devops_platform.application.flow", "from identity import contracts", True),
+        ("hub.application.flow", "from identity import contracts", True),
         (
             "api.platform.resources.routes",
-            "from devops_platform.infra import persistence",
+            "from hub.infra import persistence",
             True,
         ),
         (
             "backend",
-            "from devops_platform.infra import module",
+            "from hub.infra import module",
             False,
         ),
         ("shared.infra.database", "import containers.http", True),
         ("identity.contracts", "from .infra import tokens", True),
         ("identity.infra.security.opaque_secrets", "from shared.infra import database", False),
-        ("devops_platform.infra.persistence", "from identity.domain import records", True),
+        ("hub.infra.persistence", "from identity.domain import records", True),
         ("identity.infra.persistence", "from .models import InternalUserRow", False),
         ("identity.infra.persistence", "import sqlalchemy", False),
         ("identity.infra.persistence", "from datetime import datetime", False),
@@ -371,12 +373,12 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ("identity.infra.persistence", "from backend import settings", True),
         (
             "shared.taskiq.scheduler",
-            "from devops_platform.infra.provisioning.workers import resource_tasks",
+            "from hub.infra.provisioning.workers import resource_tasks",
             False,
         ),
         (
             "shared.infra.database",
-            "from devops_platform.infra.provisioning.workers import resource_tasks",
+            "from hub.infra.provisioning.workers import resource_tasks",
             True,
         ),
         ("shared.taskiq.worker", "from backend import BackendRuntime", True),
@@ -387,7 +389,7 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ),
         (
             "shared.backend.composition",
-            "from devops_platform.infra.providers import DeveloperPlatformProvider",
+            "from hub.infra.providers import PlatformProvider",
             False,
         ),
         (
@@ -397,14 +399,14 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ),
         (
             "shared.backend.runtime",
-            "from devops_platform.infra.worker_provider import ApplicationWorkerProvider",
+            "from hub.infra.worker_provider import ApplicationWorkerProvider",
             False,
         ),
         ("shared.backend.composition", "from api.core.providers import APIProvider", True),
         ("shared.backend.runtime", "from api.app import create_app", True),
         (
             "shared.application.interfaces.example",
-            "from devops_platform.infra.providers import DeveloperPlatformProvider",
+            "from hub.infra.providers import PlatformProvider",
             True,
         ),
         ("shared.taskiq.scheduler", "from backend import BackendRuntime", True),
@@ -416,7 +418,7 @@ def test_checker_resolves_relative_imports_and_reexports(module, source, forbidd
 
 def test_application_packages_import_without_io_frameworks_or_other_contexts():
     # Independent interpreters prevent previously loaded modules from hiding a leak.
-    for context in ("identity", "devops_platform"):
+    for context in ("identity", "hub"):
         script = """
 import importlib.abc,sys
 sys.path.insert(0,sys.argv[1])
@@ -433,7 +435,8 @@ if sys.argv[2]=='identity':
     import identity.application.api_tokens.create_personal_token.handler
     import identity.application.api_tokens.revoke_api_token.handler
 else:
-    import devops_platform.application.resource_management.catalog.handler,devops_platform.domain
+    import hub.application.resource_management.catalog.handler
+    import hub.domain
 """
         # Pydantic uses stdlib modules such as secrets internally. The import
         # graph check above still restricts their use in application source.
@@ -462,6 +465,7 @@ def test_initial_migration_is_explicit_snapshot():
     assert set(migration_paths) == {
         "c240d991a1c6_initial_schema.py",
         "47e65e985b56_add_transactional_outbox.py",
+        "8d72ac019e40_platform_integrations.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]
@@ -480,3 +484,8 @@ def test_initial_migration_is_explicit_snapshot():
         outbox,
     )
     assert re.search(r"op.create_table\(\s*['\"]outbox_messages['\"]", outbox)
+
+    integrations = migration_paths["8d72ac019e40_platform_integrations.py"]
+    assert re.search(r"revision: str = ['\"]8d72ac019e40['\"]", integrations)
+    assert "connected_repositories" in integrations
+    assert "repository_accesses" in integrations

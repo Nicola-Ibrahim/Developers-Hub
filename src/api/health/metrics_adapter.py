@@ -6,7 +6,7 @@ from api.core.errors import APIError
 from api.health.metrics import OperationalMetrics
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
-from devops_platform.infra.observability.metrics import render_metrics
+from hub.infra.observability.metrics import render_metrics
 
 
 class DatabaseOperationalMetrics(OperationalMetrics):

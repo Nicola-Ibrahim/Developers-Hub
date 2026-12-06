@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.interfaces.resources import ResourceRepository
-from devops_platform.application.resource_management.get_resource.query import ReadResource
-from devops_platform.application.resource_management.read_models import ResourceDetails
-from devops_platform.application.shared.dto import AccessContext
+from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.resources import ResourceRepository
+from hub.application.resource_management.get_resource.query import ReadResource
+from hub.application.resource_management.read_models import ResourceDetails
+from hub.application.shared.dto import AccessContext
 from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
 from shared.db.settings import DatabaseSettings
@@ -149,7 +149,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
         return {trusted.project_id: trusted.role}
 
     monkeypatch.setattr(
-        "devops_platform.infra.module.project_roles_for_operation",
+        "hub.infra.module.project_roles_for_operation",
         project_roles,
     )
     sessions = _SessionFactory()
@@ -159,7 +159,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
     async def exercise() -> ResourceDetails:
         try:
             async with container() as request_container:
-                host = await request_container.get(DeveloperPlatformModule)
+                host = await request_container.get(PlatformModule)
                 result = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
                 assert result.is_ok
                 return result.value
@@ -186,7 +186,7 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
         return {trusted.project_id: trusted.role}
 
     monkeypatch.setattr(
-        "devops_platform.infra.module.project_roles_for_operation",
+        "hub.infra.module.project_roles_for_operation",
         project_roles,
     )
     sessions = _SessionFactory()
@@ -196,7 +196,7 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
     async def exercise() -> tuple[ResourceDetails, ResourceDetails]:
         try:
             async with container() as request_container:
-                host = await request_container.get(DeveloperPlatformModule)
+                host = await request_container.get(PlatformModule)
                 first = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
                 second = await host.query(ReadResource(access=trusted, resource_id=uuid4()))
                 assert first.is_ok

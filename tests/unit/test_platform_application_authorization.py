@@ -3,10 +3,14 @@
 import asyncio
 from uuid import uuid4
 
-from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from devops_platform.application.resource_management.catalog.handler import ReadCatalogQueryHandler
-from devops_platform.application.resource_management.catalog.query import ReadCatalog
-from devops_platform.application.shared.dto import AccessContext
+from hub.application.resource_management.catalog.catalog import (
+    ApprovedPostgresCatalog,
+)
+from hub.application.resource_management.catalog.handler import (
+    ReadCatalogQueryHandler,
+)
+from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.shared.dto import AccessContext
 
 
 def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() -> None:

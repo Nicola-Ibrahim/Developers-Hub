@@ -125,7 +125,7 @@
         <mxCell id="api_title" value="FastAPI control plane" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=15;fontColor=#253344;fontStyle=1;spacing=0;connectable=0;" vertex="1" parent="api">
           <mxGeometry x="2" y="47" width="216" height="17" as="geometry" />
         </mxCell>
-        <mxCell id="api_sub" value="Identity +&lt;br&gt;DeveloperPlatform" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=12;fontColor=#536578;fontStyle=0;spacing=0;connectable=0;" vertex="1" parent="api">
+        <mxCell id="api_sub" value="Identity +&lt;br&gt;Platform" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;overflow=hidden;fontFamily=Arial;fontSize=12;fontColor=#536578;fontStyle=0;spacing=0;connectable=0;" vertex="1" parent="api">
           <mxGeometry x="2" y="66" width="216" height="26" as="geometry" />
         </mxCell>
         <mxCell id="opa" value="" style="rounded=0;fillColor=none;strokeColor=none;container=1;collapsible=0;" vertex="1" parent="1">

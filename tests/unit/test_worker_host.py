@@ -1,6 +1,6 @@
 """Worker jobs are registered as Taskiq tasks, not polling entrypoints."""
 
-from devops_platform.infra.provisioning.workers.resource_tasks import (
+from hub.infra.provisioning.workers.resource_tasks import (
     RESOURCE_OPERATION_TASK,
     process_resource_operation,
 )

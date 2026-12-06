@@ -8,8 +8,8 @@ from fastapi import APIRouter
 from api.core.dependencies import ProjectAccess
 from api.core.errors import error_responses, raise_application_error
 from api.platform.catalog.schemas import CatalogResponse, PostgresOptionView
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.resource_management.catalog.query import ReadCatalog
+from hub.application.interfaces.module import PlatformModule
+from hub.application.resource_management.catalog.query import ReadCatalog
 
 router = APIRouter()
 
@@ -21,9 +21,7 @@ router = APIRouter()
     tags=["catalog"],
 )
 @inject
-async def catalog(
-    access: ProjectAccess, module: FromDishka[DeveloperPlatformModule]
-) -> CatalogResponse:
+async def catalog(access: ProjectAccess, module: FromDishka[PlatformModule]) -> CatalogResponse:
     message = ReadCatalog(access=access)
     result = await module.query(message)
     return result.on_match(

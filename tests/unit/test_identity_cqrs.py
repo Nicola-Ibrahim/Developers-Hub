@@ -5,18 +5,20 @@ from uuid import uuid4
 
 import pytest
 
-from devops_platform.application.project_access.list_project_members.handler import (
+from hub.application.project_access.list_project_members.handler import (
     ListProjectMembersHandler,
 )
-from devops_platform.application.project_access.list_project_members.query import ListProjectMembers
-from devops_platform.application.project_access.manage_project_membership.command import (
+from hub.application.project_access.list_project_members.query import (
+    ListProjectMembers,
+)
+from hub.application.project_access.manage_project_membership.command import (
     ManageProjectMembership,
 )
-from devops_platform.application.project_access.manage_project_membership.handler import (
+from hub.application.project_access.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.domain.errors import InvalidProjectRole
+from hub.application.shared.dto import AccessContext
+from hub.domain.errors import InvalidProjectRole
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
 from identity.application.authentication.authenticate_session import (

@@ -5,19 +5,19 @@ default ownership_denied := false
 default target_not_found := false
 
 allow if {
-	input.action == "devops_platform.application.software_delivery.handle_preview_webhook.command.ProcessGithubPreviewWebhook"
+	input.action == "hub.application.software_delivery.handle_preview_webhook.command.ProcessGithubPreviewWebhook"
 	input.resource.kind == "verified_webhook"
 }
 
 read_actions := {
-	"devops_platform.application.applications.list_applications.query.ReadApplications",
-	"devops_platform.application.applications.get_application.query.ReadApplication",
-	"devops_platform.application.software_delivery.read_deployment_history.query.ReadDeploymentHistory",
+	"hub.application.applications.list_applications.query.ReadApplications",
+	"hub.application.applications.get_application.query.ReadApplication",
+	"hub.application.software_delivery.read_deployment_history.query.ReadDeploymentHistory",
 }
 
 target_read_actions := {
-	"devops_platform.application.applications.get_application.query.ReadApplication",
-	"devops_platform.application.software_delivery.read_deployment_history.query.ReadDeploymentHistory",
+	"hub.application.applications.get_application.query.ReadApplication",
+	"hub.application.software_delivery.read_deployment_history.query.ReadDeploymentHistory",
 }
 
 allow if {
@@ -37,8 +37,8 @@ allow if {
 }
 
 creation_actions := {
-	"devops_platform.application.applications.create_application.command.CreateApplication",
-	"devops_platform.application.software_delivery.create_local_preview.command.CreateLocalPreview",
+	"hub.application.applications.create_application.command.CreateApplication",
+	"hub.application.software_delivery.create_local_preview.command.CreateLocalPreview",
 }
 
 allow if {
@@ -49,9 +49,9 @@ allow if {
 }
 
 owned_write_actions := {
-	"devops_platform.application.software_delivery.attach_database.command.AttachDatabase",
-	"devops_platform.application.software_delivery.deploy_application.command.DeployApplication",
-	"devops_platform.application.software_delivery.retry_delivery_step.command.RetryDeliveryStep",
+	"hub.application.software_delivery.attach_database.command.AttachDatabase",
+	"hub.application.software_delivery.deploy_application.command.DeployApplication",
+	"hub.application.software_delivery.retry_delivery_step.command.RetryDeliveryStep",
 }
 
 allow if {

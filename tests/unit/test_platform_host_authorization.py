@@ -7,16 +7,16 @@ from uuid import uuid4
 import pytest
 from dishka import Scope
 
-from devops_platform.application.resource_management.get_resource.handler import (
+from hub.application.resource_management.get_resource.handler import (
     ReadResourceHandler,
 )
-from devops_platform.application.resource_management.get_resource.query import (
+from hub.application.resource_management.get_resource.query import (
     ReadResource,
 )
-from devops_platform.application.shared.dto import AccessContext, BrowserTargetAccess
-from devops_platform.application.shared.errors import CatalogForbidden
-from devops_platform.authorization import ALL_SCOPES
-from devops_platform.infra.module import DeveloperPlatformModule
+from hub.application.shared.dto import AccessContext, BrowserTargetAccess
+from hub.application.shared.errors import CatalogForbidden
+from hub.authorization import ALL_SCOPES
+from hub.infra.module import PlatformModule
 from shared.authorization.models import AuthorizationDecision
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -86,8 +86,10 @@ def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) ->
         events.append("membership")
         return {project_id: trusted.role}
 
-    monkeypatch.setattr("devops_platform.infra.module.project_roles_for_operation", project_roles)
-    host = DeveloperPlatformModule(Container(), Authorizer(False))
+    monkeypatch.setattr(
+        "hub.infra.module.project_roles_for_operation", project_roles
+    )
+    host = PlatformModule(Container(), Authorizer(False))
 
     result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=uuid4())))
     assert result.is_fail
@@ -163,10 +165,12 @@ def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(
         events.append("target")
         return project_id
 
-    monkeypatch.setattr("devops_platform.infra.module.project_roles_for_operation", project_roles)
-    monkeypatch.setattr("devops_platform.infra.module.target_project_id", lookup)
+    monkeypatch.setattr(
+        "hub.infra.module.project_roles_for_operation", project_roles
+    )
+    monkeypatch.setattr("hub.infra.module.target_project_id", lookup)
     authorizer = Authorizer(True)
-    host = DeveloperPlatformModule(Container(), authorizer)
+    host = PlatformModule(Container(), authorizer)
 
     result = asyncio.run(host.query(ReadResource(access=supplied, resource_id=resource_id)))
     if not member:

@@ -9,28 +9,28 @@ import pytest
 from pydantic import ValidationError
 
 from api.platform.application_delivery.schemas import LocalPreviewCreate
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import PlatformRequestError
-from devops_platform.application.software_delivery.attach_database.command import (
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import PlatformRequestError
+from hub.application.software_delivery.attach_database.command import (
     ResourceAttachmentSpec,
 )
-from devops_platform.application.software_delivery.create_local_preview.command import (
+from hub.application.software_delivery.create_local_preview.command import (
     CreateLocalPreview,
     LocalPreviewRegistration,
 )
-from devops_platform.application.software_delivery.create_local_preview.handler import (
+from hub.application.software_delivery.create_local_preview.handler import (
     CreateLocalPreviewHandler,
 )
-from devops_platform.application.software_delivery.deploy_application.command import (
+from hub.application.software_delivery.deploy_application.command import (
     DeployApplication,
     DeploymentSpec,
 )
-from devops_platform.application.software_delivery.deploy_application.handler import (
+from hub.application.software_delivery.deploy_application.handler import (
     DeployApplicationHandler,
 )
-from devops_platform.domain.errors import DomainError
-from devops_platform.domain.value_objects.image_digest import ImageDigest
-from devops_platform.infra.persistence.repositories.delivery import (
+from hub.domain.errors import DomainError
+from hub.domain.software_delivery.image_digest import ImageDigest
+from hub.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
 )
 

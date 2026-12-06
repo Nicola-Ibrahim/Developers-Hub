@@ -13,25 +13,25 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from devops_platform.application.software_delivery.handle_preview_webhook.command import (
+from hub.application.software_delivery.handle_preview_webhook.command import (
     ProcessGithubPreviewWebhook,
 )
-from devops_platform.application.software_delivery.handle_preview_webhook.handler import (
+from hub.application.software_delivery.handle_preview_webhook.handler import (
     ProcessGithubPreviewWebhookHandler,
 )
-from devops_platform.infra.persistence.models.delivery import (
+from hub.infra.persistence.models.delivery import (
     ApplicationDeliveryStepRow,
     ApplicationRow,
 )
-from devops_platform.infra.persistence.models.project import (
+from hub.infra.persistence.models.project import (
+    PlatformProjectRow,
     ProjectEnvironmentRow,
-    ProjectRegistrationRow,
 )
-from devops_platform.infra.persistence.models.project_access import ProjectRow, TeamRow
-from devops_platform.infra.persistence.repositories.delivery import (
+from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.infra.persistence.repositories.delivery import (
     SQLAlchemyApplicationDeliveryRepository,
 )
-from devops_platform.infra.security.webhooks import HmacGitHubWebhookVerifier
+from hub.infra.security.webhooks import HmacGitHubWebhookVerifier
 from identity.infra.persistence.models.user import InternalUserRow
 
 pytestmark = pytest.mark.postgres
@@ -55,7 +55,7 @@ def _register(
     )
     session.flush()
     session.add(
-        ProjectRegistrationRow(
+        PlatformProjectRow(
             project_id=project_id,
             name=project_name,
             owning_team_id=team_id,
@@ -343,7 +343,7 @@ def test_signed_close_cleans_up_when_registration_mapping_is_missing(postgres_en
         now=now,
     )
     with Session(postgres_engine) as session, session.begin():
-        registration = session.get(ProjectRegistrationRow, project_id)
+        registration = session.get(PlatformProjectRow, project_id)
         assert registration is not None
         registration.configured = False
 

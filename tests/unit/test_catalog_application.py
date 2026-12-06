@@ -4,11 +4,15 @@ import asyncio
 import unittest
 from uuid import UUID
 
-from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from devops_platform.application.resource_management.catalog.handler import ReadCatalogQueryHandler
-from devops_platform.application.resource_management.catalog.query import ReadCatalog
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.authorization import ALL_SCOPES
+from hub.application.resource_management.catalog.catalog import (
+    ApprovedPostgresCatalog,
+)
+from hub.application.resource_management.catalog.handler import (
+    ReadCatalogQueryHandler,
+)
+from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.shared.dto import AccessContext
+from hub.authorization import ALL_SCOPES
 
 
 class ReadCatalogTests(unittest.TestCase):

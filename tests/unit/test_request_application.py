@@ -7,67 +7,71 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from devops_platform.application.projects.get_project.handler import (
+from hub.application.projects.get_project.handler import (
     ReadProjectHandler,
 )
-from devops_platform.application.projects.get_project.query import (
+from hub.application.projects.get_project.query import (
     ReadProject,
 )
-from devops_platform.application.projects.register_project.command import RegisterProjectCommand
-from devops_platform.application.projects.register_project.handler import RegisterProjectHandler
-from devops_platform.application.projects.result import (
-    EnvironmentDetails,
-    ProjectRegistrationDetails,
+from hub.application.projects.register_project.handler import (
+    RegisterProjectHandler,
 )
-from devops_platform.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from devops_platform.application.resource_management.catalog.handler import ReadCatalogQueryHandler
-from devops_platform.application.resource_management.catalog.models import (
+from hub.application.projects.result import (
+    EnvironmentDetails,
+    ProjectDetails,
+)
+from hub.application.resource_management.catalog.catalog import (
+    ApprovedPostgresCatalog,
+)
+from hub.application.resource_management.catalog.handler import (
+    ReadCatalogQueryHandler,
+)
+from hub.application.resource_management.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from devops_platform.application.resource_management.catalog.query import ReadCatalog
-from devops_platform.application.resource_management.get_operation.handler import (
+from hub.application.resource_management.catalog.query import ReadCatalog
+from hub.application.resource_management.get_operation.handler import (
     ReadOperationHandler,
 )
-from devops_platform.application.resource_management.get_operation.query import (
+from hub.application.resource_management.get_operation.query import (
     ReadOperation,
 )
-from devops_platform.application.resource_management.get_resource.handler import (
+from hub.application.resource_management.get_resource.handler import (
     ReadResourceHandler,
 )
-from devops_platform.application.resource_management.get_resource.query import (
+from hub.application.resource_management.get_resource.query import (
     ReadResource,
 )
-from devops_platform.application.resource_management.list_resources.handler import (
+from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
-from devops_platform.application.resource_management.list_resources.query import (
+from hub.application.resource_management.list_resources.query import (
     ReadResources,
 )
-from devops_platform.application.resource_management.read_models import (
+from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from devops_platform.application.resource_management.submit_database_request.command import (
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
     RequestTemporaryDatabase,
 )
-from devops_platform.application.resource_management.submit_database_request.handler import (
+from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from devops_platform.application.resource_management.submit_database_request.result import (
+from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import PlatformRequestError
-from devops_platform.domain.errors import DomainError
-from devops_platform.domain.value_objects.environment_name import EnvironmentName
-from devops_platform.domain.value_objects.idempotency_key import IdempotencyKey
-from devops_platform.domain.value_objects.project_identifier import ProjectIdentifier
-from devops_platform.domain.value_objects.project_registration import ProjectRegistration
-from devops_platform.domain.value_objects.repository_slug import RepositorySlug
-from devops_platform.domain.value_objects.resource_name import ResourceName
-from devops_platform.infra.security.fingerprint import Sha256RequestFingerprint
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
+from hub.domain.projects.environment import Environment, EnvironmentName
+from hub.domain.projects.project import Project
+from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.resource_name import ResourceName
+from hub.domain.software_delivery.idempotency_key import IdempotencyKey
+from hub.infra.security.fingerprint import Sha256RequestFingerprint
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 OTHER_PROJECT_ID = UUID("22222222-2222-4222-8222-222222222222")
@@ -88,23 +92,19 @@ class FakePlatformLedgerRepository:
         self.replay: AcceptedDatabaseRequest | None = None
         self.replay_error: Exception | None = None
         self.accepted = AcceptedDatabaseRequest(RESOURCE_ID, OPERATION_ID)
-        self.project: ProjectRegistrationDetails | None = None
+        self.project: ProjectDetails | None = None
         self.resource: ResourceDetails | None = None
         self.operation: OperationDetails | None = None
 
-    async def register_project(self, command, project_id, team_id):
-        self.calls.append(("register_project", command, project_id, team_id))
-        return self.project or ProjectRegistrationDetails(
-            project_id,
-            command.name.value,
-            team_id,
-            command.owning_team.value,
-            command.repository.value,
-            True,
-            tuple(
-                EnvironmentDetails(UUID(int=index + 1), name.value)
-                for index, name in enumerate(command.environments)
-            ),
+    async def register_project(self, project):
+        self.calls.append(("register_project", project))
+        return self.project or ProjectDetails(
+            project.id,
+            project.name.value,
+            project.owning_team_id,
+            project.owning_team_name.value if project.owning_team_name else None,
+            project.configured,
+            tuple(EnvironmentDetails(item.id, item.name.value) for item in project.environments),
         )
 
     async def find_project(self, project_id):
@@ -162,42 +162,38 @@ def _command(**overrides) -> DatabaseRequest:
 
 
 class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
-    def test_registration_rejects_invalid_registration_values(self) -> None:
-        invalid_values = (
-            ("demo", "", "org/repo", ("dev",)),
-            ("demo", "team", "not-a-repository", ("dev",)),
-            ("demo", "team", "org/repo", ()),
-            ("demo", "team", "org/repo", ("dev", "dev")),
-            ("demo", "team", "org/repo", ("Dev",)),
-        )
-        for values in invalid_values:
-            with self.subTest(values=values), self.assertRaises(DomainError):
-                name, team, repository, environments = values
-                ProjectRegistration(
-                    ProjectIdentifier(name),
-                    ProjectIdentifier(team),
-                    RepositorySlug(repository),
-                    tuple(EnvironmentName(value) for value in environments),
-                )
+    def test_project_rejects_duplicate_environments(self) -> None:
+        from hub.domain.projects.environment import Environment
 
-    async def test_valid_registration_passes_canonical_project_and_team_references(self) -> None:
+        with self.assertRaises(DomainError):
+            Project(
+                PROJECT_ID,
+                ProjectIdentifier("demo"),
+                TEAM_ID,
+                ProjectIdentifier("platform"),
+                (
+                    Environment(ENVIRONMENT_ID, PROJECT_ID, EnvironmentName("dev")),
+                    Environment(UUID(int=56), PROJECT_ID, EnvironmentName("dev")),
+                ),
+                True,
+            )
+
+    async def test_valid_registration_passes_project_entity(self) -> None:
         repository = FakePlatformLedgerRepository()
-        command = RegisterProjectCommand(
-            name="demo", owning_team="platform", repository="org/demo", environments=("dev", "test")
-        )
-        registration = ProjectRegistration(
-            ProjectIdentifier(command.name),
-            ProjectIdentifier(command.owning_team),
-            RepositorySlug(command.repository),
-            tuple(EnvironmentName(value) for value in command.environments),
+        project = Project(
+            PROJECT_ID,
+            ProjectIdentifier("demo"),
+            TEAM_ID,
+            ProjectIdentifier("platform"),
+            (Environment(ENVIRONMENT_ID, PROJECT_ID, EnvironmentName("dev")),),
+            True,
         )
 
-        result = await RegisterProjectHandler(repository).execute(registration, PROJECT_ID, TEAM_ID)
+        result = await RegisterProjectHandler(repository).execute(project)
 
         self.assertTrue(result.configured)
-        self.assertEqual(
-            repository.calls, [("register_project", registration, PROJECT_ID, TEAM_ID)]
-        )
+        self.assertEqual(repository.calls[0][0], "register_project")
+        self.assertEqual(repository.calls[0][1], project)
 
     def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
         invalid = (

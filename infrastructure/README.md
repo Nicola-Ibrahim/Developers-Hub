@@ -15,8 +15,8 @@ This Terraform configuration describes an **optional AWS hosting target**. It is
 Platform operations owns the hosting and local workspace configuration, backup
 and recovery tools, OPA deployment, and Prometheus configuration and alerts.
 Backend authorization owns the Rego decision rules and tests in [policies/](policies/).
-DeveloperPlatform owns the execution of developer-requested resources through
-its [provisioning infrastructure](../src/devops_platform/infra/provisioning/).
+Platform owns the execution of developer-requested resources through
+its [provisioning infrastructure](../src/hub/infra/provisioning/).
 
 | Infrastructure | Responsibility |
 | --- | --- |

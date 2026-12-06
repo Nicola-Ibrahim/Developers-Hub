@@ -15,37 +15,39 @@ from pydantic import ValidationError
 from api.app import create_app
 from api.platform.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
-from devops_platform.application.interfaces.module import DeveloperPlatformModule
-from devops_platform.application.interfaces.operation_progress import OperationProgressReader
-from devops_platform.application.projects.get_project.query import (
+from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.operation_progress import (
+    OperationProgressReader,
+)
+from hub.application.projects.get_project.query import (
     ReadProject,
 )
-from devops_platform.application.projects.list_projects.query import (
+from hub.application.projects.list_projects.query import (
     ReadProjects,
 )
-from devops_platform.application.projects.result import (
+from hub.application.projects.result import (
     EnvironmentDetails,
-    ProjectRegistrationDetails,
+    ProjectDetails,
 )
-from devops_platform.application.resource_management.get_operation.query import (
+from hub.application.resource_management.get_operation.query import (
     ReadOperation,
 )
-from devops_platform.application.resource_management.get_resource.query import (
+from hub.application.resource_management.get_resource.query import (
     ReadResource,
 )
-from devops_platform.application.resource_management.list_resources.query import (
+from hub.application.resource_management.list_resources.query import (
     ReadResources,
 )
-from devops_platform.application.resource_management.read_models import (
+from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from devops_platform.application.resource_management.submit_database_request.command import (
+from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     RequestTemporaryDatabase,
 )
-from devops_platform.application.shared.dto import AccessContext
-from devops_platform.application.shared.errors import PlatformRequestError
-from devops_platform.domain.entities.operation import AcceptedResourceRequest
+from hub.application.shared.dto import AccessContext
+from hub.application.shared.errors import PlatformRequestError
+from hub.domain.resource_management.operation import AcceptedResourceRequest
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
@@ -106,16 +108,15 @@ class FakePlatformQueries:
     async def projects(self, accesses):
         return tuple([await self.project(access, access.project_id) for access in accesses])
 
-    async def project(self, access, project_id) -> ProjectRegistrationDetails:
+    async def project(self, access, project_id) -> ProjectDetails:
         self._authorize(access)
         self._raise_error("project")
         self.calls.append(("project", access, project_id))
-        return ProjectRegistrationDetails(
+        return ProjectDetails(
             project_id=project_id,
             name="demo",
             owning_team_id=uuid4(),
             owning_team_name="platform",
-            repository="example/demo",
             configured=True,
             environments=(EnvironmentDetails(ENVIRONMENT_ID, "dev"),),
         )
@@ -170,7 +171,9 @@ class FakePlatformQueries:
         result = await self.request_database(
             command.access, command.request, command.idempotency_key
         )
-        from devops_platform.domain.entities.operation import AcceptedResourceRequest
+        from hub.domain.resource_management.operation import (
+            AcceptedResourceRequest,
+        )
 
         return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 
@@ -269,7 +272,7 @@ class ApiOnlyPlatformProvider(Provider):
         self.queries = queries
 
     @provide(scope=Scope.REQUEST)
-    def platform_queries(self) -> DeveloperPlatformModule:
+    def platform_queries(self) -> PlatformModule:
         return self.queries
 
     @provide(scope=Scope.REQUEST)

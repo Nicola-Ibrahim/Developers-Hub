@@ -6,8 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from api.core.schemas import ErrorResponse, ValidationDetail
-from devops_platform.application.shared.errors import CatalogForbidden, PlatformRequestError
-from devops_platform.domain import DomainError
+from hub.application.shared.errors import CatalogForbidden, PlatformRequestError
+from hub.domain import DomainError
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError
 from shared.authorization.interfaces import AuthorizationDenied, AuthorizationUnavailable

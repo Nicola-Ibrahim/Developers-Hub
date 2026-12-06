@@ -104,10 +104,10 @@ jobs:
           uv run --frozen python - <<'PYTHON'
           import os
           from pathlib import Path
-          from devops_platform.infra.templates.catalog import FilesystemTemplateCatalog
+          from hub.infra.templates.catalog import FilesystemTemplateCatalog
 
           target = Path(os.environ["RUNNER_TEMP"]) / "generated-fastapi"
-          catalog = FilesystemTemplateCatalog(Path("src/devops_platform/infra/templates/catalogs"))
+          catalog = FilesystemTemplateCatalog(Path("src/hub/infra/templates/catalogs"))
           for item in catalog.render("python-fastapi", "1.0.0", {"application_name": "ci-demo"}):
               path = target / item.path
               path.parent.mkdir(parents=True, exist_ok=True)
