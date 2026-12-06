@@ -93,23 +93,44 @@ class FakePlatformLedgerRepository:
         self.replay_error: Exception | None = None
         self.accepted = AcceptedDatabaseRequest(RESOURCE_ID, OPERATION_ID)
         self.project: ProjectDetails | None = None
+        self.domain_project: Project | None = None
         self.resource: ResourceDetails | None = None
         self.operation: OperationDetails | None = None
 
-    async def create_project(self, project):
-        self.calls.append(("create_project", project))
-        return self.project or ProjectDetails(
-            project.id,
-            project.name.value,
-            project.owning_team_id,
-            project.owning_team_name.value if project.owning_team_name else None,
-            project.configured,
-            tuple(EnvironmentDetails(item.id, item.name.value) for item in project.environments),
-        )
+    async def get(self, project_id):
+        self.calls.append(("get", project_id))
+        return self.domain_project
+
+    async def add(self, project):
+        self.calls.append(("add", project))
+        self.domain_project = project
+
+    async def save(self, project):
+        self.calls.append(("save", project))
+        self.domain_project = project
+
+    async def initialize_project_quota(self, project_id, capacity):
+        self.calls.append(("initialize_project_quota", project_id, capacity))
 
     async def get_project(self, project_id):
-        self.calls.append(("find_project", project_id))
-        return self.project
+        self.calls.append(("get_project", project_id))
+        if self.project is not None:
+            return self.project
+        if self.domain_project is None:
+            return None
+        return ProjectDetails(
+            self.domain_project.id,
+            self.domain_project.name.value,
+            self.domain_project.owning_team_id,
+            self.domain_project.owning_team_name.value
+            if self.domain_project.owning_team_name
+            else None,
+            self.domain_project.configured,
+            tuple(
+                EnvironmentDetails(item.id, item.name.value)
+                for item in self.domain_project.environments
+            ),
+        )
 
     async def replay_request(self, access, key, request_hash):
         self.calls.append(("replay_request", access, key, request_hash))
@@ -189,11 +210,11 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             True,
         )
 
-        result = await CreateProjectHandler(repository).execute(project)
+        result = await CreateProjectHandler(repository, repository).execute(project)
 
         self.assertTrue(result.configured)
-        self.assertEqual(repository.calls[0][0], "create_project")
-        self.assertEqual(repository.calls[0][1], project)
+        self.assertEqual(repository.calls[0][0], "get")
+        self.assertEqual(repository.calls[1][0], "add")
 
     def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
         invalid = (
@@ -372,7 +393,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             repository.calls,
             [
-                ("find_project", PROJECT_ID),
+                ("get_project", PROJECT_ID),
                 ("find_resource", PROJECT_ID, RESOURCE_ID),
                 ("find_operation", PROJECT_ID, OPERATION_ID),
             ],

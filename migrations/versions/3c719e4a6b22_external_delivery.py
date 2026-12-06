@@ -1,4 +1,4 @@
-"""replace internal application delivery with GitHub-backed delivery records
+"""remove internal application delivery and bind GitHub credentials to connectors
 
 Revision ID: 3c719e4a6b22
 Revises: 8d72ac019e40
@@ -55,54 +55,6 @@ def upgrade() -> None:
         "uq_project_connector_account",
         "platform_connectors",
         ["project_id", "provider", "external_account_id"],
-    )
-
-    op.create_table(
-        "workflow_runs",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("repository_id", sa.Uuid(), nullable=False),
-        sa.Column("provider_run_id", sa.String(length=100), nullable=False),
-        sa.Column("workflow_id", sa.String(length=100), nullable=False),
-        sa.Column("workflow_name", sa.String(length=255), nullable=False),
-        sa.Column("status", sa.String(length=30), nullable=False),
-        sa.Column("conclusion", sa.String(length=30)),
-        sa.Column("event", sa.String(length=100), nullable=False),
-        sa.Column("branch", sa.String(length=255), nullable=False),
-        sa.Column("commit_sha", sa.String(length=64), nullable=False),
-        sa.Column("web_url", sa.String(length=500), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["repository_id"], ["connected_repositories.id"], ondelete="CASCADE"
-        ),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("repository_id", "provider_run_id", name="uq_repository_provider_run"),
-    )
-    op.create_index(
-        "ix_workflow_runs_repository_created", "workflow_runs", ["repository_id", "created_at"]
-    )
-    op.create_table(
-        "deployments",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("repository_id", sa.Uuid(), nullable=False),
-        sa.Column("provider_deployment_id", sa.String(length=100), nullable=False),
-        sa.Column("environment", sa.String(length=255), nullable=False),
-        sa.Column("state", sa.String(length=30), nullable=False),
-        sa.Column("ref", sa.String(length=255), nullable=False),
-        sa.Column("commit_sha", sa.String(length=64), nullable=False),
-        sa.Column("web_url", sa.String(length=500)),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["repository_id"], ["connected_repositories.id"], ondelete="CASCADE"
-        ),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "repository_id", "provider_deployment_id", name="uq_repository_provider_deployment"
-        ),
-    )
-    op.create_index(
-        "ix_deployments_repository_created", "deployments", ["repository_id", "created_at"]
     )
 
     op.execute("DELETE FROM outbox_messages WHERE topic LIKE 'devops_platform.applications.%'")

@@ -108,6 +108,21 @@ class SQLAlchemyResourceRepository(ResourceRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def initialize_project_quota(self, project_id: UUID, capacity: Capacity) -> None:
+        budget = await self._session.get(QuotaBudget, ("project", str(project_id)))
+        if budget is None:
+            self._session.add(
+                QuotaBudget(
+                    scope="project",
+                    scope_id=str(project_id),
+                    max_resources=capacity.resources,
+                    max_cpu_millis=capacity.cpu_millis,
+                    max_memory_bytes=capacity.memory_bytes,
+                    max_storage_bytes=capacity.storage_bytes,
+                )
+            )
+            await self._session.flush()
+
     async def replay_request(
         self, access: AccessContext, key: IdempotencyKey, request_hash: str
     ) -> AcceptedResourceRequest | None:

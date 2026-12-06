@@ -2,7 +2,6 @@
 
 from sqlalchemy import MetaData
 
-from hub.infra.persistence.models import delivery as _delivery_models
 from hub.infra.persistence.models import integrations as _integration_models
 from hub.infra.persistence.models import project as _project_models
 from hub.infra.persistence.models import (
@@ -30,7 +29,6 @@ def registered_metadata() -> MetaData:
         _platform_models,
         _project_models,
         _project_access_models,
-        _delivery_models,
         _integration_models,
         _outbox_models,
     )

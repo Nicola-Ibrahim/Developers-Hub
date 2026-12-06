@@ -14,7 +14,6 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
-from hub.domain.errors import DomainError
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
@@ -151,41 +150,38 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         self._record_activity = record_activity
         self._validation_error = validation_error
 
-    async def set_membership(
-        self,
-        *,
-        actor_id: UUID,
-        user_id: UUID,
-        project_id: UUID,
-        role: ProjectRole | None,
-        now: datetime,
-    ) -> None:
-        project_exists = await self.lock_project_membership_admin_scope(project_id)
+    async def membership_state(
+        self, *, user_id: UUID, project_id: UUID
+    ) -> tuple[bool, ProjectRole | None, int]:
+        if not await self.lock_project_membership_admin_scope(project_id):
+            return False, None, 0
         target = await self._session.scalar(
             select(self._user).where(self._user.id == user_id).with_for_update(read=True)
         )
-        if not project_exists or target is None or not target.active:
-            raise self._validation_error("Active user and project are required")
+        if target is None or not target.active:
+            return False, None, 0
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
         )
-        membership = ProjectMembership(user_id, project_id, role) if role is not None else None
-        current_membership = ProjectRole(row.role) if row is not None else None
-        try:
-            ProjectMembershipPolicy(
-                await self._rules.active_admin_count(project_id)
-            ).require_membership_change(
-                actor_id=actor_id,
-                member_id=user_id,
-                current_role=current_membership,
-                role=membership.role if membership is not None else None,
-            )
-        except DomainError as error:
-            raise self._validation_error(error.message) from error
-        if role is None:
+        role = ProjectRole(row.role) if row is not None else None
+        return True, role, await self._rules.active_admin_count(project_id)
+
+    async def save_membership(
+        self,
+        *,
+        actor_id: UUID,
+        membership: ProjectMembership | None,
+        user_id: UUID,
+        project_id: UUID,
+        now: datetime,
+    ) -> None:
+        row = await self._session.get(
+            ProjectMembershipRow, (user_id, project_id), with_for_update=True
+        )
+        if membership is None:
             if row is not None:
                 await self._session.delete(row)
-        elif row is None and membership is not None:
+        elif row is None:
             self._session.add(
                 ProjectMembershipRow(
                     user_id=user_id,
@@ -193,7 +189,7 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
                     role=membership.role.value,
                 )
             )
-        elif row is not None and membership is not None:
+        else:
             row.role = membership.role.value
         await self._record_activity(
             actor_id, user_id, project_id, "membership_changed", "succeeded", now

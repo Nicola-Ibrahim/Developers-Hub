@@ -2,6 +2,10 @@ from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.projects.manage_project_membership.command import (
     ManageProjectMembership,
 )
+from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
+from hub.domain.projects.membership_policy import ProjectMembershipPolicy
+from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
 from shared.mediator import CommandHandler
 
@@ -12,10 +16,36 @@ class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
 
     async def execute(self, command: ManageProjectMembership) -> None:
         role = ProjectRole(command.role) if command.role is not None else None
-        await self.repository.set_membership(
-            actor_id=command.access.user_id,
+        active, current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id,
             project_id=command.project_id,
-            role=role,
+        )
+        if not active:
+            raise PlatformRequestError(
+                "membership_target_not_found", "Active user and project are required", 404
+            )
+        try:
+            ProjectMembershipPolicy(admin_count).require_membership_change(
+                actor_id=command.access.user_id,
+                member_id=command.user_id,
+                current_role=current_role,
+                role=role,
+            )
+            membership = None
+            if role is not None:
+                membership = (
+                    ProjectMembership(
+                        command.user_id, command.project_id, current_role
+                    ).change_role(role)
+                    if current_role is not None
+                    else ProjectMembership(command.user_id, command.project_id, role)
+                )
+        except DomainError as error:
+            raise PlatformRequestError("membership_change_rejected", error.message, 409) from error
+        await self.repository.save_membership(
+            actor_id=command.access.user_id,
+            membership=membership,
+            user_id=command.user_id,
+            project_id=command.project_id,
             now=command.now,
         )

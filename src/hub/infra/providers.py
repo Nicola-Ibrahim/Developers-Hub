@@ -6,7 +6,6 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from backend_settings import BackendSettings
-from hub.application.interfaces.delivery import DeliveryRecordStore
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from hub.application.interfaces.module import PlatformModule as PlatformModuleContract
 from hub.application.interfaces.operation_progress import OperationProgressReader
@@ -28,7 +27,6 @@ from hub.infra.github import GitHubProviderAdapter
 from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from hub.infra.module import PlatformModule
 from hub.infra.operation_progress import CurrentOperationProgressReader
-from hub.infra.persistence.repositories.delivery import SQLAlchemyDeliveryRecordStore
 from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
@@ -108,10 +106,6 @@ class PlatformProvider(Provider):
         self, session: AsyncSession, cipher: ProviderCredentialCipher | None
     ) -> IntegrationRepository:
         return SQLAlchemyIntegrationRepository(session, cipher)
-
-    @provide(scope=Scope.ACTION, provides=DeliveryRecordStore)
-    def delivery_records(self, session: AsyncSession) -> SQLAlchemyDeliveryRecordStore:
-        return SQLAlchemyDeliveryRecordStore(session)
 
     project_directory = provide(
         SQLAlchemyProjectDirectory, provides=ProjectDirectory, scope=Scope.ACTION

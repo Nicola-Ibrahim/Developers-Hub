@@ -493,7 +493,7 @@ def test_initial_migration_is_explicit_snapshot():
 
     delivery = migration_paths["3c719e4a6b22_external_delivery.py"]
     assert re.search(r"revision: str = ['\"]3c719e4a6b22['\"]", delivery)
-    assert "workflow_runs" in delivery
-    assert "deployments" in delivery
+    assert "workflow_runs" not in delivery
+    assert '"deployments"' not in delivery
     assert "project_registrations" in delivery
     assert "application_delivery_steps" in delivery

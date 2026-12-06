@@ -10,6 +10,7 @@ from hub.application.resource_management.read_models import (
     ResourceDetails,
 )
 from hub.application.shared.dto import AccessContext
+from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import AcceptedResourceRequest
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
@@ -144,6 +145,9 @@ class ResourceActivity:
 
 class ResourceRepository(ABC):
     """Resource aggregate persistence used by application use cases and queries."""
+
+    @abstractmethod
+    async def initialize_project_quota(self, project_id: UUID, capacity: Capacity) -> None: ...
 
     @abstractmethod
     async def replay_request(

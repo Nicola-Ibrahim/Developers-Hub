@@ -25,6 +25,7 @@ from hub.application.shared.errors import PlatformRequestError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
@@ -94,7 +95,12 @@ async def register(database, command, project_id, team_id):
             ),
             configured=True,
         )
-        return await SQLAlchemyProjectRepository(session).create_project(registration)
+        projects = SQLAlchemyProjectRepository(session)
+        await projects.add(registration)
+        await SQLAlchemyResourceRepository(session).initialize_project_quota(
+            project_id, Capacity(3, 2000, 2147483648, 5368709120)
+        )
+        return await projects.get_project(project_id)
 
 
 async def request(
