@@ -18,8 +18,9 @@ class ConnectRepositoryHandler(CommandHandler[ConnectRepository]):
         self.repository, self.github = repository, github
 
     async def execute(self, command: ConnectRepository) -> RepositoryDetails:
+        assert command.project_id is not None
         credential = await self.repository.get_connector_credential(
-            project_id=command.access.project_id, connector_id=command.connector_id
+            project_id=command.project_id, connector_id=command.connector_id
         )
         available = await self.github.list_repositories(credential.access_token)
         selected = next(
@@ -36,7 +37,7 @@ class ConnectRepositoryHandler(CommandHandler[ConnectRepository]):
             )
         repository = ConnectedRepository(
             uuid4(),
-            command.access.project_id,
+            command.project_id,
             command.connector_id,
             Provider.GITHUB,
             selected.provider_repository_id,

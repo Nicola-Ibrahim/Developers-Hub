@@ -9,21 +9,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 
-from api.core.dependencies import ProjectAccess, TargetAccess
+from api.core.dependencies import ProjectCredentials, TargetCredentials
 from api.core.errors import APIError, handle_api_error, handle_validation_error
 from api.core.middlewares.request_boundary import request_boundary
 from api.core.pagination import decode_cursor, encode_cursor, parse_cursor_timestamp
 from api.core.schemas import Contract
 from api.settings.config import BrowserCookiePolicy
-from hub.application.shared.dto import BrowserTargetAccess
-from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
-from identity.contracts import AuthenticatedPrincipal
-from identity.domain.records import SessionPrincipal
 from shared.authorization.credentials import RequestCredentials
-from shared.result import Result
 
 
 @pytest.mark.parametrize("value", ["", "-", "e30", "A" * 513])
@@ -73,42 +66,12 @@ def test_validation_details_hide_inputs_and_unknown_property_names():
     assert "private" not in response.text
 
 
-def test_project_access_uses_path_and_preserves_credential_scope():
-    selected_project = uuid4()
-    user_id = uuid4()
-
-    class Identity:
-        async def query(self, query):
-            if isinstance(query, AuthenticateApiTokenQuery):
-                return Result.ok(
-                    AuthenticatedPrincipal(
-                        user_id, selected_project, uuid4(), "developer", frozenset()
-                    )
-                )
-            assert isinstance(query, AuthenticateSessionQuery)
-            return Result.ok(
-                SessionPrincipal(
-                    user_id,
-                    "user",
-                    uuid4(),
-                    query.project_id,
-                    None,
-                    "developer",
-                    (),
-                    (),
-                    "",
-                )
-            )
-
+def test_project_credentials_validate_path_and_preserve_credentials():
     class SessionVerifier:
         def verify(self, token: str) -> bool:
             return token == "session"
 
     class CredentialsProvider(Provider):
-        @provide(scope=Scope.REQUEST)
-        def identity(self) -> IdentityModule:
-            return Identity()
-
         @provide(scope=Scope.REQUEST)
         def credentials(self) -> RequestCredentials:
             return RequestCredentials()
@@ -126,12 +89,12 @@ def test_project_access_uses_path_and_preserves_credential_scope():
     app.add_exception_handler(APIError, handle_api_error)
 
     @app.get("/projects/{project_id}/items")
-    def list_items(access: ProjectAccess):
-        return {"project_id": access.project_id}
+    def list_items(project_id: UUID, credentials: ProjectCredentials):
+        return {"project_id": str(project_id), "credentials": credentials}
 
     @app.get("/items/{item_id}")
-    def get_item(access: TargetAccess):
-        return {"resolve_ownership": isinstance(access, BrowserTargetAccess)}
+    def get_item(item_id: int, credentials: TargetCredentials):
+        return {"item_id": item_id, "credentials": credentials}
 
     container = make_async_container(CredentialsProvider(), FastapiProvider())
     setup_dishka(container, app)
@@ -139,15 +102,13 @@ def test_project_access_uses_path_and_preserves_credential_scope():
         requested = uuid4()
         path = f"/projects/{requested}/items"
         token = {"Authorization": "Bearer token"}
-        assert client.get(path, headers=token).status_code == 403
-        assert client.get(f"/projects/{selected_project}/items", headers=token).status_code == 200
-        assert client.get("/items/101", headers=token).json() == {"resolve_ownership": False}
-
-        client.cookies.set("devops_session", "session")
-        response = client.get(path)
+        response = client.get(path, headers=token)
         assert response.status_code == 200
-        assert response.json() == {"project_id": str(requested)}
-        conflict = client.get(path, headers={"X-Project-ID": str(selected_project)})
+        assert response.json() == {"project_id": str(requested), "credentials": "token"}
+        assert client.get("/items/101", headers=token).json() == {
+            "item_id": 101,
+            "credentials": "token",
+        }
+        conflict = client.get(path, headers={"X-Project-ID": str(uuid4())})
         assert conflict.status_code == 400
         assert conflict.json()["code"] == "project_context_conflict"
-        assert client.get("/items/101").json() == {"resolve_ownership": True}

@@ -11,4 +11,5 @@ class ListProjectMembersHandler(QueryHandler[ListProjectMembers]):
         self.repository = repository
 
     async def execute(self, query: ListProjectMembers) -> tuple[ProjectMemberDetails, ...]:
+        assert query.project_id is not None
         return await self.repository.list_project_members(project_id=query.project_id)

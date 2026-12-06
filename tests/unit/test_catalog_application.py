@@ -11,24 +11,17 @@ from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
 from hub.application.resource_management.catalog.query import ListCatalog
-from hub.application.shared.dto import AccessContext
 from hub.authorization import ALL_SCOPES
 
 
 class ReadCatalogTests(unittest.TestCase):
     def setUp(self) -> None:
         self.project_id = UUID("11111111-1111-4111-8111-111111111111")
-        self.access = AccessContext(
-            user_id=UUID("22222222-2222-4222-8222-222222222222"),
-            project_id=self.project_id,
-            role="developer",
-            scopes=frozenset({"catalog:read"}),
-        )
 
     def test_returns_disabled_option_for_authorized_project(self) -> None:
         result = asyncio.run(
             ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                ListCatalog(access=self.access)
+                ListCatalog(project_id=self.project_id)
             )
         )
 
@@ -48,17 +41,11 @@ class ReadCatalogTests(unittest.TestCase):
 
     def test_preserves_project_context(self) -> None:
         other_project = UUID("33333333-3333-4333-8333-333333333333")
-        access = AccessContext(
-            user_id=self.access.user_id,
-            project_id=other_project,
-            role="developer",
-            scopes=frozenset({"catalog:read"}),
-        )
 
         self.assertEqual(
             asyncio.run(
                 ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                    ListCatalog(access=access)
+                    ListCatalog(project_id=other_project)
                 )
             ).project_id,
             other_project,

@@ -3,7 +3,6 @@ from hub.application.resource_management.get_operation.query import (
     GetOperation,
 )
 from hub.application.resource_management.read_models import OperationDetails
-from hub.application.shared.dto import require_resolved_access
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import QueryHandler
 
@@ -13,9 +12,8 @@ class ReadOperationHandler(QueryHandler[GetOperation]):
         self.repository = repository
 
     async def execute(self, query: GetOperation) -> OperationDetails:
-        operation = await self.repository.find_operation(
-            require_resolved_access(query.access).project_id, query.operation_id
-        )
+        assert query.project_id is not None
+        operation = await self.repository.find_operation(query.project_id, query.operation_id)
         if operation is None:
             raise resource_not_found()
         return operation

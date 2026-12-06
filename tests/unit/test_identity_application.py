@@ -40,14 +40,6 @@ class FakeRepository:
         self.calls.append(("revoke_api_token", token_id, revoked_at))
 
 
-class FakeTransaction:
-    def __init__(self, repository):
-        self.repository = repository
-
-    async def run(self, action):
-        return await action(self.repository)
-
-
 class FakeHasher:
     def digest(self, token):
         return "synthetic-digest"
@@ -67,9 +59,9 @@ def test_authenticate_api_token_reads_repository_and_rejects_malformed_before_qu
     )
     repository = FakeRepository(credential=snapshot)
     result = asyncio.run(
-        AuthenticateApiTokenHandler(
-            FakeTransaction(repository), PepperedTokenHasher("p" * 32)
-        ).execute(AuthenticateApiTokenQuery(token=TOKEN))
+        AuthenticateApiTokenHandler(repository, PepperedTokenHasher("p" * 32)).execute(
+            AuthenticateApiTokenQuery(token=TOKEN)
+        )
     )
     assert result.role == "developer"
     assert result.scopes == frozenset({"catalog:read"})
@@ -78,9 +70,9 @@ def test_authenticate_api_token_reads_repository_and_rejects_malformed_before_qu
     for invalid in (None, "short", "x" * 257):
         with pytest.raises(AuthenticationRejected):
             asyncio.run(
-                AuthenticateApiTokenHandler(
-                    FakeTransaction(repository), PepperedTokenHasher("p" * 32)
-                ).execute(AuthenticateApiTokenQuery(token=invalid))
+                AuthenticateApiTokenHandler(repository, PepperedTokenHasher("p" * 32)).execute(
+                    AuthenticateApiTokenQuery(token=invalid)
+                )
             )
     assert len(repository.calls) == 1
 
@@ -110,7 +102,7 @@ def test_authenticate_api_token_rejects_invalid_repository_snapshot(changes):
     repository = FakeRepository(credential=ApiTokenAuthenticationDetails(**values))
     with pytest.raises(AuthenticationRejected):
         asyncio.run(
-            AuthenticateApiTokenHandler(FakeTransaction(repository), FakeHasher()).execute(
+            AuthenticateApiTokenHandler(repository, FakeHasher()).execute(
                 AuthenticateApiTokenQuery(token=TOKEN)
             )
         )
@@ -121,9 +113,7 @@ def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
     missing = FakeRepository(token=None)
     assert (
         asyncio.run(
-            RevokeApiTokenHandler(FakeTransaction(missing)).execute(
-                RevokeApiTokenCommand(token_id=token_id)
-            )
+            RevokeApiTokenHandler(missing).execute(RevokeApiTokenCommand(token_id=token_id))
         )
         is False
     )
@@ -133,9 +123,7 @@ def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
     repository = FakeRepository(token=existing)
     assert (
         asyncio.run(
-            RevokeApiTokenHandler(FakeTransaction(repository)).execute(
-                RevokeApiTokenCommand(token_id=token_id)
-            )
+            RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
         )
         is True
     )
@@ -150,9 +138,7 @@ def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
     repository.token = ApiTokenStatus(token_id, existing.user_id, existing.project_id, NOW)
     assert (
         asyncio.run(
-            RevokeApiTokenHandler(FakeTransaction(repository)).execute(
-                RevokeApiTokenCommand(token_id=token_id)
-            )
+            RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
         )
         is True
     )

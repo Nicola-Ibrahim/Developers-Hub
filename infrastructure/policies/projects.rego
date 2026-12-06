@@ -2,6 +2,20 @@ package devops.projects
 
 default allow := false
 
+allow if {
+	input.action == "projects.create"
+	input.subject.role == "system"
+	input.subject.id == "00000000-0000-0000-0000-000000000000"
+	input.resource.project_id == null
+}
+
+allow if {
+	input.action == "projects.admin.bootstrap"
+	input.subject.role == "system"
+	input.subject.id == "00000000-0000-0000-0000-000000000000"
+	input.resource.project_id == null
+}
+
 project_read_actions := {
 	"projects.get",
 	"projects.list",

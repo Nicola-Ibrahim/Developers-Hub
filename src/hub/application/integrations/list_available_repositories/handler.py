@@ -12,9 +12,10 @@ class ListAvailableRepositoriesHandler(QueryHandler[ListAvailableRepositories]):
         self.repository, self.github = repository, github
 
     async def execute(self, query: ListAvailableRepositories) -> tuple[AvailableRepository, ...]:
+        assert query.project_id is not None
         credential = await self.repository.get_connector_credential(
-            project_id=query.access.project_id, connector_id=query.connector_id
+            project_id=query.project_id, connector_id=query.connector_id
         )
-        if credential.connector.project_id != query.access.project_id:
+        if credential.connector.project_id != query.project_id:
             raise ValueError("Connector project mismatch")
         return await self.github.list_repositories(credential.access_token)

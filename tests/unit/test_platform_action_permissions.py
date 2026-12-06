@@ -1,4 +1,4 @@
-"""Platform authorization facts use trusted access and the shared dispatch contract."""
+"""OPA requests contain stable business actions and facts from the Module."""
 
 import asyncio
 from uuid import uuid4
@@ -7,10 +7,7 @@ import pytest
 
 from hub.application.projects.get_project.query import GetProject
 from hub.application.projects.list_projects.query import ListProjects
-from hub.application.resource_management.read_connection.query import (
-    GetDatabaseConnection,
-)
-from hub.application.shared.dto import AccessContext
+from hub.application.resource_management.read_connection.query import GetDatabaseConnection
 from hub.application.shared.errors import CatalogForbidden
 from hub.authorization import ALL_SCOPES, authorization_facts
 from shared.authorization.dispatch import operation_id, require_authorized
@@ -24,50 +21,46 @@ class Authorizer:
 
     async def evaluate(self, request):
         self.requests.append(request)
-        return AuthorizationDecision(self.allowed)
+        return AuthorizationDecision(self.allowed, "unit-test")
 
 
-def test_all_scopes_remains_the_token_vocabulary() -> None:
-    assert ALL_SCOPES == (
-        "catalog:read",
-        "resources:read",
-        "resources:write",
-        "connections:read",
+def test_scope_vocabulary_remains_explicit() -> None:
+    assert ALL_SCOPES == ("catalog:read", "resources:read", "resources:write", "connections:read")
+
+
+def test_authorization_facts_use_stable_action_and_trusted_primitives() -> None:
+    actor_id, project_id = uuid4(), uuid4()
+    message = GetProject(actor_id=actor_id, project_id=project_id)
+    facts = authorization_facts(
+        message,
+        actor_id=actor_id,
+        project_id=project_id,
+        role="developer",
+        scopes=("resources:read",),
     )
-
-
-def test_request_uses_shared_operation_id_and_trusted_envelope() -> None:
-    access = AccessContext(uuid4(), uuid4(), "developer", frozenset({"resources:read"}))
-    message = GetProject(access=access, project_id=access.project_id)
-    facts = authorization_facts(message, access)
     authorizer = Authorizer(True)
-
     asyncio.run(require_authorized(authorizer, message, facts, CatalogForbidden()))
+    request = authorizer.requests[0]
+    assert request.action == operation_id(message) == "projects.get"
+    assert request.subject_id == actor_id
+    assert request.subject_project_id == project_id
+    assert request.project_id == project_id
 
-    assert authorizer.requests[0].action == operation_id(message)
-    assert authorizer.requests[0].subject_id == access.user_id
-    assert authorizer.requests[0].subject_project_id == access.project_id
-    assert authorizer.requests[0].project_id == access.project_id
 
-
-def test_shared_denial_raises_the_transport_contract_exception() -> None:
-    access = AccessContext(uuid4(), uuid4(), "developer", frozenset())
-    message = GetDatabaseConnection(access=access, resource_id=uuid4())
-    authorizer = Authorizer(False)
-
+def test_shared_denial_raises_existing_application_error() -> None:
+    actor_id, project_id = uuid4(), uuid4()
+    message = GetDatabaseConnection(actor_id=actor_id, project_id=project_id, resource_id=uuid4())
+    facts = authorization_facts(
+        message, actor_id=actor_id, project_id=project_id, role="developer", scopes=()
+    )
     with pytest.raises(CatalogForbidden):
-        asyncio.run(
-            require_authorized(
-                authorizer, message, authorization_facts(message), CatalogForbidden()
-            )
-        )
+        asyncio.run(require_authorized(Authorizer(False), message, facts, CatalogForbidden()))
 
 
-def test_read_projects_facts_can_be_built_for_each_distinct_subject_project() -> None:
-    project_id = uuid4()
-    access = AccessContext(uuid4(), project_id, "developer", frozenset(ALL_SCOPES))
-    message = ListProjects(user_id=access.user_id, accesses=(access,))
-    facts = authorization_facts(message, access, project_id=project_id)
+def test_list_projects_is_actor_scoped_without_synthetic_access_collections() -> None:
+    actor_id = uuid4()
+    message = ListProjects(actor_id=actor_id)
+    facts = authorization_facts(message, actor_id=actor_id, project_id=None, role=None, scopes=())
     assert facts.resource_kind == "projects"
-    assert facts.project_id == project_id
-    assert facts.subject_id == access.user_id
+    assert facts.project_id is None
+    assert facts.subject_id == actor_id

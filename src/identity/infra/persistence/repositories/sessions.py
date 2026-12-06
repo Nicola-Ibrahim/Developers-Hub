@@ -388,5 +388,5 @@ class SQLAlchemySessionRepository(SessionRepository):
 def identity_repositories_for_session(
     session: AsyncSession, project_access: IdentityProjectAccess
 ) -> tuple[SQLAlchemyUserRepository, SQLAlchemySessionRepository]:
-    users = SQLAlchemyUserRepository(session, project_access)
+    users = SQLAlchemyUserRepository(session)
     return users, SQLAlchemySessionRepository(session, users, project_access)

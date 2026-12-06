@@ -1,14 +1,16 @@
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.resource_management.read_models import OperationDetails
-from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from shared.mediator import Query
 
 
 class GetOperation(BaseModel, Query[OperationDetails]):
+    authorization_action: ClassVar[str] = "resources.operations.get"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext | BrowserTargetAccess
+    actor_id: UUID | None = None
+    project_id: UUID | None = None
     operation_id: UUID

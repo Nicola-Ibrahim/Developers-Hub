@@ -20,6 +20,7 @@ from api.app import create_app
 from api.core.errors import APIError
 from backend import BackendContainer
 from backend_settings import BackendSettings
+from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.create_project.command import (
     CreateProject,
 )
@@ -31,7 +32,6 @@ from hub.infra.persistence.models.resources import Resource
 from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRules,
 )
-from hub.infra.project_commands import CreateProjectCommandHandler
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_api_token.handler import RevokeApiTokenHandler
@@ -129,14 +129,15 @@ async def create_project_with_container(database: AsyncEngine, config, project):
     container = BackendContainer(*config, engine=database).combined()
     try:
         async with container() as scope:
-            handler = await scope.get(CreateProjectCommandHandler)
-            return await handler.execute(
+            module = await scope.get(PlatformModule)
+            result = await module.execute(
                 CreateProject(
                     name=project,
                     owning_team="test-team",
                     environments=("dev",),
                 )
             )
+            return result.value
     finally:
         await container.close()
 
@@ -564,6 +565,15 @@ def test_concurrent_token_revocation_preserves_first_timestamp_and_single_audit(
 
                 return await unit.run(run_action, lambda result: result)
 
+    class RevokeAction:
+        def __init__(self, transaction):
+            self.transaction = transaction
+
+        async def execute(self, command):
+            return await self.transaction.run(
+                lambda repository: RevokeApiTokenHandler(repository).execute(command)
+            )
+
     async def wait_until_second_is_blocked():
         await asyncio.wait_for(second_query_started.wait(), timeout=10)
         for _ in range(500):
@@ -581,13 +591,13 @@ def test_concurrent_token_revocation_preserves_first_timestamp_and_single_audit(
     async def exercise():
         tasks = []
         try:
-            first_handler = RevokeApiTokenHandler(PausingTransaction())
+            first_handler = RevokeAction(PausingTransaction())
             first_task = asyncio.create_task(
                 first_handler.execute(RevokeApiTokenCommand(token_id=token_id))
             )
             tasks.append(first_task)
             await asyncio.wait_for(first_token_locked.wait(), timeout=10)
-            second_handler = RevokeApiTokenHandler(ObservedTransaction())
+            second_handler = RevokeAction(ObservedTransaction())
             second_task = asyncio.create_task(
                 second_handler.execute(RevokeApiTokenCommand(token_id=token_id))
             )

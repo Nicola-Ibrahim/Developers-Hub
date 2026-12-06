@@ -7,7 +7,6 @@ from dishka import Provider, Scope, make_async_container, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend_composition import (
-    IdentityApiTransactionProvider,
     IdentityPlatformIntegrationProvider,
 )
 from backend_settings import BackendSettings
@@ -189,7 +188,6 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
         container = make_async_container(
             RootProvider(),
             IdentityProvider(),
-            IdentityApiTransactionProvider(),
             IdentityPlatformIntegrationProvider(),
         )
         try:

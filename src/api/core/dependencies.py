@@ -19,7 +19,6 @@ from api.identity.authentication.credentials import (
     require_cookie_session,
 )
 from api.identity.principal.schemas import PrincipalView
-from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from hub.application.shared.errors import PlatformRequestError
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
@@ -78,23 +77,11 @@ async def _authenticate_project_principal(
     )
 
 
-def _access(principal: PrincipalView) -> AccessContext:
-    return AccessContext(
-        principal.user_id, principal.project_id, principal.role, frozenset(principal.scopes)
-    )
-
-
 @inject
 async def current_principal(
     credentials: Credentials, identity: FromDishka[IdentityModule]
 ) -> PrincipalView:
     return await _authenticate_project_principal(credentials, identity)
-
-
-async def platform_access(
-    principal: Annotated[PrincipalView, Depends(current_principal)],
-) -> AccessContext:
-    return _access(principal)
 
 
 def validate_project_header(request: Request, project_id: UUID) -> None:
@@ -112,31 +99,14 @@ def validate_project_header(request: Request, project_id: UUID) -> None:
 
 
 @inject
-async def project_access(
+async def project_credentials(
     project_id: UUID,
     request: Request,
     credentials: Credentials,
-    identity: FromDishka[IdentityModule],
-) -> AccessContext:
+) -> RequestIdentity:
     validate_project_header(request, project_id)
-    return _access(await _authenticate_project_principal(credentials, identity, project_id))
+    return credentials
 
 
-@inject
-async def target_access(
-    credentials: Credentials, identity: FromDishka[IdentityModule]
-) -> AccessContext | BrowserTargetAccess:
-    return await resolve_target_access(credentials, identity)
-
-
-async def resolve_target_access(
-    credentials: RequestIdentity, identity: IdentityModule
-) -> AccessContext | BrowserTargetAccess:
-    if isinstance(credentials, BrowserCredentials):
-        principal = await _authenticate_browser(credentials, identity, None)
-        return BrowserTargetAccess(user_id=principal.user_id)
-    return _access(await _authenticate_project_principal(credentials, identity))
-
-
-ProjectAccess = Annotated[AccessContext, Depends(project_access)]
-TargetAccess = Annotated[AccessContext | BrowserTargetAccess, Depends(target_access)]
+ProjectCredentials = Annotated[RequestIdentity, Depends(project_credentials)]
+TargetCredentials = Credentials

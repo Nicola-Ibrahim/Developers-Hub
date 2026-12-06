@@ -10,8 +10,10 @@ class ListWorkflowsHandler(QueryHandler[ListWorkflows]):
         self.integrations, self.github = integrations, github
 
     async def execute(self, query: ListWorkflows) -> tuple[WorkflowDetails, ...]:
+        assert query.project_id is not None
+        assert query.actor_id is not None
         slug, credential = await connector_for(
-            self.integrations, query.access, query.repository_id, write=False
+            self.integrations, query.actor_id, query.project_id, query.repository_id, write=False
         )
         rows = await self.github.list_workflows(credential.access_token, slug)
         return tuple(workflow(row) for row in rows)

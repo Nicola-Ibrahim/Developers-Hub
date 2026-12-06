@@ -244,14 +244,10 @@ def test_packaged_stack():
 import asyncio, json
 from datetime import UTC, datetime
 from pathlib import Path
-from dishka import Scope
 from backend import BackendContainer
-from hub.infra.project_commands import CreateProjectCommandHandler
+from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.bootstrap_project_admin.command import (
     BootstrapProjectAdmin,
-)
-from hub.application.projects.bootstrap_project_admin.handler import (
-    BootstrapProjectAdminHandler,
 )
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
@@ -266,13 +262,13 @@ async def seed():
     container = BackendContainer(BackendSettings(), DatabaseSettings()).combined()
     try:
         async with container() as request_scope:
-            async with request_scope(scope=Scope.ACTION) as action_scope:
-                registration = await action_scope.get(CreateProjectCommandHandler)
-                project = await registration.execute(
-                    CreateProject(
-                        name="demo", owning_team="platform",
-                    )
+            module = await request_scope.get(PlatformModule)
+            result = await module.execute(
+                CreateProject(
+                    name="demo", owning_team="platform",
                 )
+            )
+            project = result.value
             create_user = await request_scope.get(CreateUserHandler)
             password = (
                 Path("/tmp/acceptance_password").read_text().strip()
@@ -280,13 +276,13 @@ async def seed():
             user_id = await create_user.execute(
                 CreateUserCommand(user_name="demo", password=password)
             )
-            async with request_scope(scope=Scope.ACTION) as action_scope:
-                bootstrap = await action_scope.get(BootstrapProjectAdminHandler)
-                await bootstrap.execute(
-                    BootstrapProjectAdmin(
-                        user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
+            bootstrap = await module.execute(
+                BootstrapProjectAdmin(
+                    user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
                 )
-                )
+            )
+            if bootstrap.is_fail:
+                raise bootstrap.failure.error
         print(
             json.dumps({"project_id": str(project.project_id), "user_id": str(user_id)})
         )

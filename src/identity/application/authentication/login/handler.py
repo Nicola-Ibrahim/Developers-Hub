@@ -7,7 +7,6 @@ from uuid import UUID
 
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginResult
-from identity.application.interfaces.identity_transactions import IdentityTransaction
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
 from identity.domain.aggregates.user import User
@@ -24,13 +23,15 @@ from shared.mediator import CommandHandler
 class LoginHandler(CommandHandler[LoginCommand]):
     def __init__(
         self,
-        transaction: IdentityTransaction,
+        users: UserRepository,
+        sessions: SessionRepository,
         passwords: PasswordHasher,
         tokens: TokenGenerator,
         hasher: TokenHasher,
         session_token_issuer: SessionTokenIssuer,
     ) -> None:
-        self.transaction = transaction
+        self.users = users
+        self.sessions = sessions
         self.passwords = passwords
         self.tokens = tokens
         self.hasher = hasher
@@ -38,13 +39,18 @@ class LoginHandler(CommandHandler[LoginCommand]):
 
     async def execute(self, command: LoginCommand) -> LoginResult:
         name = UserName(command.user_name).value
+        account = await self.load_account(name)
+        accepted, replacement_hash = await self.prepare_login(command, account)
+        return await self.persist_login(command, name, account, accepted, replacement_hash)
 
-        async def read_account(
-            users: UserRepository, _sessions: SessionRepository
-        ) -> AccountCredentials | None:
-            return await users.find_login_account(name)
+    async def load_account(self, user_name: str) -> AccountCredentials | None:
+        """Read the credential snapshot; the Module commits this read phase."""
+        return await self.users.find_login_account(UserName(user_name).value)
 
-        account = await self.transaction.run(read_account)
+    async def prepare_login(
+        self, command: LoginCommand, account: AccountCredentials | None
+    ) -> tuple[bool, str | None]:
+        """Verify/hash credentials in memory, after the read transaction has closed."""
         password_matches = await asyncio.to_thread(
             self.passwords.verify,
             command.password,
@@ -62,46 +68,43 @@ class LoginHandler(CommandHandler[LoginCommand]):
         replacement_hash = None
         if account is not None and accepted and self.passwords.needs_rehash(account.password_hash):
             replacement_hash = await asyncio.to_thread(self.passwords.hash, command.password)
+        return accepted, replacement_hash
 
-        async def complete_login(
-            users: UserRepository, sessions: SessionRepository
-        ) -> tuple[tuple[SessionPrincipal, UUID, datetime], str, str] | None:
-            now = datetime.now(UTC)
-            login_account = await users.record_login_attempt(
-                user_name=name,
-                username_digest=self.hasher.digest(name),
-                expected_version=account.credential_version if account is not None else None,
-                accepted=accepted,
-                replacement_password_hash=replacement_hash,
-                now=now,
-            )
-            if login_account is None:
-                return None
-            return await self._issue_credentials(sessions, *login_account, now)
-
-        result = await self.transaction.run(complete_login)
+    async def persist_login(
+        self,
+        command: LoginCommand,
+        name: str,
+        account: AccountCredentials | None,
+        accepted: bool,
+        replacement_hash: str | None,
+    ) -> LoginResult:
+        """Revalidate the credential version and persist login/session atomically."""
+        now = datetime.now(UTC)
+        login_account = await self.users.record_login_attempt(
+            user_name=name,
+            username_digest=self.hasher.digest(name),
+            expected_version=account.credential_version if account is not None else None,
+            accepted=accepted,
+            replacement_password_hash=replacement_hash,
+            now=now,
+        )
+        result = (
+            await self._issue_credentials(self.sessions, *login_account, now)
+            if login_account is not None
+            else None
+        )
         if result is None:
             raise SessionAuthenticationRejected()
         (principal, _, expires), token, csrf = result
         project_id = command.project_id
         if project_id is not None:
-
-            async def select_project(
-                _users: UserRepository, sessions: SessionRepository
-            ) -> SessionPrincipal | None:
-                return await sessions.select_project(
-                    token_digest=self.hasher.digest(token),
-                    project_id=project_id,
-                    now=datetime.now(UTC),
-                )
-
-            selected = await self.transaction.run(select_project)
+            selected = await self.sessions.select_project(
+                token_digest=self.hasher.digest(token),
+                project_id=project_id,
+                now=datetime.now(UTC),
+            )
             if selected is None:
-
-                async def revoke_login(_users: UserRepository, sessions: SessionRepository) -> None:
-                    await sessions.logout(self.hasher.digest(token), datetime.now(UTC))
-
-                await self.transaction.run(revoke_login)
+                await self.sessions.logout(self.hasher.digest(token), datetime.now(UTC))
                 raise SessionAuthenticationRejected()
             principal = selected
         return LoginResult(token, csrf, replace(principal, csrf_token=csrf), expires)

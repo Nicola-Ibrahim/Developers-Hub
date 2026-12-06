@@ -13,6 +13,7 @@ class ReadResourcesHandler(QueryHandler[ListResources]):
         self.repository = repository
 
     async def execute(self, query: ListResources) -> tuple[ResourceDetails, ...]:
+        assert query.project_id is not None
         try:
             status = ResourceStatus(query.status) if query.status is not None else None
         except ValueError as error:

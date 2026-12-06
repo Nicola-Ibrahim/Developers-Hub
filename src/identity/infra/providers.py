@@ -25,10 +25,12 @@ from identity.infra.module import IdentityModule as RequestIdentityModule
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
+from identity.infra.request_authenticator import IdentityRequestAuthenticator
 from identity.infra.security.jwt import JwtSessionTokens
 from identity.infra.security.opaque_secrets import PepperedTokenHasher, SecureTokenGenerator
 from identity.infra.security.passwords import Argon2idPasswordHasher
 from shared.authorization.credentials import RequestCredentials
+from shared.authorization.interfaces import RequestAuthenticator
 from shared.infra.dispatch import register_handlers
 
 
@@ -40,9 +42,7 @@ class IdentityTokenScopePolicy:
 class IdentityProvider(Provider):
     """Register Identity services and automatically discovered handlers.
 
-    Credential-verification and setup handlers remain REQUEST-scoped because
-    their transaction adapters own their database transactions. Ordinary
-    Identity handlers and repositories resolve inside the enclosing ACTION
+    Identity handlers and repositories resolve in the enclosing ACTION
     transaction provided by ``shared.db``.
     """
 
@@ -93,10 +93,10 @@ class IdentityProvider(Provider):
     def hasher(self, settings: BackendSettings) -> TokenHasher:
         return PepperedTokenHasher(settings.token_pepper.get_secret_value())
 
-    create_user = provide(CreateUserHandler, scope=Scope.REQUEST)
-    set_user_status = provide(SetUserStatusHandler, scope=Scope.REQUEST)
-    start_password_setup = provide(StartPasswordSetupHandler, scope=Scope.REQUEST)
-    complete_password_setup = provide(CompletePasswordSetupHandler, scope=Scope.REQUEST)
+    create_user = provide(CreateUserHandler, scope=Scope.ACTION)
+    set_user_status = provide(SetUserStatusHandler, scope=Scope.ACTION)
+    start_password_setup = provide(StartPasswordSetupHandler, scope=Scope.ACTION)
+    complete_password_setup = provide(CompletePasswordSetupHandler, scope=Scope.ACTION)
 
     @provide(scope=Scope.REQUEST, provides=IdentityModule)
     def identity_module(
@@ -104,7 +104,11 @@ class IdentityProvider(Provider):
     ) -> RequestIdentityModule:
         return RequestIdentityModule(container, credentials)
 
-    revoke_api_token = provide(RevokeApiTokenHandler, scope=Scope.REQUEST)
+    @provide(scope=Scope.REQUEST, provides=RequestAuthenticator)
+    def request_authenticator(self, identity: IdentityModule) -> RequestAuthenticator:
+        return IdentityRequestAuthenticator(identity)
+
+    revoke_api_token = provide(RevokeApiTokenHandler, scope=Scope.ACTION)
 
     def create_personal_token_handler(
         self,

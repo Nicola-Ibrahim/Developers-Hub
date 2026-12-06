@@ -8,8 +8,8 @@ from hub.application.resource_management.read_connection.query import (
     DatabaseConnection,
     GetDatabaseConnection,
 )
-from hub.application.shared.dto import require_resolved_access
 from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
 from shared.mediator import QueryHandler
 
 
@@ -20,12 +20,28 @@ class GetDatabaseConnectionQueryHandler(QueryHandler[GetDatabaseConnection]):
         self.repository, self.cipher = repository, cipher
 
     async def execute(self, query: GetDatabaseConnection) -> DatabaseConnection:
-        access = require_resolved_access(query.access)
+        assert query.project_id is not None
+        assert query.actor_id is not None
         if self.cipher is None:
             raise PlatformRequestError(
                 "credentials_unavailable", "Resource access is unavailable", 503
             )
-        secret = await self.repository.connection(access=access, resource_id=query.resource_id)
+        lifecycle = await self.repository.load_lifecycle_for_update(
+            project_id=query.project_id, resource_id=query.resource_id, shared_lock=True
+        )
+        now = await self.repository.current_time()
+        try:
+            lifecycle.require_connection(now)
+        except DomainError as error:
+            raise PlatformRequestError(
+                "resource_not_ready", "Resource access is not available", 409
+            ) from error
+        secret = await self.repository.connection(
+            project_id=query.project_id,
+            actor_id=query.actor_id,
+            resource_id=query.resource_id,
+            now=now,
+        )
         credentials = self.cipher.decrypt(secret.resource_id, secret.ciphertext, secret.key_id)
         hostpart = f"[{secret.host}]" if ":" in secret.host else secret.host
         return DatabaseConnection(

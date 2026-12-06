@@ -9,7 +9,9 @@ class GetWorkflowLogsHandler(QueryHandler[GetWorkflowLogs]):
         self.integrations, self.github = integrations, github
 
     async def execute(self, query: GetWorkflowLogs) -> tuple[tuple[str, str], ...]:
+        assert query.project_id is not None
+        assert query.actor_id is not None
         slug, credential = await connector_for(
-            self.integrations, query.access, query.repository_id, write=False
+            self.integrations, query.actor_id, query.project_id, query.repository_id, write=False
         )
         return await self.github.get_workflow_logs(credential.access_token, slug, query.run_id)

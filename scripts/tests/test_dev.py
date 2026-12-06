@@ -51,15 +51,15 @@ class DeveloperCommandTests(unittest.TestCase):
             '    token) printf "mock-token\\n" ;;\n'
             '    project) printf "%s\\n" "${DOPPLER_TEST_PROJECT:-developers-hub}" ;;\n'
             '    config) printf "%s\\n" "${DOPPLER_TEST_CONFIG:-dev}" ;;\n'
-            '  esac\n'
-            '  exit 0\n'
-            'fi\n'
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
             'if [ "$1" = me ]; then exit "${DOPPLER_TEST_AUTH:-0}"; fi\n'
             'if [ "$1" = run ]; then\n'
             '  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
             '  [ "$#" -gt 0 ] && shift\n'
             '  exec "$@"\n'
-            'fi\n'
+            "fi\n"
             'if [ "$1" = login ]; then exit "${DOPPLER_TEST_LOGIN:-0}"; fi\n'
             "exit 0\n"
         )

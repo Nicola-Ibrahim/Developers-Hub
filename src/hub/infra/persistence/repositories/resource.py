@@ -18,7 +18,6 @@ from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import (
     PlatformRequestError,
     ledger_unavailable,
@@ -36,7 +35,6 @@ from hub.domain.resource_management.resource import Resource as DomainResource
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.revision import ResourceRevision
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow
@@ -50,11 +48,6 @@ from hub.infra.persistence.models.resources import (
     ResourceSecret,
 )
 from hub.infra.persistence.outbox import enqueue_resource_operation
-
-
-def _require_project(access: AccessContext, resource: Resource) -> None:
-    if resource.project_id != access.project_id:
-        raise resource_not_found()
 
 
 def _to_lifecycle(resource: Resource) -> ResourceLifecycle:
@@ -102,6 +95,25 @@ def _apply_lifecycle(resource: Resource, lifecycle: ResourceLifecycle) -> None:
     resource.expires_at = state.lease.expires_at
 
 
+def _snapshot(resource: Resource) -> ResourceSnapshot:
+    return ResourceSnapshot(
+        id=resource.id,
+        project_id=resource.project_id,
+        environment_id=resource.environment_id,
+        owner_id=resource.owner_id,
+        display_name=resource.display_name,
+        template_id=resource.template_id,
+        target_id=resource.target_id,
+        size_id=resource.size_id,
+        desired_state=resource.desired_state,
+        status=resource.status,
+        revision=resource.revision,
+        created_at=resource.created_at,
+        expires_at=resource.expires_at,
+        failure_code=resource.failure_code,
+    )
+
+
 class SQLAlchemyResourceRepository(ResourceRepository):
     """Persist a resource aggregate and its atomic request/lifecycle writes."""
 
@@ -124,13 +136,13 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             await self._session.flush()
 
     async def replay_request(
-        self, access: AccessContext, key: IdempotencyKey, request_hash: str
+        self, *, project_id: UUID, actor_id: UUID, key: IdempotencyKey, request_hash: str
     ) -> AcceptedResourceRequest | None:
         try:
             prior = await self._session.scalar(
                 select(IdempotencyRecord).where(
-                    IdempotencyRecord.user_id == access.user_id,
-                    IdempotencyRecord.project_id == access.project_id,
+                    IdempotencyRecord.user_id == actor_id,
+                    IdempotencyRecord.project_id == project_id,
                     IdempotencyRecord.route == "/api/v1/resources",
                     IdempotencyRecord.key == key.value,
                 )
@@ -156,28 +168,39 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def renew(
-        self, *, access: AccessContext, resource_id: UUID, revision: int, expiry: datetime
+    async def load_lifecycle_for_update(
+        self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
+    ) -> ResourceLifecycle:
+        statement = select(Resource).where(
+            Resource.id == resource_id, Resource.project_id == project_id
+        )
+        statement = (
+            statement.with_for_update(read=True) if shared_lock else statement.with_for_update()
+        )
+        resource = await self._session.scalar(statement)
+        if resource is None:
+            raise resource_not_found()
+        return _to_lifecycle(resource)
+
+    async def current_time(self) -> datetime:
+        now = await self._session.scalar(select(func.clock_timestamp()))
+        assert isinstance(now, datetime)
+
+        return now.astimezone(UTC)
+
+    async def save_renewal(
+        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
     ) -> ResourceSnapshot:
         resource = await self._session.scalar(
             select(Resource)
-            .where(Resource.id == resource_id, Resource.project_id == access.project_id)
+            .where(
+                Resource.id == lifecycle.resource.id,
+                Resource.project_id == lifecycle.resource.project_id,
+            )
             .with_for_update()
         )
         if resource is None:
             raise resource_not_found()
-        _require_project(access, resource)
-        if resource.revision != revision:
-            raise PlatformRequestError(
-                "revision_conflict", "Resource changed; refresh before retrying", 409
-            )
-        now = await self._session.scalar(select(func.clock_timestamp()))
-        assert isinstance(now, datetime)
-        lifecycle = _to_lifecycle(resource).renew(
-            expected_revision=ResourceRevision(revision),
-            requested_expiry=expiry,
-            now=now.astimezone(UTC),
-        )
         _apply_lifecycle(resource, lifecycle)
         operation = await self._session.scalar(
             select(Operation)
@@ -188,7 +211,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         if operation is not None:
             self._session.add(
                 ResourceActivityRow(
-                    actor_id=access.user_id,
+                    actor_id=actor_id,
                     project_id=resource.project_id,
                     resource_id=resource.id,
                     operation_id=operation.id,
@@ -196,38 +219,24 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     created_at=now,
                 )
             )
-        return ResourceSnapshot(
-            id=resource.id,
-            project_id=resource.project_id,
-            environment_id=resource.environment_id,
-            owner_id=resource.owner_id,
-            display_name=resource.display_name,
-            template_id=resource.template_id,
-            target_id=resource.target_id,
-            size_id=resource.size_id,
-            desired_state=resource.desired_state,
-            status=resource.status,
-            revision=resource.revision,
-            created_at=resource.created_at,
-            expires_at=resource.expires_at,
-            failure_code=resource.failure_code,
-        )
+        return _snapshot(resource)
 
-    async def delete(self, *, access: AccessContext, resource_id: UUID) -> AcceptedResourceRequest:
+    async def save_deletion(
+        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
+    ) -> AcceptedResourceRequest:
         resource = await self._session.scalar(
             select(Resource)
-            .where(Resource.id == resource_id, Resource.project_id == access.project_id)
+            .where(
+                Resource.id == lifecycle.resource.id,
+                Resource.project_id == lifecycle.resource.project_id,
+            )
             .with_for_update()
         )
         if resource is None:
             raise resource_not_found()
-        _require_project(access, resource)
-        now = await self._session.scalar(select(func.clock_timestamp()))
-        assert isinstance(now, datetime)
-        lifecycle = _to_lifecycle(resource).request_deletion()
         _apply_lifecycle(resource, lifecycle)
         resource.deletion_reason = "requested"
-        operation = await self.mark_for_deletion(resource, "requested", access.user_id, now)
+        operation = await self.mark_for_deletion(resource, "requested", actor_id, now)
         return AcceptedResourceRequest(
             resource.id, operation.id, cast(OperationStatus, operation.status)
         )
@@ -279,24 +288,15 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         return operation
 
     async def connection(
-        self, *, access: AccessContext, resource_id: UUID
+        self, *, project_id: UUID, actor_id: UUID, resource_id: UUID, now: datetime
     ) -> ResourceConnectionSecret:
         resource = await self._session.scalar(
             select(Resource)
-            .where(Resource.id == resource_id, Resource.project_id == access.project_id)
+            .where(Resource.id == resource_id, Resource.project_id == project_id)
             .with_for_update(read=True)
         )
         if resource is None:
             raise resource_not_found()
-        _require_project(access, resource)
-        now = await self._session.scalar(select(func.clock_timestamp()))
-        assert isinstance(now, datetime)
-        try:
-            _to_lifecycle(resource).require_connection(now.astimezone(UTC))
-        except DomainError as error:
-            raise PlatformRequestError(
-                "resource_not_ready", "Resource access is not available", 409
-            ) from error
         secret = await self._session.get(ResourceSecret, resource.id)
         if secret is None or resource.endpoint is None:
             raise PlatformRequestError(
@@ -311,7 +311,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         if operation is not None:
             self._session.add(
                 ResourceActivityRow(
-                    actor_id=access.user_id,
+                    actor_id=actor_id,
                     project_id=resource.project_id,
                     resource_id=resource.id,
                     operation_id=operation.id,
@@ -439,14 +439,16 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
     async def accept_database_request(
         self,
-        access: AccessContext,
+        *,
+        project_id: UUID,
+        actor_id: UUID,
         lifecycle: ResourceLifecycle,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest:
         try:
             requested_resource = lifecycle.resource
-            if access.project_id != requested_resource.project_id:
+            if project_id != requested_resource.project_id:
                 raise resource_not_found()
 
             registration = await self._session.scalar(
@@ -487,7 +489,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
             prior = await self._session.scalar(
                 select(IdempotencyRecord).where(
-                    IdempotencyRecord.user_id == access.user_id,
+                    IdempotencyRecord.user_id == actor_id,
                     IdempotencyRecord.project_id == requested_resource.project_id,
                     IdempotencyRecord.route == "/api/v1/resources",
                     IdempotencyRecord.key == key.value,
@@ -615,7 +617,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                         storage_bytes=state.specification.storage_bytes,
                     ),
                     IdempotencyRecord(
-                        user_id=access.user_id,
+                        user_id=actor_id,
                         project_id=state.project_id,
                         route="/api/v1/resources",
                         key=key.value,
@@ -625,7 +627,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                         created_at=now,
                     ),
                     ResourceActivityRow(
-                        actor_id=access.user_id,
+                        actor_id=actor_id,
                         project_id=state.project_id,
                         resource_id=resource_id,
                         operation_id=operation_id,

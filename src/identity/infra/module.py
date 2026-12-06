@@ -10,6 +10,12 @@ from dishka import AsyncContainer, Scope
 from identity import application as identity_application
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.accounts.change_password.handler import ChangePasswordHandler
+from identity.application.accounts.complete_password_setup.command import (
+    CompletePasswordSetupCommand,
+)
+from identity.application.accounts.complete_password_setup.handler import (
+    CompletePasswordSetupHandler,
+)
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
@@ -19,6 +25,8 @@ from identity.application.authentication.authenticate_session.query import (
     AuthenticateSessionQuery,
 )
 from identity.application.authentication.login.command import LoginCommand
+from identity.application.authentication.login.handler import LoginHandler
+from identity.application.authentication.login.result import LoginResult
 from identity.application.interfaces.dispatch import ActionPrecondition
 from identity.application.interfaces.dispatch import IdentityModule as IdentityModuleContract
 from identity.application.interfaces.security import TokenHasher
@@ -36,6 +44,7 @@ from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.value_objects.user_name import UserName
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
 from shared.authorization.interfaces import (
@@ -49,6 +58,7 @@ from shared.mediator import Command, HandlerInspector, Mediator, Query
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
+UnitValueT = TypeVar("UnitValueT")
 
 _EXPECTED_ERRORS = (
     AuthenticationRejected,
@@ -61,7 +71,7 @@ _EXPECTED_ERRORS = (
 IDENTITY_HANDLER_REGISTRY = HandlerInspector.inspect(identity_application)
 
 
-IDENTITY_REQUEST_MESSAGES = (LoginCommand, ChangePasswordCommand, AuthenticateApiTokenQuery)
+IDENTITY_REQUEST_MESSAGES: tuple[type[object], ...] = ()
 
 
 class IdentityModule(IdentityModuleContract):
@@ -82,13 +92,74 @@ class IdentityModule(IdentityModuleContract):
         if type(command) not in IDENTITY_HANDLER_REGISTRY.commands:
             return await self._mediator.execute(command)
         if isinstance(command, LoginCommand):
-            return cast(ResultT, await self._mediator.execute(command))
+            return cast(ResultT, await self._login(command))
+        if isinstance(command, CompletePasswordSetupCommand):
+            return cast(ResultT, await self._complete_password_setup(command))
         precondition = await self._precondition(command)
         if isinstance(command, ChangePasswordCommand):
-            handler = cast(ChangePasswordHandler, await self._mediator.resolve(command))
-            await handler.execute(command, precondition)
-            return cast(ResultT, None)
+            return cast(ResultT, await self._change_password(command, precondition))
         return await self._dispatch_action(lambda mediator: mediator.execute(command), precondition)
+
+    async def _login(self, command: LoginCommand) -> LoginResult:
+        # Commit the credential read before running an expensive password check.
+        async with self._container(scope=Scope.ACTION) as read_container:
+            handler = await read_container.get(LoginHandler)
+            unit = await read_container.get(SqlAlchemyUnitOfWork)
+            account = await self._run_uow(unit, lambda: handler.load_account(command.user_name))
+            prepared = await handler.prepare_login(command, account)
+        # Re-read/lock and compare credential_version before any session is persisted.
+        async with self._container(scope=Scope.ACTION) as write_container:
+            handler = await write_container.get(LoginHandler)
+            unit = await write_container.get(SqlAlchemyUnitOfWork)
+            return await self._run_uow(
+                unit,
+                lambda: handler.persist_login(
+                    command, UserName(command.user_name).value, account, *prepared
+                ),
+            )
+
+    async def _change_password(
+        self, command: ChangePasswordCommand, precondition: ActionPrecondition
+    ) -> None:
+        async with self._container(scope=Scope.ACTION) as read_container:
+            handler = await read_container.get(ChangePasswordHandler)
+            unit = await read_container.get(SqlAlchemyUnitOfWork)
+            account = await self._run_uow(unit, lambda: handler.load_account(command))
+            prepared = await handler.prepare_password_change(command, account)
+        async with self._container(scope=Scope.ACTION) as write_container:
+            handler = await write_container.get(ChangePasswordHandler)
+            unit = await write_container.get(SqlAlchemyUnitOfWork)
+
+            async def persist() -> None:
+                await self._run_precondition(write_container, precondition)
+                await handler.persist_password_change(command, prepared)
+
+            return await self._run_uow(unit, persist)
+
+    async def _complete_password_setup(self, command: CompletePasswordSetupCommand) -> bool:
+        async with self._container(scope=Scope.ACTION) as action_container:
+            handler = await action_container.get(CompletePasswordSetupHandler)
+            prepared = await handler.prepare(command)
+            unit = await action_container.get(SqlAlchemyUnitOfWork)
+            return await self._run_uow(unit, lambda: handler.persist(command, prepared))
+
+    @staticmethod
+    async def _run_uow(
+        unit: SqlAlchemyUnitOfWork,
+        action: Callable[[], Awaitable[UnitValueT]],
+    ) -> UnitValueT:
+        try:
+            return await unit.run(action, lambda value: value)
+        except DatabaseUnavailable as error:
+            raise IdentityUnavailable() from error
+
+    @staticmethod
+    async def _run_precondition(
+        container: AsyncContainer, precondition: ActionPrecondition
+    ) -> None:
+        sessions = await container.get(SessionRepository)
+        tokens = await container.get(ApiTokenRepository)
+        await precondition(sessions, tokens)
 
     async def query(self, query: Query[ResultT]) -> Result[ResultT]:
         try:
@@ -102,7 +173,9 @@ class IdentityModule(IdentityModuleContract):
         if isinstance(query, AuthenticateApiTokenQuery):
             if query.token is not None and query.token != self._credentials.identity:
                 raise AuthenticationRejected()
-            return cast(ResultT, await self._mediator.query(query))
+            return cast(
+                ResultT, await self._dispatch_action(lambda mediator: mediator.query(query))
+            )
         if isinstance(query, AuthenticateSessionQuery):
             identity = self._session_credentials()
             if query.session_token != identity.session_token or (

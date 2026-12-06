@@ -1,16 +1,17 @@
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.resource_management.read_models import ResourceDetails
-from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
 class ListResources(BaseModel, Query[tuple[ResourceDetails, ...]]):
+    authorization_action: ClassVar[str] = "resources.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext
+    actor_id: UUID | None = None
     project_id: UUID
     after: UUID | None
     limit: int = Field(ge=1, le=100)

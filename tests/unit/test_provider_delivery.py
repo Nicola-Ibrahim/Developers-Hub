@@ -7,7 +7,6 @@ from cryptography.fernet import Fernet
 
 from hub.application.delivery.provider import connector_for, deployment, workflow, workflow_run
 from hub.application.interfaces.integrations import ConnectorCredential, RepositoryDetails
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.integrations.connector import Connector
 from hub.domain.integrations.provider import Provider
@@ -54,7 +53,8 @@ def test_delivery_resolves_repository_through_actor_project_and_write_role():
     slug, resolved = asyncio.run(
         connector_for(
             Integrations(),
-            AccessContext(user_id, project_id, "developer", frozenset()),
+            user_id,
+            project_id,
             repository_id,
             write=True,
         )

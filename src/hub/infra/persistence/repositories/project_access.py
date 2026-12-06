@@ -14,7 +14,6 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
-from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
 from hub.infra.persistence.models.project_access import (
@@ -115,17 +114,14 @@ class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
             )
         return project_ids
 
-    async def deactivation_conflict(
-        self, user_id: UUID, locked_project_ids: tuple[UUID, ...]
-    ) -> str | None:
-        if await _project_ids_for_member(self._session, user_id) != locked_project_ids:
-            return "Project membership changed concurrently; retry account deactivation"
-        for project_id in locked_project_ids:
-            if await self.project_membership_role(user_id, project_id) == "admin":
-                access = ProjectMembershipPolicy(await self.active_admin_count(project_id))
-                if not access.may_remove_active_admin(removing_admin=True):
-                    return "A project must retain at least one active administrator"
-        return None
+    async def account_deactivation_facts(self, user_id: UUID) -> tuple[tuple[UUID, str, int], ...]:
+        project_ids = await _project_ids_for_member(self._session, user_id)
+        facts: list[tuple[UUID, str, int]] = []
+        for project_id in project_ids:
+            role = await self.project_membership_role(user_id, project_id)
+            if role is not None:
+                facts.append((project_id, role, await self.active_admin_count(project_id)))
+        return tuple(facts)
 
     async def demote_admin_memberships(self, user_id: UUID) -> None:
         await self._session.execute(
@@ -169,11 +165,12 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
     async def save_membership(
         self,
         *,
-        actor_id: UUID,
+        actor_id: UUID | None,
         membership: ProjectMembership | None,
         user_id: UUID,
         project_id: UUID,
         now: datetime,
+        activity_action: str = "membership_changed",
     ) -> None:
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
@@ -192,7 +189,7 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         else:
             row.role = membership.role.value
         await self._record_activity(
-            actor_id, user_id, project_id, "membership_changed", "succeeded", now
+            actor_id, user_id, project_id, activity_action, "succeeded", now
         )
 
     async def lock_project_membership_admin_scope(self, project_id: UUID) -> bool:
@@ -200,38 +197,6 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
             select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
         )
         return project is not None
-
-    async def bootstrap_project_admin(
-        self, *, user_id: UUID, project_id: UUID, now: datetime
-    ) -> None:
-        project = await self._session.scalar(
-            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
-        )
-        user = await self._session.scalar(
-            select(self._user).where(self._user.id == user_id).with_for_update()
-        )
-        if project is None or user is None or not user.active:
-            raise self._validation_error("Active user and project are required")
-        admin_count = await self._session.scalar(
-            select(func.count())
-            .select_from(ProjectMembershipRow)
-            .where(
-                ProjectMembershipRow.project_id == project_id,
-                ProjectMembershipRow.role == "admin",
-            )
-        )
-        if admin_count:
-            raise self._validation_error("Project already has an administrator")
-        membership = await self._session.get(ProjectMembershipRow, (user_id, project_id))
-        if membership is None:
-            self._session.add(
-                ProjectMembershipRow(user_id=user_id, project_id=project_id, role="admin")
-            )
-        else:
-            membership.role = "admin"
-        await self._record_activity(
-            None, user_id, project_id, "first_project_admin_bootstrapped", "succeeded", now
-        )
 
     async def list_project_members(
         self, *, project_id: UUID

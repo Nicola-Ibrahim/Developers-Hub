@@ -331,10 +331,6 @@ def test_http_transport_works_with_fake_application_ports():
         def digest(self, token):
             return "synthetic-digest"
 
-    class Transaction:
-        async def run(self, action):
-            return await action(Reader())
-
     class Ready:
         async def inspect(self):
             return "ready"
@@ -343,7 +339,7 @@ def test_http_transport_works_with_fake_application_ports():
         async def query(self, message):
             assert isinstance(message, AuthenticateApiTokenQuery)
             return Result.ok(
-                await AuthenticateApiTokenHandler(Transaction(), Hasher()).execute(
+                await AuthenticateApiTokenHandler(Reader(), Hasher()).execute(
                     AuthenticateApiTokenQuery(token=message.token)
                 )
             )

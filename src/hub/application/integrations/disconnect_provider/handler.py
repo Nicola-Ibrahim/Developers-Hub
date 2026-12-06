@@ -8,6 +8,7 @@ class DisconnectProviderHandler(CommandHandler[DisconnectProvider]):
         self.repository = repository
 
     async def execute(self, command: DisconnectProvider) -> None:
+        assert command.project_id is not None
         await self.repository.disconnect_provider(
-            project_id=command.access.project_id, connector_id=command.connector_id
+            project_id=command.project_id, connector_id=command.connector_id
         )

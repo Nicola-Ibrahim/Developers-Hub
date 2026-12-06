@@ -9,10 +9,12 @@ class GetRepositoryHandler(QueryHandler[GetRepository]):
         self.repository = repository
 
     async def execute(self, query: GetRepository) -> RepositoryDetails:
+        assert query.project_id is not None
+        assert query.actor_id is not None
         repository = await self.repository.get_repository(
-            project_id=query.access.project_id,
+            project_id=query.project_id,
             repository_id=query.repository_id,
-            user_id=query.access.user_id,
+            user_id=query.actor_id,
         )
         if repository is None:
             raise PlatformRequestError(

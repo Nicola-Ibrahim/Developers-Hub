@@ -27,6 +27,8 @@ class OpaAuthorizationClient(AuthorizationDecisionPort):
         }
         if request.target_exists is not None:
             resource["exists"] = request.target_exists
+        if request.repository_role is not None:
+            resource["repository_role"] = request.repository_role
         payload = {
             "input": {
                 "subject": {

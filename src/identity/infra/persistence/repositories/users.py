@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import (
     AccountCredentials,
@@ -34,9 +33,8 @@ _LOCK_TIME = timedelta(minutes=15)
 class SQLAlchemyUserRepository(UserRepository):
     """Persist user lifecycle operations on the caller-owned SQL transaction."""
 
-    def __init__(self, session: AsyncSession, project_access: IdentityProjectAccess) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._project_access = project_access
 
     async def load_profile(self, user_id: UUID) -> AccountProfile | None:
         user = await self._session.get(InternalUserRow, user_id)
@@ -228,38 +226,27 @@ class SQLAlchemyUserRepository(UserRepository):
         await self._record_activity(actor_id, row.id, None, "user_created", "succeeded", now)
         return row.id
 
-    async def set_user_active(
-        self,
-        *,
-        actor_id: UUID,
-        user_id: UUID,
-        active: bool,
-        now: datetime,
-    ) -> bool:
-        project_ids: tuple[UUID, ...] = ()
-        if not active:
-            project_ids = await self._project_access.lock_account_projects(user_id)
-        user = await self._session.scalar(
+    async def load_user_for_status_change(self, user_id: UUID) -> User | None:
+        row = await self._session.scalar(
             select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
         )
-        if user is None:
+        return self._to_domain_user(row) if row is not None else None
+
+    async def save_user_status(self, *, actor_id: UUID, user: User, now: datetime) -> None:
+        row = await self._session.get(InternalUserRow, user.id, with_for_update=True)
+        if row is None:
             raise IdentityValidationError("User does not exist")
-        if user.active == active:
-            return False
-        if not active:
-            conflict = await self._project_access.deactivation_conflict(user_id, project_ids)
-            if conflict is not None:
-                raise IdentityValidationError(conflict)
-        updated = self._to_domain_user(user).set_active(active)
-        user.active = updated.active
-        user.credential_version = updated.credential_version.value
-        await self._invalidate_password_setups(user_id, now)
-        if not active:
-            await self._project_access.demote_admin_memberships(user_id)
+        row.active = user.active
+        row.credential_version = user.credential_version.value
+        await self._invalidate_password_setups(user.id, now)
         await self._record_activity(
-            actor_id, user_id, None, "user_enabled" if active else "user_disabled", "succeeded", now
+            actor_id,
+            user.id,
+            None,
+            "user_enabled" if user.active else "user_disabled",
+            "succeeded",
+            now,
         )
-        return True
 
     async def issue_password_setup(
         self,

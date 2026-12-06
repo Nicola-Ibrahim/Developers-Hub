@@ -1,17 +1,18 @@
 from datetime import datetime
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.resources import ResourceActivity
-from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
 class ListResourceActivity(BaseModel, Query[tuple[ResourceActivity, ...]]):
+    authorization_action: ClassVar[str] = "resources.activity.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext
+    actor_id: UUID | None = None
     project_id: UUID
     limit: int = Field(default=50, ge=1, le=100)
     after: tuple[datetime, UUID] | None = None

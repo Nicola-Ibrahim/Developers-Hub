@@ -1,14 +1,14 @@
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.projects.result import ProjectDetails
-from hub.application.shared.dto import AccessContext
 from shared.mediator import Query
 
 
 class ListProjects(BaseModel, Query[tuple[ProjectDetails, ...]]):
+    authorization_action: ClassVar[str] = "projects.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    user_id: UUID
-    accesses: tuple[AccessContext, ...]
+    actor_id: UUID | None = None

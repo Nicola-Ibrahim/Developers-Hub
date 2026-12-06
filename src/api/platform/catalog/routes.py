@@ -1,11 +1,12 @@
 """Approved resource catalog routes."""
 
 from dataclasses import asdict
+from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter
 
-from api.core.dependencies import ProjectAccess
+from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.catalog.schemas import CatalogResponse, PostgresOptionView
 from hub.application.interfaces.module import PlatformModule
@@ -21,8 +22,10 @@ router = APIRouter()
     tags=["catalog"],
 )
 @inject
-async def catalog(access: ProjectAccess, module: FromDishka[PlatformModule]) -> CatalogResponse:
-    message = ListCatalog(access=access)
+async def catalog(
+    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
+) -> CatalogResponse:
+    message = ListCatalog(project_id=project_id)
     result = await module.query(message)
     return result.on_match(
         lambda catalog: CatalogResponse(

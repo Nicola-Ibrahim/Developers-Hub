@@ -45,7 +45,6 @@ from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
 from identity.application.sessions.rotate_csrf.handler import RotateCsrfHandler
 from identity.domain.errors import IdentityValidationError
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.infra.persistence.identity_transactions import SqlAlchemyIdentityTransaction
 from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import (
     LoginThrottleRow,
@@ -129,34 +128,44 @@ class IdentityFixture:
     def __init__(self, sessions, clock):
         self.sessions = sessions
         self.clock = clock
-        transaction = SqlAlchemyIdentityTransaction(sessions, _identity_repositories)
         passwords = Argon2idPasswordHasher()
         tokens = SecureTokenGenerator()
         hasher = PepperedTokenHasher(PEPPER)
         digest = hasher.digest
         self.digest = digest
         self.handlers = {
-            LoginCommand: LoginHandler(
-                transaction,
-                passwords,
-                tokens,
-                hasher,
-                JwtSessionTokens(PEPPER),
+            LoginCommand: self._action_handler(
+                lambda users, sessions, _access: LoginHandler(
+                    users,
+                    sessions,
+                    passwords,
+                    tokens,
+                    hasher,
+                    JwtSessionTokens(PEPPER),
+                )
             ),
-            CreateUserCommand: CreateUserHandler(transaction, passwords),
-            SetUserStatusCommand: SetUserStatusHandler(transaction),
-            StartPasswordSetupCommand: StartPasswordSetupHandler(transaction, tokens, hasher),
-            CompletePasswordSetupCommand: CompletePasswordSetupHandler(
-                transaction, passwords, hasher
+            CreateUserCommand: self._action_handler(
+                lambda users, _sessions, _access: CreateUserHandler(users, passwords)
+            ),
+            SetUserStatusCommand: self._action_handler(
+                lambda users, sessions, access: SetUserStatusHandler(users, sessions, access)
+            ),
+            StartPasswordSetupCommand: self._action_handler(
+                lambda users, _sessions, _access: StartPasswordSetupHandler(users, tokens, hasher)
+            ),
+            CompletePasswordSetupCommand: self._action_handler(
+                lambda users, sessions, _access: CompletePasswordSetupHandler(
+                    users, sessions, passwords, hasher
+                )
             ),
             AuthenticateSessionQuery: self._action_handler(
-                lambda _users, repository: AuthenticateSessionHandler(repository, hasher)
+                lambda _users, repository, _access: AuthenticateSessionHandler(repository, hasher)
             ),
             RotateCsrfCommand: self._action_handler(
-                lambda _users, repository: RotateCsrfHandler(repository, hasher, tokens)
+                lambda _users, repository, _access: RotateCsrfHandler(repository, hasher, tokens)
             ),
             LogoutCommand: self._action_handler(
-                lambda _users, repository: LogoutHandler(repository, hasher)
+                lambda _users, repository, _access: LogoutHandler(repository, hasher)
             ),
         }
 
@@ -167,7 +176,8 @@ class IdentityFixture:
             async def execute(self, command):
                 session = fixture.sessions()
                 users, repository = _identity_repositories(session)
-                handler = build_handler(users, repository)
+                project_access = SQLAlchemyProjectAccessRules(session)
+                handler = build_handler(users, repository, project_access)
                 return await SqlAlchemyUnitOfWork(session).run(
                     lambda: handler.execute(command), lambda result: result
                 )

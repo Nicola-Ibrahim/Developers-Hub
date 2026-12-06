@@ -10,20 +10,16 @@ from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
 from hub.application.resource_management.catalog.query import ListCatalog
-from hub.application.shared.dto import AccessContext
 
 
 def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() -> None:
-    access = AccessContext(
-        user_id=uuid4(),
-        project_id=uuid4(),
-        role="developer",
-        scopes=frozenset(),
-    )
+    project_id = uuid4()
 
     result = asyncio.run(
-        ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(ListCatalog(access=access))
+        ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
+            ListCatalog(project_id=project_id)
+        )
     )
 
-    assert result.project_id == access.project_id
+    assert result.project_id == project_id
     assert result.templates

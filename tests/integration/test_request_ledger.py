@@ -20,7 +20,6 @@ from hub.application.resource_management.catalog.models import (
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
 )
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
@@ -65,7 +64,7 @@ def seed_identity(engine, *, user_id=None, project_id=None, team_id=None, projec
 
 
 def access(user_id, project_id):
-    return AccessContext(user_id, project_id, "developer", frozenset({"resources:write"}))
+    return {"actor_id": user_id, "project_id": project_id}
 
 
 def command_for(project_id, environment_id, *, display_name="test-db"):

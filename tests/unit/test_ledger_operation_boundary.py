@@ -20,14 +20,10 @@ from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
-from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
-from identity.application.interfaces.dispatch import IdentityModule
-from identity.contracts import AuthenticatedPrincipal
-from shared.authorization.interfaces import AuthorizationDecisionPort
-from shared.authorization.models import AuthorizationDecision
+from shared.authorization.interfaces import AuthorizationDecisionPort, RequestAuthenticator
+from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.result import Result
 
 
 def test_platform_di_binds_both_context_repositories_to_one_operation_session():
@@ -63,7 +59,7 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
     "outcome", ["accepted", "commit_failure", "request_conflict", "membership_revoked"]
 )
 def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypatch):
-    user, project, token_id, resource_id, operation_id = (uuid4() for _ in range(5))
+    user, project, resource_id, operation_id = (uuid4() for _ in range(4))
     events = []
     session = FakeSession(
         fail_commit=SQLAlchemyError("private database detail")
@@ -72,18 +68,12 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
     )
     captured = []
 
-    class Identity:
-        async def query(self, query):
-            assert query == AuthenticateApiTokenQuery(
-                token="synthetic-raw-bearer-token-for-operation"
-            )
+    class Authenticator:
+        async def authenticate(self, credentials):
+            assert credentials.identity == "synthetic-raw-bearer-token-for-operation"
             assert session.events == []
             events.append("authenticate")
-            return Result.ok(
-                AuthenticatedPrincipal(
-                    user, project, token_id, "admin", frozenset({"resources:write"})
-                )
-            )
+            return TrustedIdentity(user, project, "admin", ("resources:write",))
 
     async def current_roles(active_session, actor_id, project_ids, *, membership_target_id):
         assert active_session is session
@@ -96,11 +86,10 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
 
     class Requester:
         async def execute(self, message):
-            access, command, key = message.access, message.request, message.idempotency_key
+            command, key = message.request, message.idempotency_key
             assert events == ["authenticate", "membership", "authorize"]
-            assert access.project_id == command.project_id == project
-            assert access.user_id == user
-            assert access.role == "developer"
+            assert message.project_id == command.project_id == project
+            assert message.actor_id == user
             assert key == "test-request"
             captured.append(command)
             if outcome == "request_conflict":
@@ -112,8 +101,8 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
 
     class Override(Provider):
         @provide(scope=Scope.REQUEST, override=True)
-        def identity(self) -> IdentityModule:
-            return Identity()
+        def request_authenticator(self) -> RequestAuthenticator:
+            return Authenticator()
 
     class ActionOverride(Provider):
         @provide(scope=Scope.ACTION, override=True)

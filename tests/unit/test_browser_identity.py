@@ -186,7 +186,7 @@ def test_password_adapter_keeps_legacy_scrypt_verification_and_requests_rehash()
     assert hasher.needs_rehash(legacy)
 
 
-def test_login_handler_commits_rejected_credentials_before_returning_rejection():
+def test_login_handler_records_rejected_credentials_before_returning_rejection():
     events = []
 
     class Repository:
@@ -204,13 +204,6 @@ def test_login_handler_commits_rejected_credentials_before_returning_rejection()
         async def logout(self, *values):
             raise AssertionError("rejected login cannot compensate")
 
-    class Transaction:
-        async def run(self, action):
-            events.append("transaction-start")
-            result = await action(Repository(), Repository())
-            events.append("transaction-commit")
-            return result
-
     class Tokens:
         def generate(self):
             events.append("csrf-generated")
@@ -222,7 +215,8 @@ def test_login_handler_commits_rejected_credentials_before_returning_rejection()
             return "session-jwt"
 
     handler = LoginHandler(
-        Transaction(),
+        Repository(),
+        Repository(),
         Argon2idPasswordHasher(),
         Tokens(),
         PepperedTokenHasher("synthetic-pepper-for-login-tests" * 2),
@@ -237,12 +231,8 @@ def test_login_handler_commits_rejected_credentials_before_returning_rejection()
 
     asyncio.run(execute())
     assert events == [
-        "transaction-start",
         ("find", "alice"),
-        "transaction-commit",
-        "transaction-start",
         ("complete", False, None),
-        "transaction-commit",
     ]
 
 

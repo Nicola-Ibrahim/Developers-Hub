@@ -1,4 +1,4 @@
-"""API dispatch is blocked by the typed platform authorization boundary."""
+"""API dispatch sends business identifiers; the Module authorizes before handlers."""
 
 import asyncio
 from uuid import uuid4
@@ -8,23 +8,11 @@ from dishka import Scope
 
 from api.core.errors import APIError
 from api.platform.catalog.routes import catalog
-from hub.application.shared.dto import AccessContext
 from hub.infra.module import PlatformModule
-from shared.authorization.models import AuthorizationDecision
+from shared.authorization.credentials import RequestCredentials
+from shared.authorization.interfaces import RequestAuthenticator
+from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-
-
-class RecordingModule:
-    def __init__(self) -> None:
-        self.calls: list[object] = []
-
-    async def query(self, message: object) -> object:
-        self.calls.append(message)
-        raise AssertionError("business module must not be called for a denied action")
-
-    async def execute(self, message: object) -> object:
-        self.calls.append(message)
-        raise AssertionError("business module must not be called for a denied action")
 
 
 class DenyAuthorization:
@@ -33,13 +21,12 @@ class DenyAuthorization:
 
 
 def test_denied_platform_action_does_not_dispatch(monkeypatch) -> None:
-    route = catalog
-    access = AccessContext(
-        user_id=uuid4(),
-        project_id=uuid4(),
-        role="developer",
-        scopes=frozenset(),
-    )
+    actor_id, project_id = uuid4(), uuid4()
+    resolutions = []
+
+    class Authenticator:
+        async def authenticate(self, _credentials):
+            return TrustedIdentity(actor_id, project_id, "developer", ())
 
     class Unit:
         session = object()
@@ -48,8 +35,21 @@ def test_denied_platform_action_does_not_dispatch(monkeypatch) -> None:
             return present(await action())
 
     class Container:
-        def __init__(self):
-            self.handler_resolutions = []
+        async def get(self, kind, **_kwargs):
+            if kind is RequestAuthenticator:
+                return Authenticator()
+            if kind is RequestCredentials:
+                return RequestCredentials("token")
+            if kind is SqlAlchemyUnitOfWork:
+
+                class Unit:
+                    session = object()
+
+                    async def run(self, action, present):
+                        return present(await action())
+
+                return Unit()
+            raise AssertionError(f"request handler resolved outside ACTION scope: {kind}")
 
         def __call__(self, *, scope):
             assert scope is Scope.ACTION
@@ -61,23 +61,25 @@ def test_denied_platform_action_does_not_dispatch(monkeypatch) -> None:
         async def __aexit__(self, *_args):
             return False
 
-        async def get(self, kind, *, component=""):
-            if kind is SqlAlchemyUnitOfWork:
-                return Unit()
-            self.handler_resolutions.append(kind)
-            return RecordingModule()
+        async def get_action(self, kind):
+            return await self.get(kind)
 
-    async def project_roles(*_args, **_kwargs):
-        return {access.project_id: access.role}
+    async def project_roles(_session, user_id, project_ids, **_kwargs):
+        assert (user_id, project_ids) == (actor_id, (project_id,))
+        return {project_id: "developer"}
 
     monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
-    handler = route.__dishka_orig_func__
+    handler = catalog.__dishka_orig_func__
     host = PlatformModule(Container(), DenyAuthorization())
 
     async def invoke() -> None:
         with pytest.raises(APIError) as error:
-            await handler(access, host)
+            await handler(
+                project_id,
+                None,
+                host,
+            )
         assert error.value.status == 403
 
     asyncio.run(invoke())
-    assert host._container.handler_resolutions == []
+    assert resolutions == []

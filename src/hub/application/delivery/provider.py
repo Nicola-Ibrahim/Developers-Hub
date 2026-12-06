@@ -13,7 +13,6 @@ from hub.application.interfaces.integrations import (
     ConnectorCredential,
     IntegrationRepository,
 )
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.delivery.deployment import Deployment
 from hub.domain.delivery.workflow_run import WorkflowRun, WorkflowRunStatus
@@ -22,15 +21,16 @@ from hub.domain.errors import DomainError
 
 async def connector_for(
     integrations: IntegrationRepository,
-    access: AccessContext,
+    actor_id: UUID,
+    project_id: UUID,
     repository_id: UUID,
     *,
     write: bool,
 ) -> tuple[str, ConnectorCredential]:
     repository, credential = await integrations.repository_for_user(
-        project_id=access.project_id,
+        project_id=project_id,
         repository_id=repository_id,
-        user_id=access.user_id,
+        user_id=actor_id,
         write=write,
     )
     return repository.slug, credential

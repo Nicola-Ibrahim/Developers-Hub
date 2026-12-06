@@ -82,9 +82,10 @@ class UserRepository(ABC):
     ) -> UUID: ...
 
     @abstractmethod
-    async def set_user_active(
-        self, *, actor_id: UUID, user_id: UUID, active: bool, now: datetime
-    ) -> bool: ...
+    async def load_user_for_status_change(self, user_id: UUID) -> User | None: ...
+
+    @abstractmethod
+    async def save_user_status(self, *, actor_id: UUID, user: User, now: datetime) -> None: ...
 
     @abstractmethod
     async def consume_password_setup(

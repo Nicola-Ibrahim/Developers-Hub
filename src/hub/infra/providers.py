@@ -31,11 +31,9 @@ from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegratio
 from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from hub.infra.project_commands import CreateProjectCommandHandler, ProjectUnitOfWork
 from hub.infra.security.credentials import FernetResourceCredentialCipher
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
-from shared.application.interfaces.unit_of_work import UnitOfWork
 from shared.db.settings import DatabaseSettings
 from shared.infra.dispatch import register_handlers
 
@@ -120,9 +118,7 @@ class PlatformProvider(Provider):
         provides=ResourceRepository,
         scope=Scope.ACTION,
     )
-    project_unit = provide(ProjectUnitOfWork, provides=UnitOfWork, scope=Scope.ACTION)
     create_project_handler = provide(CreateProjectHandler, scope=Scope.ACTION)
-    create_project = provide(CreateProjectCommandHandler, scope=Scope.ACTION)
     bootstrap_project_admin = provide(BootstrapProjectAdminHandler, scope=Scope.ACTION)
     request_database = provide(RequestTemporaryDatabaseHandler, scope=Scope.ACTION)
     request_fingerprint = provide(

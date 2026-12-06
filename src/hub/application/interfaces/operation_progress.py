@@ -5,7 +5,6 @@ from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
 from hub.application.resource_management.read_models import OperationDetails
-from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from shared.result import Result
 
 
@@ -23,7 +22,6 @@ class OperationProgressReader(ABC):
     @abstractmethod
     async def read(
         self,
-        access: AccessContext | BrowserTargetAccess,
         operation_id: UUID,
     ) -> Result[OperationDetails]: ...
 

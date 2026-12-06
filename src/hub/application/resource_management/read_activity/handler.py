@@ -13,6 +13,7 @@ class ListResourceActivityQueryHandler(QueryHandler[ListResourceActivity]):
         self.repository = repository
 
     async def execute(self, query: ListResourceActivity) -> tuple[ResourceActivity, ...]:
+        assert query.project_id is not None
         return await self.repository.activity(
             query.project_id,
             query.limit + 1,

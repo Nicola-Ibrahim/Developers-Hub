@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from hub.application.projects.create_project.command import CreateProject
 from hub.application.projects.create_project.handler import (
     CreateProjectHandler,
 )
@@ -63,11 +64,11 @@ from hub.application.resource_management.submit_database_request.handler import 
 from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
+from hub.domain.projects.project_directory import ProjectAccessReferences
 from hub.domain.projects.project_identifier import ProjectIdentifier
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_name import ResourceName
@@ -132,17 +133,18 @@ class FakePlatformLedgerRepository:
             ),
         )
 
-    async def replay_request(self, access, key, request_hash):
-        self.calls.append(("replay_request", access, key, request_hash))
+    async def replay_request(self, *, project_id, actor_id, key, request_hash):
+        self.calls.append(("replay_request", project_id, actor_id, key, request_hash))
         if self.replay_error is not None:
             raise self.replay_error
         return self.replay
 
-    async def accept_database_request(self, access, lifecycle, key, request_hash):
+    async def accept_database_request(self, *, project_id, actor_id, lifecycle, key, request_hash):
         self.calls.append(
             (
                 "accept_database_request",
-                access,
+                project_id,
+                actor_id,
                 lifecycle,
                 key,
                 request_hash,
@@ -163,10 +165,6 @@ class FakePlatformLedgerRepository:
         return self.operation
 
 
-def _access(*scopes: str, project_id: UUID = PROJECT_ID) -> AccessContext:
-    return AccessContext(USER_ID, project_id, "developer", frozenset(scopes))
-
-
 def _command(**overrides) -> DatabaseRequest:
     values = {
         "project_id": PROJECT_ID,
@@ -184,7 +182,6 @@ def _command(**overrides) -> DatabaseRequest:
 
 class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     def test_project_rejects_duplicate_environments(self) -> None:
-        from hub.domain.projects.environment import Environment
 
         with self.assertRaises(DomainError):
             Project(
@@ -199,22 +196,22 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 True,
             )
 
-    async def test_valid_registration_passes_project_entity(self) -> None:
+    async def test_create_project_handler_builds_and_persists_project_aggregate(self) -> None:
         repository = FakePlatformLedgerRepository()
-        project = Project(
-            PROJECT_ID,
-            ProjectIdentifier("demo"),
-            TEAM_ID,
-            ProjectIdentifier("platform"),
-            (Environment(ENVIRONMENT_ID, PROJECT_ID, EnvironmentName("dev")),),
-            True,
+
+        class Directory:
+            async def register_references(self, project_name, team_name):
+                assert (project_name, team_name) == ("demo", "platform")
+                return ProjectAccessReferences(PROJECT_ID, TEAM_ID)
+
+        result = await CreateProjectHandler(Directory(), repository, repository).execute(
+            CreateProject(name="demo", owning_team="platform", environments=("dev",))
         )
 
-        result = await CreateProjectHandler(repository, repository).execute(project)
-
         self.assertTrue(result.configured)
-        self.assertEqual(repository.calls[0][0], "get")
+        self.assertEqual(repository.calls[0], ("get", PROJECT_ID))
         self.assertEqual(repository.calls[1][0], "add")
+        self.assertEqual(repository.calls[1][1].id, PROJECT_ID)
 
     def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
         invalid = (
@@ -238,7 +235,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabase(
-                    access=_access("resources:write"),
+                    actor_id=USER_ID,
+                    project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="request-key",
                     now=NOW,
@@ -266,7 +264,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         result = await service.execute(
             RequestTemporaryDatabase(
-                access=_access("resources:write"),
+                actor_id=USER_ID,
+                project_id=PROJECT_ID,
                 request=_command(ttl_seconds=3600),
                 idempotency_key="key-1",
                 now=NOW,
@@ -275,7 +274,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, repository.accepted)
         accepted = next(call for call in repository.calls if call[0] == "accept_database_request")
-        lifecycle = accepted[2]
+        lifecycle = accepted[3]
         self.assertEqual(lifecycle.resource.specification.max_lifetime_seconds, 7200)
         self.assertEqual(lifecycle.resource.specification.cpu_millis, 250)
         self.assertEqual(lifecycle.resource.lease.expires_at, NOW + timedelta(seconds=3600))
@@ -294,7 +293,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabase(
-                    access=_access("resources:write"),
+                    actor_id=USER_ID,
+                    project_id=PROJECT_ID,
                     request=_command(version="99"),
                     idempotency_key="key-1",
                     now=NOW,
@@ -317,7 +317,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         result = await service.execute(
             RequestTemporaryDatabase(
-                access=_access("resources:write"),
+                actor_id=USER_ID,
+                project_id=PROJECT_ID,
                 request=_command(),
                 idempotency_key="key-1",
                 now=NOW,
@@ -340,7 +341,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabase(
-                    access=_access("resources:write"),
+                    actor_id=USER_ID,
+                    project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="key-1",
                     now=NOW,
@@ -354,7 +356,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         for invalid_limit in (False, True, 0, 101):
             with self.assertRaises(ValidationError):
                 ListResources(
-                    access=_access("resources:read"),
+                    actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     after=None,
                     limit=invalid_limit,
@@ -362,24 +364,19 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_project_and_resource_reads_hide_other_project_or_missing_records(self) -> None:
         repository = FakePlatformLedgerRepository()
-        access = _access("resources:read")
 
         with self.assertRaises(PlatformRequestError) as project_error:
-            await ReadProjectHandler(repository).execute(
-                GetProject(access=access, project_id=OTHER_PROJECT_ID)
-            )
-        self.assertEqual(repository.calls, [])
+            await ReadProjectHandler(repository).execute(GetProject(project_id=OTHER_PROJECT_ID))
+        self.assertEqual(repository.calls, [("get_project", OTHER_PROJECT_ID)])
         with self.assertRaises(PlatformRequestError):
-            await ReadProjectHandler(repository).execute(
-                GetProject(access=access, project_id=PROJECT_ID)
-            )
+            await ReadProjectHandler(repository).execute(GetProject(project_id=PROJECT_ID))
         with self.assertRaises(PlatformRequestError) as resource_error:
             await ReadResourceHandler(repository).execute(
-                GetResource(access=access, resource_id=RESOURCE_ID)
+                GetResource(project_id=PROJECT_ID, resource_id=RESOURCE_ID)
             )
         with self.assertRaises(PlatformRequestError) as operation_error:
             await ReadOperationHandler(repository).execute(
-                GetOperation(access=access, operation_id=OPERATION_ID)
+                GetOperation(project_id=PROJECT_ID, operation_id=OPERATION_ID)
             )
 
         self.assertEqual(
@@ -393,6 +390,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             repository.calls,
             [
+                ("get_project", OTHER_PROJECT_ID),
                 ("get_project", PROJECT_ID),
                 ("find_resource", PROJECT_ID, RESOURCE_ID),
                 ("find_operation", PROJECT_ID, OPERATION_ID),
@@ -404,7 +402,6 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         result = await ReadResourcesHandler(repository).execute(
             ListResources(
-                access=_access("resources:read"),
                 project_id=PROJECT_ID,
                 after=RESOURCE_ID,
                 limit=100,
@@ -419,7 +416,7 @@ class CatalogApplicationTests(unittest.TestCase):
     def test_catalog_exposes_default_postgres_as_not_requestable(self) -> None:
         result = asyncio.run(
             ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                ListCatalog(access=_access("catalog:read"))
+                ListCatalog(project_id=PROJECT_ID)
             )
         )
 

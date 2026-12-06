@@ -9,7 +9,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Query, Request, Response
 from pydantic import AwareDatetime
 
-from api.core.dependencies import ProjectAccess, TargetAccess
+from api.core.dependencies import ProjectCredentials, TargetCredentials
 from api.core.errors import APIError, error_responses, raise_application_error
 from api.core.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -72,14 +72,14 @@ async def request_database(
     command: ResourceRequest,
     request: Request,
     response: Response,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
     idempotency_key: Annotated[
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
 ) -> AcceptedWork:
     message = RequestTemporaryDatabase(
-        access=access,
+        project_id=project_id,
         request=DatabaseRequest(project_id=project_id, **command.model_dump()),
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
@@ -112,7 +112,7 @@ async def request_database(
 @inject
 async def resources(
     project_id: UUID,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
@@ -120,7 +120,6 @@ async def resources(
 ) -> ResourcePage:
     after = decode_cursor(cursor, UUID)
     message = ListResources(
-        access=access,
         project_id=project_id,
         after=after[0] if after else None,
         limit=limit,
@@ -144,9 +143,9 @@ async def resources(
 )
 @inject
 async def resource(
-    resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
+    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> ResourceView:
-    message = GetResource(access=access, resource_id=resource_id)
+    message = GetResource(resource_id=resource_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
@@ -163,11 +162,10 @@ async def resource(
 async def renew(
     resource_id: UUID,
     command: RenewRequest,
-    access: TargetAccess,
+    _credentials: TargetCredentials,
     module: FromDishka[PlatformModule],
 ) -> ResourceView:
     message = RenewDatabase(
-        access=access,
         resource_id=resource_id,
         expected_revision=command.expected_revision,
         expires_at=command.expires_at,
@@ -193,10 +191,10 @@ async def delete_resource(
     resource_id: UUID,
     request: Request,
     response: Response,
-    access: TargetAccess,
+    _credentials: TargetCredentials,
     module: FromDishka[PlatformModule],
 ) -> AcceptedWork:
-    message = DeleteDatabase(access=access, resource_id=resource_id)
+    message = DeleteDatabase(resource_id=resource_id)
     result = await module.execute(message)
     accepted = result.on_match(
         lambda value: AcceptedWork(
@@ -224,9 +222,9 @@ async def delete_resource(
 )
 @inject
 async def connection(
-    resource_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
+    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> ConnectionView:
-    message = GetDatabaseConnection(access=access, resource_id=resource_id)
+    message = GetDatabaseConnection(resource_id=resource_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
@@ -242,7 +240,7 @@ async def connection(
 @inject
 async def activity(
     project_id: UUID,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
@@ -253,7 +251,6 @@ async def activity(
     if since is not None and until is not None and since > until:
         raise APIError(422, "invalid_time_range", "since must be at or before until")
     message = ListResourceActivity(
-        access=access,
         project_id=project_id,
         limit=limit,
         after=decode_cursor(cursor, parse_cursor_timestamp, UUID),

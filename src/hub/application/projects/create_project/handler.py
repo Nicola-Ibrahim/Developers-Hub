@@ -1,17 +1,53 @@
 """Register an approved project and its environments."""
 
+from uuid import uuid4
+
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
+from hub.application.projects.create_project.command import CreateProject
 from hub.application.projects.result import ProjectDetails
+from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
+from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
+from hub.domain.projects.project_directory import ProjectDirectory
+from hub.domain.projects.project_identifier import ProjectIdentifier
 from hub.domain.resource_management.capacity import Capacity
+from shared.mediator import CommandHandler
 
 
-class CreateProjectHandler:
-    def __init__(self, repository: ProjectRepository, resources: ResourceRepository) -> None:
-        self.repository, self.resources = repository, resources
+class CreateProjectHandler(CommandHandler[CreateProject]):
+    def __init__(
+        self,
+        directory: ProjectDirectory,
+        repository: ProjectRepository,
+        resources: ResourceRepository,
+    ) -> None:
+        self.directory, self.repository, self.resources = directory, repository, resources
 
-    async def execute(self, project: Project) -> ProjectDetails:
+    async def execute(self, command: CreateProject) -> ProjectDetails:
+        try:
+            name = ProjectIdentifier(command.name)
+            team_name = ProjectIdentifier(command.owning_team)
+            environment_names = tuple(EnvironmentName(value) for value in command.environments)
+            Project.require_valid_environment_names(environment_names)
+        except DomainError as error:
+            raise PlatformRequestError(
+                "invalid_registration", "Invalid project registration", 422
+            ) from error
+
+        refs = await self.directory.register_references(name.value, team_name.value)
+        project = Project(
+            id=refs.project_id,
+            name=name,
+            owning_team_id=refs.team_id,
+            owning_team_name=team_name,
+            environments=tuple(
+                Environment(uuid4(), refs.project_id, environment_name)
+                for environment_name in environment_names
+            ),
+            configured=True,
+        )
         current = await self.repository.get(project.id)
         if current is None:
             await self.repository.add(project)
@@ -24,5 +60,7 @@ class CreateProjectHandler:
         )
         details = await self.repository.get_project(project.id)
         if details is None:
-            raise RuntimeError("Persisted project could not be loaded")
+            raise PlatformRequestError(
+                "project_registration_failed", "Project could not be loaded", 500
+            )
         return details

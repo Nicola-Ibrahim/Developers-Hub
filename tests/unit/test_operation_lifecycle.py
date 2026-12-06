@@ -20,11 +20,9 @@ from api.app import create_app
 from backend import BackendContainer
 from backend_settings import BackendSettings
 from identity.application.interfaces.dispatch import IdentityModule
-from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenStatus
-from identity.infra.persistence.api_token_transactions import SqlAlchemyApiTokenTransaction
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
@@ -290,26 +288,6 @@ def test_uow_rejects_concurrent_reuse_while_first_operation_is_active():
     asyncio.run(run_both())
 
 
-def test_uow_rolls_back_token_operation_when_sql_commit_fails():
-    session = FakeSession(fail_commit=SQLAlchemyError("database detail"))
-    transaction = SqlAlchemyApiTokenTransaction(
-        cast(async_sessionmaker[AsyncSession], lambda: session),
-        lambda _session: cast(ApiTokenRepository, object()),
-    )
-    writes = []
-
-    async def issue_token(_repository):
-        writes.append("token")
-        return TOKEN
-
-    with pytest.raises(IdentityUnavailable) as caught:
-        asyncio.run(transaction.run(issue_token))
-    assert caught.value.__cause__.__class__ is DatabaseUnavailable
-    assert "database detail" not in str(caught.value)
-    assert writes == ["token"]
-    assert session.events == ["begin", "commit", "rollback", "close"]
-
-
 @pytest.mark.parametrize("scope_kind", ["same", "concurrent"])
 def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kind):
     engine = create_async_engine(
@@ -356,7 +334,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
     assert all(session.events == ["close"] for session in sessions)
 
 
-def test_http_commit_failure_returns_503_without_success_response_start(monkeypatch):
+def test_http_commit_failure_returns_503_without_success_response_start(monkeypatch, caplog):
     now = datetime.now(UTC)
     repository = FakeApiTokenRepository(
         ApiTokenAuthenticationDetails(
@@ -371,15 +349,15 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
         )
     )
     session = FakeSession(fail_commit=SQLAlchemyError("database detail"))
-    monkeypatch.setattr(
-        "backend_composition.SQLAlchemyApiTokenRepository",
-        lambda active, access: repository,
-    )
 
     class Overrides(Provider):
         @provide(scope=Scope.APP, provides=async_sessionmaker[AsyncSession], override=True)
         def sessions(self) -> async_sessionmaker[AsyncSession]:
             return cast(async_sessionmaker[AsyncSession], lambda: session)
+
+        @provide(scope=Scope.ACTION, provides=ApiTokenRepository, override=True)
+        def api_tokens(self) -> ApiTokenRepository:
+            return cast(ApiTokenRepository, repository)
 
     engine: AsyncEngine = create_async_engine(
         "postgresql+psycopg://localhost:1/devops_hub_test", poolclass=NullPool
@@ -389,7 +367,9 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
     try:
         with TestClient(capture) as client:
             response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {TOKEN}"})
-        assert response.status_code == 503
+        assert response.status_code == 503, [
+            getattr(record, "exception_type", None) for record in caplog.records
+        ]
         assert capture.statuses == [503]
         assert "database detail" not in response.text
         assert session.events == ["begin", "commit", "rollback", "close"]

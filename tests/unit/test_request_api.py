@@ -45,7 +45,6 @@ from hub.application.resource_management.read_models import (
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     RequestTemporaryDatabase,
 )
-from hub.application.shared.dto import AccessContext
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resource_management.operation import AcceptedResourceRequest
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
@@ -58,9 +57,13 @@ from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import AuthenticationRejected
 from identity.domain.records import MembershipDetails, SessionPrincipal
-from shared.authorization.credentials import RequestCredentials
-from shared.authorization.interfaces import AuthorizationDecisionPort
-from shared.authorization.models import AuthorizationDecision
+from shared.authorization.credentials import RequestCredentials, SessionCredentials
+from shared.authorization.interfaces import (
+    AuthenticationRequired,
+    AuthorizationDecisionPort,
+    RequestAuthenticator,
+)
+from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.result import Result
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -89,9 +92,19 @@ class FakePlatformQueries:
         self.calls: list[tuple] = []
         self.errors: dict[str, Exception] = {}
         self.subscription_calls = 0
+        self.credentials: RequestCredentials | None = None
+        self.authenticator: RequestAuthenticator | None = None
 
-    def _authorize(self, access: AccessContext) -> None:
-        if access.user_id != OWNER_ID:
+    async def _authorize_message(self, message):
+        assert self.credentials is not None and self.authenticator is not None
+        principal = await self.authenticator.authenticate(self.credentials)
+        update = {"actor_id": principal.actor_id}
+        if hasattr(message, "project_id") and message.project_id is None:
+            update["project_id"] = principal.project_id
+        return message.model_copy(update=update)
+
+    def _authorize(self, actor_id) -> None:
+        if actor_id != OWNER_ID:
             raise AuthenticationRejected()
 
     def _raise_error(self, route: str) -> None:
@@ -99,19 +112,27 @@ class FakePlatformQueries:
         if error is not None:
             raise error
 
-    async def request_database(self, access, command, key) -> AcceptedResourceRequest:
-        self._authorize(access)
+    async def request_database(self, actor_id, project_id, command, key) -> AcceptedResourceRequest:
+        self._authorize(actor_id)
         self._raise_error("request")
-        self.calls.append(("request_database", access, command, key))
+        self.calls.append(("request_database", actor_id, project_id, command, key))
         return AcceptedResourceRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
 
-    async def projects(self, accesses):
-        return tuple([await self.project(access, access.project_id) for access in accesses])
+    async def projects(self, actor_id):
+        self._authorize(actor_id)
+        self.calls.append(("projects", actor_id))
+        return tuple(
+            self._project_details(project_id) for project_id in (PROJECT_ID, ENVIRONMENT_ID)
+        )
 
-    async def project(self, access, project_id) -> ProjectDetails:
-        self._authorize(access)
+    async def project(self, actor_id, project_id) -> ProjectDetails:
+        self._authorize(actor_id)
         self._raise_error("project")
-        self.calls.append(("project", access, project_id))
+        self.calls.append(("project", actor_id, project_id))
+        return self._project_details(project_id)
+
+    @staticmethod
+    def _project_details(project_id):
         return ProjectDetails(
             project_id=project_id,
             name="demo",
@@ -121,22 +142,22 @@ class FakePlatformQueries:
             environments=(EnvironmentDetails(ENVIRONMENT_ID, "dev"),),
         )
 
-    async def resources(self, access, project_id, after, limit) -> tuple[ResourceDetails, ...]:
-        self._authorize(access)
+    async def resources(self, actor_id, project_id, after, limit) -> tuple[ResourceDetails, ...]:
+        self._authorize(actor_id)
         self._raise_error("resources")
-        self.calls.append(("resources", access, project_id, after, limit))
+        self.calls.append(("resources", actor_id, project_id, after, limit))
         return (self._resource(),)
 
-    async def resource(self, access, resource_id) -> ResourceDetails:
-        self._authorize(access)
+    async def resource(self, actor_id, resource_id) -> ResourceDetails:
+        self._authorize(actor_id)
         self._raise_error("resource")
-        self.calls.append(("resource", access, resource_id))
+        self.calls.append(("resource", actor_id, resource_id))
         return self._resource()
 
-    async def operation(self, access, operation_id) -> OperationDetails:
-        self._authorize(access)
+    async def operation(self, actor_id, operation_id) -> OperationDetails:
+        self._authorize(actor_id)
         self._raise_error("operation")
-        self.calls.append(("operation", access, operation_id))
+        self.calls.append(("operation", actor_id, operation_id))
         return OperationDetails(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
@@ -167,9 +188,13 @@ class FakePlatformQueries:
         )
 
     async def execute(self, command):
+        try:
+            command = await self._authorize_message(command)
+        except AuthenticationRequired:
+            return Result.fail(AuthenticationRejected())
         assert isinstance(command, RequestTemporaryDatabase)
         result = await self.request_database(
-            command.access, command.request, command.idempotency_key
+            command.actor_id, command.project_id, command.request, command.idempotency_key
         )
         from hub.domain.resource_management.operation import (
             AcceptedResourceRequest,
@@ -178,18 +203,23 @@ class FakePlatformQueries:
         return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 
     async def query(self, query):
+        try:
+            query = await self._authorize_message(query)
+        except AuthenticationRequired:
+            return Result.fail(AuthenticationRejected())
         if isinstance(query, ListProjects):
-            return Result.ok(await self.projects(query.accesses))
+            return Result.ok(await self.projects(query.actor_id))
         if isinstance(query, GetProject):
-            return Result.ok(await self.project(query.access, query.project_id))
+            return Result.ok(await self.project(query.actor_id, query.project_id))
         if isinstance(query, ListResources):
             return Result.ok(
-                await self.resources(query.access, query.project_id, query.after, query.limit)
+                await self.resources(query.actor_id, query.project_id, query.after, query.limit)
             )
         if isinstance(query, GetResource):
-            return Result.ok(await self.resource(query.access, query.resource_id))
+            return Result.ok(await self.resource(query.actor_id, query.resource_id))
         if isinstance(query, GetOperation):
-            return Result.ok(await self.operation(query.access, query.operation_id))
+            result = await self.operation(query.actor_id, query.operation_id)
+            return result if isinstance(result, Result) else Result.ok(result)
         raise AssertionError(type(query))
 
 
@@ -272,14 +302,23 @@ class ApiOnlyPlatformProvider(Provider):
         self.queries = queries
 
     @provide(scope=Scope.REQUEST)
-    def platform_queries(self) -> PlatformModule:
+    def platform_queries(
+        self, credentials: RequestCredentials, authenticator: RequestAuthenticator
+    ) -> PlatformModule:
+        self.queries.credentials = credentials
+        self.queries.authenticator = authenticator
         return self.queries
 
     @provide(scope=Scope.REQUEST)
-    def operation_progress_reader(self) -> OperationProgressReader:
+    def operation_progress_reader(
+        self, credentials: RequestCredentials, authenticator: RequestAuthenticator
+    ) -> OperationProgressReader:
+        self.queries.credentials = credentials
+        self.queries.authenticator = authenticator
+
         class Reader(OperationProgressReader):
-            async def read(self, access, operation_id):
-                result = await self.queries.operation(access, operation_id)
+            async def read(self, operation_id):
+                result = await self.queries.query(GetOperation(operation_id=operation_id))
                 return result if isinstance(result, Result) else Result.ok(result)
 
             @asynccontextmanager
@@ -301,6 +340,10 @@ class ApiOnlyPlatformProvider(Provider):
     def identity_module(self) -> IdentityModule:
         return FakeIdentityModule()
 
+    @provide(scope=Scope.REQUEST)
+    def request_authenticator(self) -> RequestAuthenticator:
+        return FakeRequestAuthenticator()
+
     @provide(scope=Scope.APP)
     def session_tokens(self) -> SessionTokenVerifier:
         return FakeSessionTokenVerifier()
@@ -321,6 +364,28 @@ class ApiOnlyPlatformProvider(Provider):
 class FakeSessionTokenVerifier:
     def verify(self, token: str) -> bool:
         return token == "private-session"
+
+
+class FakeRequestAuthenticator:
+    async def authenticate(self, credentials: RequestCredentials) -> TrustedIdentity:
+        supplied = credentials.identity
+        if isinstance(supplied, str) and supplied == TOKEN:
+            return TrustedIdentity(
+                OWNER_ID,
+                PROJECT_ID,
+                "developer",
+                ("catalog:read", "resources:read", "resources:write"),
+            )
+        if isinstance(supplied, SessionCredentials) and supplied.session_token == "private-session":
+            if supplied.mutate and supplied.csrf_token != "valid-csrf":
+                raise AuthenticationRequired()
+            return TrustedIdentity(
+                OWNER_ID,
+                supplied.project_id or PROJECT_ID,
+                "developer",
+                ("resources:write",),
+            )
+        raise AuthenticationRequired()
 
 
 def _client(queries: FakePlatformQueries) -> tuple[TestClient, object]:
@@ -355,9 +420,10 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
             "deployment_id": None,
             "replayed": False,
         }
-        name, token, command, forwarded_key = queries.calls[0]
+        name, actor_id, project_id, command, forwarded_key = queries.calls[0]
         assert name == "request_database"
-        assert token.user_id == OWNER_ID
+        assert actor_id == OWNER_ID
+        assert project_id == PROJECT_ID
         assert command.project_id == PROJECT_ID
         assert command.environment_id == ENVIRONMENT_ID
         assert forwarded_key == key
@@ -386,10 +452,8 @@ def test_browser_provisioning_verifies_csrf_with_identity_before_platform(csrf_t
             )
         assert response.status_code == status
         if status == 202:
-            _, access, _, _ = queries.calls[0]
-            assert access == AccessContext(
-                OWNER_ID, PROJECT_ID, "developer", frozenset({"resources:write"})
-            )
+            _, actor_id, project_id, _, _ = queries.calls[0]
+            assert actor_id == OWNER_ID and project_id == PROJECT_ID
         else:
             assert queries.calls == []
     finally:
@@ -454,7 +518,10 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
 
         assert project.status_code == page.status_code == resource.status_code == 200
         assert operation.status_code == projects.status_code == 200
-        assert [item["project_id"] for item in projects.json()] == [str(PROJECT_ID)]
+        assert [item["project_id"] for item in projects.json()] == [
+            str(PROJECT_ID),
+            str(ENVIRONMENT_ID),
+        ]
         assert project.json()["environments"] == [{"id": str(ENVIRONMENT_ID), "name": "dev"}]
         assert page.json()["items"][0]["status"] == "pending"
         assert page.json()["next_cursor"] is None
@@ -462,13 +529,13 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
         assert operation.json()["status"] == "pending"
         assert not {"dsn", "password", "credentials", "ciphertext"} & set(resource.json())
         assert [call[0] for call in queries.calls] == [
-            "project",
+            "projects",
             "project",
             "resources",
             "resource",
             "operation",
         ]
-        assert all(call[1].user_id == OWNER_ID for call in queries.calls)
+        assert all(call[1] == OWNER_ID for call in queries.calls)
     finally:
         asyncio.run(container.close())
 
@@ -480,11 +547,11 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
     statuses = iter(("running", "running", "succeeded"))
     transaction_open = False
 
-    async def operation(access, operation_id):
+    async def operation(actor_id, operation_id):
         nonlocal transaction_open
         transaction_open = True
-        queries._authorize(access)
-        queries.calls.append(("operation", access, operation_id))
+        queries._authorize(actor_id)
+        queries.calls.append(("operation", actor_id, operation_id))
         result = OperationDetails(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
@@ -539,9 +606,9 @@ def test_operation_events_rejects_unauthenticated_requests_before_streaming():
 def test_operation_events_authorizes_operation_before_opening_listener():
     queries = FakePlatformQueries()
 
-    async def unauthorized_operation(access, operation_id):
-        queries._authorize(access)
-        queries.calls.append(("operation", access, operation_id))
+    async def unauthorized_operation(actor_id, operation_id):
+        queries._authorize(actor_id)
+        queries.calls.append(("operation", actor_id, operation_id))
         return Result.fail(AuthenticationRejected())
 
     queries.operation = unauthorized_operation
@@ -572,7 +639,7 @@ def test_browser_project_list_preserves_all_memberships() -> None:
             str(PROJECT_ID),
             str(ENVIRONMENT_ID),
         }
-        assert [call[1].project_id for call in queries.calls] == [PROJECT_ID, ENVIRONMENT_ID]
+        assert queries.calls == [("projects", OWNER_ID)]
     finally:
         asyncio.run(container.close())
 
@@ -653,7 +720,7 @@ def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
     first = queries._resource()
     second = replace(first, id=UUID(int=RESOURCE_ID.int + 1))
 
-    async def resources(access, project_id, after, limit):
+    async def resources(actor_id, project_id, after, limit):
         rows = (first, second)
         return tuple(row for row in rows if after is None or row.id > after)
 

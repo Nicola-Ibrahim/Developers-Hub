@@ -12,7 +12,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import StreamingResponse
 
-from api.core.dependencies import Credentials, TargetAccess, resolve_target_access
+from api.core.dependencies import TargetCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.operations.schemas import OperationView
 from hub.application.interfaces.module import PlatformModule
@@ -22,7 +22,6 @@ from hub.application.interfaces.operation_progress import (
 from hub.application.resource_management.get_operation.query import (
     GetOperation,
 )
-from identity.application.interfaces.dispatch import IdentityModule
 
 router = APIRouter()
 
@@ -39,9 +38,9 @@ _TERMINAL_OPERATION_STATUSES = {"succeeded", "failed", "cancelled"}
 )
 @inject
 async def operation(
-    operation_id: UUID, access: TargetAccess, module: FromDishka[PlatformModule]
+    operation_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> OperationView:
-    message = GetOperation(access=access, operation_id=operation_id)
+    message = GetOperation(operation_id=operation_id)
     result = await module.query(message)
     return result.on_match(
         lambda value: OperationView.model_validate(asdict(value)), raise_application_error
@@ -84,13 +83,11 @@ async def operation(
 async def operation_events(
     operation_id: UUID,
     request: Request,
-    credentials: Credentials,
-    identity: FromDishka[IdentityModule],
+    _credentials: TargetCredentials,
     progress_reader: FromDishka[OperationProgressReader],
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
-    initial_access = await resolve_target_access(credentials, identity)
-    initial = await progress_reader.read(initial_access, operation_id)
+    initial = await progress_reader.read(operation_id)
     initial.on_match(lambda value: value, raise_application_error)
 
     async def stream() -> AsyncIterator[str]:
@@ -102,8 +99,7 @@ async def operation_events(
                 if await request.is_disconnected():
                     return
 
-                access = await resolve_target_access(credentials, identity)
-                result = await progress_reader.read(access, operation_id)
+                result = await progress_reader.read(operation_id)
                 details = result.on_match(lambda value: value, raise_application_error)
                 snapshot = OperationView.model_validate(asdict(details))
                 payload = snapshot.model_dump(mode="json")

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from hub.domain.errors import DomainError
-from hub.domain.projects.environment import Environment
+from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project_identifier import ProjectIdentifier
 
 
@@ -17,11 +17,16 @@ class Project:
     environments: tuple[Environment, ...]
     configured: bool
 
-    def __post_init__(self) -> None:
-        if self.configured and not 1 <= len(self.environments) <= 20:
+    @staticmethod
+    def require_valid_environment_names(names: tuple[EnvironmentName, ...]) -> None:
+        if not 1 <= len(names) <= 20:
             raise DomainError("Project must define between 1 and 20 environments.")
-        if len({item.name.value for item in self.environments}) != len(self.environments):
+        if len({item.value for item in names}) != len(names):
             raise DomainError("Project environments must be unique.")
+
+    def __post_init__(self) -> None:
+        if self.configured:
+            self.require_valid_environment_names(tuple(item.name for item in self.environments))
         if any(item.project_id != self.id for item in self.environments):
             raise DomainError("Project environments must belong to this project.")
 

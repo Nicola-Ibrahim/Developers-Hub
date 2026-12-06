@@ -38,16 +38,12 @@ class ProjectMembershipRepository(ABC):
     async def save_membership(
         self,
         *,
-        actor_id: UUID,
+        actor_id: UUID | None,
         membership: ProjectMembership | None,
         user_id: UUID,
         project_id: UUID,
         now: datetime,
-    ) -> None: ...
-
-    @abstractmethod
-    async def bootstrap_project_admin(
-        self, *, user_id: UUID, project_id: UUID, now: datetime
+        activity_action: str = "membership_changed",
     ) -> None: ...
 
     @abstractmethod

@@ -17,7 +17,6 @@ from hub.application.projects.manage_project_membership.command import (
 from hub.application.projects.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
 )
-from hub.application.shared.dto import AccessContext
 from hub.domain.errors import InvalidProjectRole
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
@@ -31,14 +30,6 @@ from identity.application.authentication.authenticate_session.query import Authe
 from identity.domain.records import SessionPrincipal
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-class Transaction:
-    def __init__(self, repository):
-        self.repository = repository
-
-    async def run(self, action):
-        return await action(self.repository, None)
 
 
 class Passwords:
@@ -57,7 +48,7 @@ def test_create_internal_user_handler_builds_normalized_domain_name() -> None:
 
     repository = Repository()
     asyncio.run(
-        CreateUserHandler(Transaction(repository), Passwords()).execute(
+        CreateUserHandler(repository, Passwords()).execute(
             CreateUserCommand(user_name=" Developer ", password="long-enough-password")
         )
     )
@@ -75,9 +66,7 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
         asyncio.run(
             ManageProjectMembershipHandler(Repository()).execute(
                 ManageProjectMembership(
-                    access=AccessContext(
-                        actor_id, project_id, "admin", frozenset({"resources:write"})
-                    ),
+                    actor_id=actor_id,
                     project_id=project_id,
                     user_id=uuid4(),
                     role="owner",
@@ -99,7 +88,7 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
     result = asyncio.run(
         ListProjectMembersHandler(repository).execute(
             ListProjectMembers(
-                access=AccessContext(actor_id, project_id, "admin", frozenset({"resources:read"})),
+                actor_id=actor_id,
                 project_id=project_id,
             )
         )

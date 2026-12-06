@@ -16,10 +16,12 @@ class ConnectProviderHandler(CommandHandler[ConnectProvider]):
         self.repository, self.github = repository, github
 
     async def execute(self, command: ConnectProvider) -> ConnectorDetails:
+        assert command.project_id is not None
+        assert command.actor_id is not None
         token = command.access_token.get_secret_value()
         account = await self.github.account(token)
         connector = Connector(
-            uuid4(), command.access.project_id, Provider.GITHUB, account, command.access.user_id
+            uuid4(), command.project_id, Provider.GITHUB, account, command.actor_id
         )
         return await self.repository.connect_provider(
             connector=connector, access_token=token, now=command.now

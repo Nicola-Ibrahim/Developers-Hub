@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 
 from dishka import AsyncContainer, Provider, make_async_container
 
-from backend_composition import IdentityApiTransactionProvider, IdentityPlatformIntegrationProvider
+from backend_composition import IdentityPlatformIntegrationProvider
 from backend_settings import BackendSettings
 from hub.authorization import ALL_SCOPES
 from hub.infra.providers import PlatformProvider
@@ -49,7 +49,7 @@ def make_backend_container(
     )
     identity_providers: tuple[Provider, ...] = (IdentityPlatformIntegrationProvider(),)
     identity_handler_providers: tuple[Provider, ...] = (
-        (IdentityApiTransactionProvider(), IdentityProvider()) if include_identity else ()
+        (IdentityProvider(),) if include_identity else ()
     )
 
     return make_async_container(

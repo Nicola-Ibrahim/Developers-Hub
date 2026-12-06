@@ -11,7 +11,8 @@ class UpdateProjectHandler(CommandHandler[UpdateProject]):
         self.repository = repository
 
     async def execute(self, command: UpdateProject) -> ProjectDetails:
-        if command.project_id != command.access.project_id:
+        assert command.project_id is not None
+        if command.project_id != command.project_id:
             raise resource_not_found()
         current = await self.repository.get(command.project_id)
         if current is None:

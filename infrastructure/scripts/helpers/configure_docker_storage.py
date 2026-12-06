@@ -41,7 +41,8 @@ def main() -> None:
     except (OSError, ValueError, TypeError):
         parser.exit(
             1,
-            "Docker configuration is invalid or conflicts with the requested data root; details suppressed.\n",
+            "Docker configuration is invalid or conflicts with the requested data root; "
+            "details suppressed.\n",
         )
 
 

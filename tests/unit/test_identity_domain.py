@@ -8,7 +8,8 @@ from identity.domain.aggregates.api_token import (
 )
 from identity.domain.aggregates.session import Session
 from identity.domain.aggregates.user import User
-from identity.domain.errors import AuthenticationRejected
+from identity.domain.errors import AuthenticationRejected, IdentityValidationError
+from identity.domain.policies.account_deactivation import AccountDeactivationPolicy
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
@@ -26,6 +27,29 @@ def test_identity_account_preserves_active_and_credential_version_fence() -> Non
     assert not account.accepts_credentials(password_matches=False)
     assert account.credential_version.value == 3
     assert account.credential_version.next() == CredentialVersion(4)
+
+
+def test_account_deactivation_preserves_a_project_admin_and_detects_scope_races() -> None:
+    project_id = uuid4()
+    policy = AccountDeactivationPolicy()
+    with pytest.raises(IdentityValidationError, match="retain at least one"):
+        policy.require_safe_deactivation(
+            locked_project_ids=(project_id,),
+            current_project_ids=(project_id,),
+            membership_facts=((project_id, "admin", 1),),
+        )
+
+    policy.require_safe_deactivation(
+        locked_project_ids=(project_id,),
+        current_project_ids=(project_id,),
+        membership_facts=((project_id, "admin", 2),),
+    )
+    with pytest.raises(IdentityValidationError, match="changed concurrently"):
+        policy.require_safe_deactivation(
+            locked_project_ids=(),
+            current_project_ids=(project_id,),
+            membership_facts=((project_id, "developer", 1),),
+        )
 
 
 def test_token_authentication_returns_identity_owned_result() -> None:

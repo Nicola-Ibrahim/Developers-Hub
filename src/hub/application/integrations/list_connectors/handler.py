@@ -8,4 +8,5 @@ class ListConnectorsHandler(QueryHandler[ListConnectors]):
         self.repository = repository
 
     async def execute(self, query: ListConnectors) -> tuple[ConnectorDetails, ...]:
-        return await self.repository.list_connectors(project_id=query.access.project_id)
+        assert query.project_id is not None
+        return await self.repository.list_connectors(project_id=query.project_id)

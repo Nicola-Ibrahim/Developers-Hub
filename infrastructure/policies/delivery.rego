@@ -20,6 +20,7 @@ write_actions := {
 allow if {
 	input.action in read_actions
 	input.subject.role in {"developer", "admin"}
+	input.resource.repository_role in {"editor", "viewer"}
 	"connections:read" in input.subject.scopes
 	project_matches
 }
@@ -27,6 +28,7 @@ allow if {
 allow if {
 	input.action in write_actions
 	input.subject.role in {"developer", "admin"}
+	input.resource.repository_role == "editor"
 	"resources:write" in input.subject.scopes
 	project_matches
 }

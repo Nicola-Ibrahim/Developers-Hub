@@ -1,3 +1,4 @@
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -5,12 +6,13 @@ from pydantic import BaseModel, ConfigDict
 from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
-from hub.application.shared.dto import AccessContext, BrowserTargetAccess
 from shared.mediator import Command
 
 
 class DeleteDatabase(BaseModel, Command[AcceptedDatabaseRequest]):
+    authorization_action: ClassVar[str] = "resources.database.delete"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    access: AccessContext | BrowserTargetAccess
+    actor_id: UUID | None = None
+    project_id: UUID | None = None
     resource_id: UUID

@@ -9,7 +9,6 @@ from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.shared.dto import AccessContext
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import AcceptedResourceRequest
@@ -151,31 +150,41 @@ class ResourceRepository(ABC):
 
     @abstractmethod
     async def replay_request(
-        self, access: AccessContext, key: IdempotencyKey, request_hash: str
+        self, *, project_id: UUID, actor_id: UUID, key: IdempotencyKey, request_hash: str
     ) -> AcceptedResourceRequest | None: ...
 
     @abstractmethod
     async def accept_database_request(
         self,
-        access: AccessContext,
+        *,
+        project_id: UUID,
+        actor_id: UUID,
         lifecycle: ResourceLifecycle,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
-    async def renew(
-        self, *, access: AccessContext, resource_id: UUID, revision: int, expiry: datetime
+    async def load_lifecycle_for_update(
+        self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
+    ) -> ResourceLifecycle: ...
+
+    @abstractmethod
+    async def current_time(self) -> datetime: ...
+
+    @abstractmethod
+    async def save_renewal(
+        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
     ) -> ResourceSnapshot: ...
 
     @abstractmethod
-    async def delete(
-        self, *, access: AccessContext, resource_id: UUID
+    async def save_deletion(
+        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
     async def connection(
-        self, *, access: AccessContext, resource_id: UUID
+        self, *, project_id: UUID, actor_id: UUID, resource_id: UUID, now: datetime
     ) -> ResourceConnectionSecret: ...
 
     @abstractmethod

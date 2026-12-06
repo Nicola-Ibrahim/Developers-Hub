@@ -15,6 +15,8 @@ class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
         self.repository = repository
 
     async def execute(self, command: ManageProjectMembership) -> None:
+        assert command.project_id is not None
+        assert command.actor_id is not None
         role = ProjectRole(command.role) if command.role is not None else None
         active, current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id,
@@ -26,7 +28,7 @@ class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
             )
         try:
             ProjectMembershipPolicy(admin_count).require_membership_change(
-                actor_id=command.access.user_id,
+                actor_id=command.actor_id,
                 member_id=command.user_id,
                 current_role=current_role,
                 role=role,
@@ -43,7 +45,7 @@ class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
         except DomainError as error:
             raise PlatformRequestError("membership_change_rejected", error.message, 409) from error
         await self.repository.save_membership(
-            actor_id=command.access.user_id,
+            actor_id=command.actor_id,
             membership=membership,
             user_id=command.user_id,
             project_id=command.project_id,

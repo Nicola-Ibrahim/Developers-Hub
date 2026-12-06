@@ -1940,6 +1940,11 @@
         ],
         "summary": "List Project Members",
         "operationId": "list_project_members_api_v1_projects__project_id__members_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2037,6 +2042,11 @@
         ],
         "summary": "Set Project Member",
         "operationId": "set_project_member_api_v1_projects__project_id__members__user_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2056,15 +2066,6 @@
               "type": "string",
               "format": "uuid",
               "title": "User Id"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
             }
           }
         ],
@@ -2160,6 +2161,11 @@
         ],
         "summary": "Remove Project Member",
         "operationId": "remove_project_member_api_v1_projects__project_id__members__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2179,15 +2185,6 @@
               "type": "string",
               "format": "uuid",
               "title": "User Id"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
             }
           }
         ],
@@ -2432,16 +2429,6 @@
         ],
         "parameters": [
           {
-            "name": "connector_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Connector Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -2449,6 +2436,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "connector_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connector Id"
             }
           }
         ],
@@ -2523,16 +2520,6 @@
         ],
         "parameters": [
           {
-            "name": "connector_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Connector Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -2540,6 +2527,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "connector_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connector Id"
             }
           }
         ],
@@ -2743,16 +2740,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -2760,6 +2747,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           }
         ],
@@ -2799,16 +2796,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -2816,6 +2803,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           }
         ],
@@ -2890,6 +2887,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -2907,16 +2914,6 @@
               "type": "string",
               "format": "uuid",
               "title": "User Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3009,6 +3006,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3026,16 +3033,6 @@
               "type": "string",
               "format": "uuid",
               "title": "User Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3110,16 +3107,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -3127,6 +3114,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           }
         ],
@@ -3172,16 +3169,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -3189,6 +3176,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           }
         ],
@@ -3274,16 +3271,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -3291,6 +3278,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           },
           {
@@ -3394,6 +3391,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3410,16 +3417,6 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3501,6 +3498,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3517,16 +3524,6 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3622,6 +3619,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3638,16 +3645,6 @@
             "schema": {
               "type": "string",
               "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3739,6 +3736,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3755,16 +3762,6 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3846,6 +3843,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -3862,16 +3869,6 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],
@@ -3953,16 +3950,6 @@
         ],
         "parameters": [
           {
-            "name": "repository_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Repository Id"
-            }
-          },
-          {
             "name": "project_id",
             "in": "path",
             "required": true,
@@ -3970,6 +3957,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "repository_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Repository Id"
             }
           }
         ],
@@ -4055,6 +4052,16 @@
         ],
         "parameters": [
           {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
             "name": "repository_id",
             "in": "path",
             "required": true,
@@ -4071,16 +4078,6 @@
             "schema": {
               "type": "string",
               "title": "Deployment Id"
-            }
-          },
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
             }
           }
         ],

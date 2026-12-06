@@ -15,9 +15,9 @@ from hub.application.interfaces.module import PlatformModule
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resource_management.get_resource.query import GetResource
 from hub.application.resource_management.read_models import ResourceDetails
-from hub.application.shared.dto import AccessContext
-from shared.authorization.interfaces import AuthorizationDecisionPort
-from shared.authorization.models import AuthorizationDecision
+from shared.authorization.credentials import RequestCredentials
+from shared.authorization.interfaces import AuthorizationDecisionPort, RequestAuthenticator
+from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.db.settings import DatabaseSettings
 
 
@@ -56,6 +56,24 @@ class _AuthorizerOverride(Provider):
         scope=Scope.APP,
         override=True,
     )
+
+
+class _IdentityOverride(Provider):
+    @provide(scope=Scope.REQUEST, provides=RequestAuthenticator, override=True)
+    def authenticator(self) -> RequestAuthenticator:
+        class Authenticator:
+            async def authenticate(self, _credentials):
+                return TrustedIdentity(_TEST_ACTOR, _TEST_PROJECT, "developer", ("resources:read",))
+
+        return Authenticator()
+
+    @provide(scope=Scope.REQUEST, provides=RequestCredentials, override=True)
+    def credentials(self) -> RequestCredentials:
+        return RequestCredentials("token")
+
+
+_TEST_ACTOR = uuid4()
+_TEST_PROJECT = uuid4()
 
 
 class _ResourceReads:
@@ -136,22 +154,30 @@ def _container(sessions: _SessionFactory, reads: _ResourceReadTracker) -> AsyncC
             _SessionFactoryOverride(sessions),
             _ActionOverrides(reads),
             _AuthorizerOverride(),
+            _IdentityOverride(),
         ),
     ).combined()
 
 
 def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch) -> None:
-    trusted = AccessContext(uuid4(), uuid4(), "developer", frozenset({"resources:read"}))
+    trusted_project = _TEST_PROJECT
     membership_sessions = []
 
     async def project_roles(session, *_args, **_kwargs):
         membership_sessions.append(session)
-        return {trusted.project_id: trusted.role}
+        return {trusted_project: "developer"}
 
     monkeypatch.setattr(
         "hub.infra.module.project_roles_for_operation",
         project_roles,
     )
+
+    async def ownership(_session, _message, _project_id, facts):
+        from dataclasses import replace
+
+        return replace(facts, owner_id=_TEST_ACTOR, target_exists=True)
+
+    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
     sessions = _SessionFactory()
     reads = _ResourceReadTracker()
     container = _container(sessions, reads)
@@ -160,14 +186,16 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
         try:
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
-                result = await host.query(GetResource(access=trusted, resource_id=uuid4()))
+                result = await host.query(
+                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                )
                 assert result.is_ok
                 return result.value
         finally:
             await container.close()
 
     result = asyncio.run(exercise())
-    assert result.project_id == trusted.project_id
+    assert result.project_id == trusted_project
     assert len(sessions.sessions) == 1
     assert membership_sessions == reads.sessions_used == [sessions.sessions[0]]
     assert len(reads.repositories) == 1
@@ -178,17 +206,24 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
 
 
 def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch) -> None:
-    trusted = AccessContext(uuid4(), uuid4(), "developer", frozenset({"resources:read"}))
+    trusted_project = _TEST_PROJECT
     membership_sessions = []
 
     async def project_roles(session, *_args, **_kwargs):
         membership_sessions.append(session)
-        return {trusted.project_id: trusted.role}
+        return {trusted_project: "developer"}
 
     monkeypatch.setattr(
         "hub.infra.module.project_roles_for_operation",
         project_roles,
     )
+
+    async def ownership(_session, _message, _project_id, facts):
+        from dataclasses import replace
+
+        return replace(facts, owner_id=_TEST_ACTOR, target_exists=True)
+
+    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
     sessions = _SessionFactory()
     reads = _ResourceReadTracker()
     container = _container(sessions, reads)
@@ -197,8 +232,12 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
         try:
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
-                first = await host.query(GetResource(access=trusted, resource_id=uuid4()))
-                second = await host.query(GetResource(access=trusted, resource_id=uuid4()))
+                first = await host.query(
+                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                )
+                second = await host.query(
+                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                )
                 assert first.is_ok
                 assert second.is_ok
                 return first.value, second.value

@@ -7,6 +7,12 @@ from uuid import uuid4
 import pytest
 
 from identity.application.accounts.change_password.command import ChangePasswordCommand
+from identity.application.accounts.complete_password_setup.command import (
+    CompletePasswordSetupCommand,
+)
+from identity.application.accounts.complete_password_setup.handler import (
+    CompletePasswordSetupHandler,
+)
 from identity.application.api_tokens.authenticate_api_token.handler import (
     AuthenticateApiTokenHandler,
 )
@@ -40,9 +46,6 @@ from identity.infra.module import (
     IDENTITY_HANDLER_REGISTRY,
     IdentityModule,
 )
-from identity.infra.persistence.api_token_transactions import (
-    SqlAlchemyApiTokenTransaction,
-)
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.interfaces import (
     AuthorizationDecisionPort,
@@ -74,6 +77,7 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         CreatePersonalTokenCommand,
         RotatePersonalTokenCommand,
         RevokePersonalTokenCommand,
+        CompletePasswordSetupCommand,
     }
     assert set(IDENTITY_HANDLER_REGISTRY.queries) == {
         AuthenticateApiTokenQuery,
@@ -83,6 +87,10 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         SecurityHistoryQuery,
         ListPersonalTokensQuery,
     }
+    assert (
+        IDENTITY_HANDLER_REGISTRY.commands[CompletePasswordSetupCommand]
+        is CompletePasswordSetupHandler
+    )
 
 
 def test_identity_registry_rejects_incomplete_or_ambiguous_bindings() -> None:
@@ -96,18 +104,49 @@ def test_identity_registry_rejects_incomplete_or_ambiguous_bindings() -> None:
 
 
 def test_identity_dispatch_resolves_only_selected_handler() -> None:
+    from dishka import Scope
+
+    scopes = []
     resolved: list[type[object]] = []
 
     class SelectedHandler:
-        async def execute(self, command: LoginCommand) -> str:
+        async def load_account(self, user_name):
+            return None
+
+        async def prepare_login(self, command, account):
+            return False, None
+
+        async def persist_login(self, command, name, account, accepted, replacement_hash):
             return command.user_name
 
     instances = {LoginHandler: SelectedHandler()}
 
+    class ActionContainer:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, handler: type[object], component: str | None = None) -> object:
+            resolved.append(handler)
+            if handler is SqlAlchemyUnitOfWork:
+
+                class Unit:
+                    async def run(self, action, materialize):
+                        return materialize(await action())
+
+                return Unit()
+            return instances[handler]
+
     class Container:
         async def get(self, handler: type[object]) -> object:
-            resolved.append(handler)
-            return instances[handler]
+            raise AssertionError(f"request handler resolved outside action scope: {handler}")
+
+        def __call__(self, *, scope: Scope) -> ActionContainer:
+            assert scope is Scope.ACTION
+            scopes.append(scope)
+            return ActionContainer()
 
     class UnknownQuery:
         pass
@@ -117,10 +156,10 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
         command = LoginCommand(user_name="alice", password="secret", project_id=None)
         result = await dispatcher.execute(command)
         assert result.is_ok and result.value == "alice"
-        assert resolved == [LoginHandler]
+        assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
         with pytest.raises(UnsupportedMessage, match="Unsupported query"):
             await dispatcher.query(UnknownQuery())
-        assert resolved == [LoginHandler]
+        assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
 
     asyncio.run(run())
 
@@ -331,7 +370,7 @@ def test_bearer_query_uses_its_own_transaction_and_leaves_platform_unit_unused()
 
     platform_unit = SqlAlchemyUnitOfWork(Session())
     operation = AuthenticateApiTokenHandler(
-        SqlAlchemyApiTokenTransaction(lambda: Session(), lambda active: Repository(active)),
+        Repository(Session()),
         Hasher(),
     )
 
@@ -340,5 +379,5 @@ def test_bearer_query_uses_its_own_transaction_and_leaves_platform_unit_unused()
         assert principal.role == "developer"
 
     asyncio.run(run())
-    assert events == ["begin", "commit", "close"]
+    assert events == []
     assert platform_unit._used is False

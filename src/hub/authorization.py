@@ -1,66 +1,54 @@
-"""Token scope vocabulary and trusted authorization input construction."""
+"""Build OPA input from identifiers and authorization facts trusted by the Module."""
 
 from uuid import UUID
 
-from hub.application.projects.list_projects.query import ListProjects
-from hub.application.shared.dto import AccessContext
 from shared.authorization.models import AuthorizationRequest
 
-ALL_SCOPES = (
-    "catalog:read",
-    "resources:read",
-    "resources:write",
-    "connections:read",
-)
+ALL_SCOPES = ("catalog:read", "resources:read", "resources:write", "connections:read")
 
 
 def authorization_facts(
     message: object,
-    access: AccessContext | None = None,
     *,
-    project_id: UUID | None = None,
+    actor_id: UUID,
+    project_id: UUID | None,
+    role: str | None,
+    scopes: tuple[str, ...],
     owner_id: UUID | None = None,
+    target_exists: bool | None = None,
+    repository_role: str | None = None,
 ) -> AuthorizationRequest:
-    """Build the existing subject/resource envelope from authenticated facts."""
-    if access is None:
-        access = getattr(message, "access", None)
-    if access is None and isinstance(message, ListProjects) and message.accesses:
-        access = message.accesses[0]
-
-    cls_module = type(message).__module__
-    kind = getattr(message, "authorization_resource", None) or (
-        "integrations"
-        if ".integrations." in cls_module
-        else "delivery"
-        if ".delivery." in cls_module
-        else "projects"
-        if ".projects." in cls_module
-        else "resources"
-    )
-    if project_id is None:
-        project_id = getattr(message, "project_id", None)
-        request = getattr(message, "request", None)
-        if project_id is None and request is not None:
-            project_id = getattr(request, "project_id", None)
-        if project_id is None and access is not None:
-            project_id = access.project_id
-
+    """Form the policy request without adding an authorization wrapper to messages."""
+    kind = getattr(message, "authorization_resource", None)
+    if kind is None:
+        module = type(message).__module__
+        kind = (
+            "integrations"
+            if ".integrations." in module
+            else "delivery"
+            if ".delivery." in module
+            else "projects"
+            if ".projects." in module
+            else "resources"
+        )
     resource_id = next(
         (
-            getattr(message, field)
-            for field in ("repository_id", "resource_id", "operation_id", "project_id")
-            if isinstance(getattr(message, field, None), UUID)
+            getattr(message, key)
+            for key in ("repository_id", "resource_id", "operation_id", "project_id")
+            if isinstance(getattr(message, key, None), UUID)
         ),
         None,
     )
     return AuthorizationRequest(
-        subject_id=access.user_id if access is not None else UUID(int=0),
-        action="",
+        subject_id=actor_id,
+        action=getattr(message, "authorization_action", ""),
         resource_kind=kind,
         resource_id=resource_id,
         project_id=project_id,
-        subject_project_id=access.project_id if access is not None else None,
-        role=access.role if access is not None else None,
-        scopes=tuple(sorted(access.scopes)) if access is not None else (),
+        subject_project_id=project_id,
+        role=role,
+        scopes=scopes,
         owner_id=owner_id,
+        target_exists=target_exists,
+        repository_role=repository_role,
     )

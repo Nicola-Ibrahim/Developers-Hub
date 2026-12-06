@@ -7,7 +7,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Query, status
 
-from api.core.dependencies import ProjectAccess
+from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.delivery.schemas import (
     DeploymentView,
@@ -38,9 +38,12 @@ router = APIRouter(tags=["delivery"])
 )
 @inject
 async def list_workflows(
-    repository_id: UUID, access: ProjectAccess, module: FromDishka[PlatformModule]
+    project_id: UUID,
+    repository_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[PlatformModule],
 ) -> list[WorkflowView]:
-    result = await module.query(ListWorkflows(access=access, repository_id=repository_id))
+    result = await module.query(ListWorkflows(project_id=project_id, repository_id=repository_id))
     return result.on_match(
         lambda values: [WorkflowView.model_validate(asdict(value)) for value in values],
         raise_application_error,
@@ -54,13 +57,18 @@ async def list_workflows(
 )
 @inject
 async def list_workflow_runs(
+    project_id: UUID,
     repository_id: UUID,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
     workflow_id: Annotated[str | None, Query(max_length=20, pattern=r"^[0-9]+$")] = None,
 ) -> list[WorkflowRunView]:
     result = await module.query(
-        ListWorkflowRuns(access=access, repository_id=repository_id, workflow_id=workflow_id)
+        ListWorkflowRuns(
+            project_id=project_id,
+            repository_id=repository_id,
+            workflow_id=workflow_id,
+        )
     )
     return result.on_match(
         lambda values: [WorkflowRunView.model_validate(asdict(value)) for value in values],
@@ -75,13 +83,18 @@ async def list_workflow_runs(
 )
 @inject
 async def get_workflow_run(
+    project_id: UUID,
     repository_id: UUID,
     run_id: str,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> WorkflowRunView:
     result = await module.query(
-        GetWorkflowRun(access=access, repository_id=repository_id, run_id=run_id)
+        GetWorkflowRun(
+            project_id=project_id,
+            repository_id=repository_id,
+            run_id=run_id,
+        )
     )
     return result.on_match(
         lambda value: WorkflowRunView.model_validate(asdict(value)), raise_application_error
@@ -95,13 +108,18 @@ async def get_workflow_run(
 )
 @inject
 async def get_workflow_logs(
+    project_id: UUID,
     repository_id: UUID,
     run_id: str,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> list[WorkflowLogView]:
     result = await module.query(
-        GetWorkflowLogs(access=access, repository_id=repository_id, run_id=run_id)
+        GetWorkflowLogs(
+            project_id=project_id,
+            repository_id=repository_id,
+            run_id=run_id,
+        )
     )
     return result.on_match(
         lambda logs: [WorkflowLogView(name=name, content=content) for name, content in logs],
@@ -117,15 +135,16 @@ async def get_workflow_logs(
 )
 @inject
 async def trigger_workflow(
+    project_id: UUID,
     repository_id: UUID,
     workflow_id: str,
     body: WorkflowDispatchRequest,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> WorkflowActionAccepted:
     result = await module.execute(
         TriggerWorkflow(
-            access=access,
+            project_id=project_id,
             repository_id=repository_id,
             workflow_id=workflow_id,
             branch=body.branch,
@@ -144,13 +163,18 @@ async def trigger_workflow(
 )
 @inject
 async def retry_workflow(
+    project_id: UUID,
     repository_id: UUID,
     run_id: str,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> WorkflowActionAccepted:
     result = await module.execute(
-        RetryWorkflow(access=access, repository_id=repository_id, run_id=run_id)
+        RetryWorkflow(
+            project_id=project_id,
+            repository_id=repository_id,
+            run_id=run_id,
+        )
     )
     result.on_match(lambda _: None, raise_application_error)
     return WorkflowActionAccepted(repository_id=repository_id)
@@ -164,13 +188,18 @@ async def retry_workflow(
 )
 @inject
 async def cancel_workflow(
+    project_id: UUID,
     repository_id: UUID,
     run_id: str,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> WorkflowActionAccepted:
     result = await module.execute(
-        CancelWorkflow(access=access, repository_id=repository_id, run_id=run_id)
+        CancelWorkflow(
+            project_id=project_id,
+            repository_id=repository_id,
+            run_id=run_id,
+        )
     )
     result.on_match(lambda _: None, raise_application_error)
     return WorkflowActionAccepted(repository_id=repository_id)
@@ -183,9 +212,12 @@ async def cancel_workflow(
 )
 @inject
 async def list_deployments(
-    repository_id: UUID, access: ProjectAccess, module: FromDishka[PlatformModule]
+    project_id: UUID,
+    repository_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[PlatformModule],
 ) -> list[DeploymentView]:
-    result = await module.query(ListDeployments(access=access, repository_id=repository_id))
+    result = await module.query(ListDeployments(project_id=project_id, repository_id=repository_id))
     return result.on_match(
         lambda values: [DeploymentView.model_validate(asdict(value)) for value in values],
         raise_application_error,
@@ -199,13 +231,18 @@ async def list_deployments(
 )
 @inject
 async def get_deployment(
+    project_id: UUID,
     repository_id: UUID,
     deployment_id: str,
-    access: ProjectAccess,
+    _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> DeploymentView:
     result = await module.query(
-        GetDeployment(access=access, repository_id=repository_id, deployment_id=deployment_id)
+        GetDeployment(
+            project_id=project_id,
+            repository_id=repository_id,
+            deployment_id=deployment_id,
+        )
     )
     return result.on_match(
         lambda value: DeploymentView.model_validate(asdict(value)), raise_application_error

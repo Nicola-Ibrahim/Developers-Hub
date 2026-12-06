@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.application.shared.dto import AccessContext
+from hub.infra.persistence.models.integrations import ConnectedRepositoryRow, ConnectorRow
 from hub.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
 
@@ -30,13 +30,31 @@ async def target_project_id(session: AsyncSession, message: object) -> UUID | No
             UUID | None,
             await session.scalar(select(Resource.project_id).where(Resource.id == resource_id)),
         )
+    repository_id = getattr(message, "repository_id", None)
+    if isinstance(repository_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(
+                select(ConnectedRepositoryRow.project_id).where(
+                    ConnectedRepositoryRow.id == repository_id
+                )
+            ),
+        )
+    connector_id = getattr(message, "connector_id", None)
+    if isinstance(connector_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(
+                select(ConnectorRow.project_id).where(ConnectorRow.id == connector_id)
+            ),
+        )
     return None
 
 
 async def trusted_ownership_facts(
     session: AsyncSession,
     message: object,
-    access: AccessContext,
+    project_id: UUID,
     facts: AuthorizationRequest,
 ) -> AuthorizationRequest:
     """Read existence and owner facts using only the caller's locked project target."""
@@ -47,7 +65,7 @@ async def trusted_ownership_facts(
             .join(Resource, Resource.id == Operation.resource_id)
             .where(
                 Operation.id == operation_id,
-                Resource.project_id == access.project_id,
+                Resource.project_id == project_id,
             )
             .with_for_update(of=Resource)
         )
@@ -64,7 +82,7 @@ async def trusted_ownership_facts(
             select(Resource)
             .where(
                 Resource.id == resource_id,
-                Resource.project_id == access.project_id,
+                Resource.project_id == project_id,
             )
             .with_for_update()
         )

@@ -1,25 +1,45 @@
 from datetime import UTC, datetime
 
 from identity.application.accounts.set_user_status.command import SetUserStatusCommand
-from identity.application.interfaces.identity_transactions import IdentityTransaction
+from identity.domain.errors import IdentityValidationError
+from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
+from identity.domain.policies.account_deactivation import AccountDeactivationPolicy
 
 
 class SetUserStatusHandler:
-    def __init__(self, transaction: IdentityTransaction) -> None:
-        self.transaction = transaction
+    def __init__(
+        self,
+        users: UserRepository,
+        sessions: SessionRepository,
+        project_access: IdentityProjectAccess,
+    ) -> None:
+        self.users = users
+        self.sessions = sessions
+        self.project_access = project_access
 
     async def execute(self, command: SetUserStatusCommand) -> None:
-        async def update_status(users: UserRepository, sessions: SessionRepository) -> None:
-            now = datetime.now(UTC)
-            changed = await users.set_user_active(
-                actor_id=command.actor_id,
-                user_id=command.user_id,
-                active=command.active,
-                now=now,
+        now = datetime.now(UTC)
+        locked_project_ids = (
+            await self.project_access.lock_account_projects(command.user_id)
+            if not command.active
+            else ()
+        )
+        current = await self.users.load_user_for_status_change(command.user_id)
+        if current is None:
+            raise IdentityValidationError("User does not exist")
+        updated = current.set_active(command.active)
+        if updated == current:
+            return
+        if not command.active:
+            facts = await self.project_access.account_deactivation_facts(command.user_id)
+            AccountDeactivationPolicy().require_safe_deactivation(
+                locked_project_ids=locked_project_ids,
+                current_project_ids=tuple(project_id for project_id, _, _ in facts),
+                membership_facts=facts,
             )
-            if changed and not command.active:
-                await sessions.revoke_user_sessions(command.user_id, now)
-
-        await self.transaction.run(update_status)
+        await self.users.save_user_status(actor_id=command.actor_id, user=updated, now=now)
+        if not command.active:
+            await self.project_access.demote_admin_memberships(command.user_id)
+            await self.sessions.revoke_user_sessions(command.user_id, now)

@@ -1,23 +1,17 @@
-"""Platform refreshes the authenticated caller role before authorization and dispatch."""
+"""Hub Module authorization uses authenticated credentials and locked project facts."""
 
 import asyncio
-from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
 from dishka import Scope
 
-from hub.application.resource_management.get_resource.handler import (
-    ReadResourceHandler,
-)
-from hub.application.resource_management.get_resource.query import (
-    GetResource,
-)
-from hub.application.shared.dto import AccessContext, BrowserTargetAccess
+from hub.application.resource_management.get_resource.handler import ReadResourceHandler
+from hub.application.resource_management.get_resource.query import GetResource
 from hub.application.shared.errors import CatalogForbidden
-from hub.authorization import ALL_SCOPES
 from hub.infra.module import PlatformModule
-from shared.authorization.models import AuthorizationDecision
+from shared.authorization.credentials import RequestCredentials
+from shared.authorization.interfaces import RequestAuthenticator
+from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
 
@@ -28,30 +22,31 @@ class Authorizer:
 
     async def evaluate(self, request):
         self.requests.append(request)
-        return AuthorizationDecision(self.allowed)
+        return AuthorizationDecision(self.allowed, "unit-test")
 
 
-def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) -> None:
-    project_id = uuid4()
-    supplied = AccessContext(uuid4(), project_id, "admin", frozenset({"resources:read"}))
-    trusted = AccessContext(supplied.user_id, project_id, "developer", supplied.scopes)
-    events: list[str] = []
+def test_opa_denial_prevents_handler_dispatch(monkeypatch) -> None:
+    project_id, user_id = uuid4(), uuid4()
+    resolved = []
 
     class Session:
-        async def scalar(self, _statement):
-            return None
+        pass
 
     class Unit:
         session = Session()
 
-        async def run(self, operation, present):
+        async def run(self, action, present):
             try:
-                result = await operation()
+                value = await action()
             except Exception:
-                events.append("rollback")
+                resolved.append("rollback")
                 raise
-            events.append("commit")
-            return present(result)
+            resolved.append("commit")
+            return present(value)
+
+    class Authenticator:
+        async def authenticate(self, _credentials):
+            return TrustedIdentity(user_id, project_id, "admin", ("resources:read",))
 
     class Container:
         def __call__(self, *, scope):
@@ -64,67 +59,74 @@ def test_http_host_rechecks_trusted_access_and_rolls_back_denial(monkeypatch) ->
         async def __aexit__(self, *_args):
             return False
 
-        async def get(self, kind, *, component=""):
+        async def get(self, kind, **_kwargs):
+            if kind is RequestAuthenticator:
+                return Authenticator()
+            if kind is RequestCredentials:
+                return RequestCredentials("token")
             if kind is SqlAlchemyUnitOfWork:
-                assert component == ""
                 return Unit()
-            assert kind is ReadResourceHandler
+            if kind is ReadResourceHandler:
 
-            class Handler:
-                async def execute(self, message):
-                    events.append("dispatch")
-                    return message.access
+                class Handler:
+                    async def execute(self, message):
+                        resolved.append("handler")
+                        return message
 
-            return Handler()
+                return Handler()
+            raise AssertionError(f"unexpected resolution: {kind}")
 
-    async def project_roles(_session, actor_id, project_ids, *, membership_target_id):
-        assert (actor_id, project_ids, membership_target_id) == (
-            trusted.user_id,
-            (project_id,),
-            None,
-        )
-        events.append("membership")
-        return {project_id: trusted.role}
+    async def roles(_session, actor_id, project_ids, **_kwargs):
+        assert (actor_id, project_ids) == (user_id, (project_id,))
+        return {project_id: "developer"}
 
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
-    host = PlatformModule(Container(), Authorizer(False))
+    async def ownership(_session, _message, _project_id, facts):
+        return facts
 
-    result = asyncio.run(host.query(GetResource(access=supplied, resource_id=uuid4())))
-    assert result.is_fail
-    assert isinstance(result.failure.error, CatalogForbidden)
-    assert events == ["membership", "rollback"]
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", roles)
+    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
+    authorizer = Authorizer(False)
+    module = PlatformModule(Container(), authorizer)
+    result = asyncio.run(module.query(GetResource(resource_id=uuid4())))
+
+    assert result.is_fail and isinstance(result.failure.error, CatalogForbidden)
+    assert authorizer.requests[0].subject_id == user_id
+    assert authorizer.requests[0].role == "developer"
+    assert resolved == ["rollback"]
 
 
-@pytest.mark.parametrize(("browser", "member"), [(False, True), (True, True), (True, False)])
-def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(
-    monkeypatch, browser, member
-) -> None:
-    project_id = uuid4()
-    user_id = uuid4()
-    resource_id = uuid4()
-    scopes = frozenset(ALL_SCOPES) if browser else frozenset({"resources:read"})
-    supplied = (
-        BrowserTargetAccess(user_id)
-        if browser
-        else AccessContext(user_id, project_id, "admin", scopes)
-    )
-    trusted = AccessContext(user_id, project_id, "developer", scopes)
-    events: list[str] = []
+def test_opa_receives_facts_from_credentials_and_locked_membership(monkeypatch) -> None:
+    project_id, user_id, resource_id = uuid4(), uuid4(), uuid4()
 
     class Session:
-        async def scalar(self, _statement):
-            events.append("ownership")
-            return SimpleNamespace(owner_id=user_id)
+        pass
 
     class Unit:
         session = Session()
 
-        async def run(self, operation, present):
-            result = await operation()
-            events.append("commit")
-            return present(result)
+        async def run(self, action, present):
+            return present(await action())
+
+    class Authenticator:
+        async def authenticate(self, _credentials):
+            return TrustedIdentity(user_id, project_id, "admin", ("resources:read",))
+
+    class Handler:
+        async def execute(self, message):
+            return message
 
     class Container:
+        async def get(self, kind, **_kwargs):
+            if kind is RequestAuthenticator:
+                return Authenticator()
+            if kind is RequestCredentials:
+                return RequestCredentials("token")
+            if kind is SqlAlchemyUnitOfWork:
+                return Unit()
+            if kind is ReadResourceHandler:
+                return Handler()
+            raise AssertionError(kind)
+
         def __call__(self, *, scope):
             assert scope is Scope.ACTION
             return self
@@ -135,53 +137,27 @@ def test_http_host_preserves_authenticated_actor_and_refreshes_project_role(
         async def __aexit__(self, *_args):
             return False
 
-        async def get(self, kind, *, component=""):
-            if kind is SqlAlchemyUnitOfWork:
-                assert component == ""
-                return Unit()
-            assert kind is ReadResourceHandler
+    async def roles(_session, _actor, _projects, **_kwargs):
+        return {project_id: "developer"}
 
-            class Handler:
-                async def execute(self, message):
-                    events.append("dispatch")
-                    return message.access
+    async def ownership(_session, _message, _project_id, facts):
+        from dataclasses import replace
 
-            return Handler()
+        return replace(facts, owner_id=user_id, target_exists=True)
 
-    async def project_roles(_session, actor_id, project_ids, *, membership_target_id=None):
-        assert (actor_id, project_ids, membership_target_id) == (
-            trusted.user_id,
-            (project_id,),
-            None,
-        )
-        events.append("membership")
-        return {project_id: trusted.role} if member else {}
-
-    async def lookup(session, message):
-        assert isinstance(session, Session)
-        assert message.resource_id == resource_id
-        events.append("target")
-        return project_id
-
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
-    monkeypatch.setattr("hub.infra.module.target_project_id", lookup)
+    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", roles)
+    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
     authorizer = Authorizer(True)
-    host = PlatformModule(Container(), authorizer)
+    result = asyncio.run(
+        PlatformModule(Container(), authorizer).query(GetResource(resource_id=resource_id))
+    )
 
-    result = asyncio.run(host.query(GetResource(access=supplied, resource_id=resource_id)))
-    if not member:
-        assert result.is_fail and result.failure.error.status == 404
-        assert authorizer.requests == []
-        assert events == ["target", "membership"]
-        return
-
-    assert result.is_ok and result.value == trusted
-    assert authorizer.requests[0].subject_id == trusted.user_id
-    assert authorizer.requests[0].project_id == project_id
-    assert authorizer.requests[0].scopes == tuple(sorted(scopes))
-    assert events == (["target"] if browser else []) + [
-        "membership",
-        "ownership",
-        "dispatch",
-        "commit",
-    ]
+    assert result.is_ok
+    assert result.value.actor_id == user_id
+    assert result.value.project_id == project_id
+    facts = authorizer.requests[0]
+    assert facts.subject_id == user_id
+    assert facts.project_id == project_id
+    assert facts.role == "developer"
+    assert facts.scopes == ("resources:read",)
+    assert facts.owner_id == user_id
