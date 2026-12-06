@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.delivery.cancel_workflow.result import WorkflowRunCancelled
 from shared.mediator import Command
 
 
-class CancelWorkflow(BaseModel, Command[None]):
+class CancelWorkflowCommand(BaseModel, Command[WorkflowRunCancelled]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflow_runs.cancel"
     actor_id: UUID | None = None

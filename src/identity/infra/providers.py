@@ -20,7 +20,7 @@ from identity.application.interfaces.session_tokens import SessionTokenIssuer, S
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.infra.module import IDENTITY_HANDLER_REGISTRY, IDENTITY_REQUEST_MESSAGES
+from identity.infra.module import IDENTITY_HANDLER_REGISTRY, IDENTITY_REQUEST_COMMANDS_AND_QUERIES
 from identity.infra.module import IdentityModule as RequestIdentityModule
 from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
@@ -52,13 +52,13 @@ class IdentityProvider(Provider):
             self,
             IDENTITY_HANDLER_REGISTRY,
             scope=Scope.REQUEST,
-            messages=IDENTITY_REQUEST_MESSAGES,
+            commands_and_queries=IDENTITY_REQUEST_COMMANDS_AND_QUERIES,
         )
         register_handlers(
             self,
             IDENTITY_HANDLER_REGISTRY,
             scope=Scope.ACTION,
-            exclude_messages=IDENTITY_REQUEST_MESSAGES,
+            exclude_commands_and_queries=IDENTITY_REQUEST_COMMANDS_AND_QUERIES,
             factories={
                 CreatePersonalTokenHandler: self.create_personal_token_handler,
                 RotatePersonalTokenHandler: self.rotate_personal_token_handler,

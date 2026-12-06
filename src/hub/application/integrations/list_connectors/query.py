@@ -7,7 +7,7 @@ from hub.application.interfaces.integrations import ConnectorDetails
 from shared.mediator import Query
 
 
-class ListConnectors(BaseModel, Query[tuple[ConnectorDetails, ...]]):
+class ListConnectorsQuery(BaseModel, Query[tuple[ConnectorDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.provider.list"
 

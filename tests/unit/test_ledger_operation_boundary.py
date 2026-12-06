@@ -85,11 +85,11 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
     monkeypatch.setattr("hub.infra.module.project_roles_for_operation", current_roles)
 
     class Requester:
-        async def execute(self, message):
-            command, key = message.request, message.idempotency_key
+        async def execute(self, command_or_query):
+            command, key = command_or_query.request, command_or_query.idempotency_key
             assert events == ["authenticate", "membership", "authorize"]
-            assert message.project_id == command.project_id == project
-            assert message.actor_id == user
+            assert command_or_query.project_id == command.project_id == project
+            assert command_or_query.actor_id == user
             assert key == "test-request"
             captured.append(command)
             if outcome == "request_conflict":

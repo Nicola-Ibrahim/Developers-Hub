@@ -7,7 +7,7 @@ from hub.application.interfaces.delivery import WorkflowDetails
 from shared.mediator import Query
 
 
-class ListWorkflows(BaseModel, Query[tuple[WorkflowDetails, ...]]):
+class ListWorkflowsQuery(BaseModel, Query[tuple[WorkflowDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflows.list"
     actor_id: UUID | None = None

@@ -62,7 +62,7 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
         ("catalog:read", "resources:read"),
     )
     reader = PersonalTokenQueryHandler(tokens)
-    created, secret = asyncio.run(
+    issued = asyncio.run(
         creator.execute(
             CreatePersonalTokenCommand(
                 actor_id=owner,
@@ -73,16 +73,16 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
             )
         )
     )
-    assert secret == "one-time-secret"
-    assert created.scopes == ("catalog:read",)
+    assert issued.secret == "one-time-secret"
+    assert issued.token.scopes == ("catalog:read",)
     assert asyncio.run(
         reader.execute(ListPersonalTokensQuery(actor_id=owner, project_id=project_a))
-    ) == (created,)
+    ) == (issued.token,)
     assert (
         asyncio.run(reader.execute(ListPersonalTokensQuery(actor_id=owner, project_id=project_b)))
         == ()
     )
-    assert asyncio.run(reader.execute(ListPersonalTokensQuery(actor_id=owner))) == (created,)
+    assert asyncio.run(reader.execute(ListPersonalTokensQuery(actor_id=owner))) == (issued.token,)
     with pytest.raises(IdentityValidationError):
         asyncio.run(
             creator.execute(
@@ -113,12 +113,9 @@ def test_rotation_locks_token_before_owner_check():
 
     tokens = Tokens()
     handler = RotatePersonalTokenHandler(tokens, Hasher(), Generator(), ("catalog:read",))
-    assert (
-        asyncio.run(
-            handler.execute(RotatePersonalTokenCommand(actor_id=uuid4(), token_id=token_id))
-        )
-        is None
-    )
+    assert not asyncio.run(
+        handler.execute(RotatePersonalTokenCommand(actor_id=uuid4(), token_id=token_id))
+    ).rotated
     assert tokens.locked
 
 
@@ -163,13 +160,14 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
             return "replacement-secret"
 
     handler = RotatePersonalTokenHandler(Tokens(), Hasher(), Generator(), ("catalog:read",))
-    rotated, secret = asyncio.run(
+    rotation = asyncio.run(
         handler.execute(RotatePersonalTokenCommand(actor_id=owner, token_id=old_id))
     )
-    assert secret == "replacement-secret"
-    assert rotated.token_id == new_id
-    assert rotated.expires_at == old.expires_at
-    assert rotated.scopes == old.scopes
+    assert rotation.secret == "replacement-secret"
+    assert rotation.token is not None
+    assert rotation.token.token_id == new_id
+    assert rotation.token.expires_at == old.expires_at
+    assert rotation.token.scopes == old.scopes
 
 
 def test_revoke_handler_has_minimal_dependencies_and_revokes_owned_token():
@@ -187,4 +185,4 @@ def test_revoke_handler_has_minimal_dependencies_and_revokes_owned_token():
     handler = RevokePersonalTokenHandler(Tokens())
     assert asyncio.run(
         handler.execute(RevokePersonalTokenCommand(actor_id=owner, token_id=token_id))
-    )
+    ).revoked

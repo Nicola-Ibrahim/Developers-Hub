@@ -9,7 +9,7 @@ from hub.application.resource_management.catalog.catalog import (
 from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 
 
 def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() -> None:
@@ -17,7 +17,7 @@ def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() ->
 
     result = asyncio.run(
         ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-            ListCatalog(project_id=project_id)
+            ListCatalogQuery(project_id=project_id)
         )
     )
 

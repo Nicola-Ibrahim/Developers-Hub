@@ -1,1 +1,1 @@
-"""ListRepositoryMembers use case."""
+"""ListRepositoryMembersQuery use case."""

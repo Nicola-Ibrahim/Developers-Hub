@@ -24,20 +24,17 @@ class IdentityRequestAuthenticator:
     async def authenticate(self, credentials: RequestCredentials) -> TrustedIdentity:
         supplied = credentials.identity
         if isinstance(supplied, str):
+            token_query = AuthenticateApiTokenQuery(token=supplied)
             result: (
                 Result[AuthenticatedPrincipal] | Result[SessionPrincipal]
-            ) = await self._identity.query(AuthenticateApiTokenQuery(token=supplied))
+            ) = await self._identity.query(token_query)
         elif isinstance(supplied, SessionCredentials) and supplied.session_token is not None:
-            result = await self._identity.query(
-                cast(
-                    Query[SessionPrincipal],
-                    AuthenticateSessionQuery(
-                        session_token=supplied.session_token,
-                        project_id=supplied.project_id,
-                        csrf_token=supplied.csrf_token if supplied.mutate else None,
-                    ),
-                )
+            session_query = AuthenticateSessionQuery(
+                session_token=supplied.session_token,
+                project_id=supplied.project_id,
+                csrf_token=supplied.csrf_token if supplied.mutate else None,
             )
+            result = await self._identity.query(cast(Query[SessionPrincipal], session_query))
         else:
             raise AuthenticationRequired()
         if result.is_fail:

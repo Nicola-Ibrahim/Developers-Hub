@@ -2,11 +2,11 @@
 
 from hub import application
 from hub.application.projects.bootstrap_project_admin.command import (
-    BootstrapProjectAdmin,
+    BootstrapProjectAdminCommand,
 )
 from shared.mediator import HandlerInspector
 
 PLATFORM_HANDLER_REGISTRY = HandlerInspector.inspect(
     application,
-    internal_messages=(BootstrapProjectAdmin,),
+    internal_commands_and_queries=(BootstrapProjectAdminCommand,),
 )

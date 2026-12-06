@@ -37,11 +37,10 @@ async def _authenticate_browser(
     csrf_token = credentials.csrf_token if credentials.mutate else None
     if credentials.mutate and csrf_token is None:
         raise APIError(401, "authentication_rejected", "Credentials or browser session are invalid")
-    result = await identity.query(
-        AuthenticateSessionQuery(
-            session_token=session_token, project_id=project_id, csrf_token=csrf_token
-        )
+    query = AuthenticateSessionQuery(
+        session_token=session_token, project_id=project_id, csrf_token=csrf_token
     )
+    result = await identity.query(query)
     return result.on_match(lambda value: value, raise_application_error)
 
 
@@ -64,7 +63,8 @@ async def _authenticate_project_principal(
             role=cast(Literal["developer", "admin"], principal.role),
             scopes=list(principal.scopes),
         )
-    token_principal = (await identity.query(AuthenticateApiTokenQuery(token=credentials))).on_match(
+    query = AuthenticateApiTokenQuery(token=credentials)
+    token_principal = (await identity.query(query)).on_match(
         lambda value: value, raise_application_error
     )
     if project_id is not None and token_principal.project_id != project_id:

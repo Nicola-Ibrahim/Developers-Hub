@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.projects.create_project.command import CreateProject
+from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
@@ -16,7 +16,7 @@ from hub.domain.resource_management.capacity import Capacity
 from shared.mediator import CommandHandler
 
 
-class CreateProjectHandler(CommandHandler[CreateProject]):
+class CreateProjectHandler(CommandHandler[CreateProjectCommand]):
     def __init__(
         self,
         directory: ProjectDirectory,
@@ -25,7 +25,7 @@ class CreateProjectHandler(CommandHandler[CreateProject]):
     ) -> None:
         self.directory, self.repository, self.resources = directory, repository, resources
 
-    async def execute(self, command: CreateProject) -> ProjectDetails:
+    async def execute(self, command: CreateProjectCommand) -> ProjectDetails:
         try:
             name = ProjectIdentifier(command.name)
             team_name = ProjectIdentifier(command.owning_team)

@@ -4,10 +4,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.projects.manage_project_membership.result import ProjectMembershipChanged
 from shared.mediator import Command
 
 
-class ManageProjectMembership(BaseModel, Command[None]):
+class ManageProjectMembershipCommand(BaseModel, Command[ProjectMembershipChanged]):
     authorization_action: ClassVar[str] = "projects.members.manage"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

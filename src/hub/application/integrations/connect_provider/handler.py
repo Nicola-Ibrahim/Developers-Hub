@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from hub.application.integrations.connect_provider.command import ConnectProvider
+from hub.application.integrations.connect_provider.command import ConnectProviderCommand
 from hub.application.interfaces.integrations import (
     ConnectorDetails,
     GitHubProvider,
@@ -11,11 +11,11 @@ from hub.domain.integrations.provider import Provider
 from shared.mediator import CommandHandler
 
 
-class ConnectProviderHandler(CommandHandler[ConnectProvider]):
+class ConnectProviderHandler(CommandHandler[ConnectProviderCommand]):
     def __init__(self, repository: IntegrationRepository, github: GitHubProvider) -> None:
         self.repository, self.github = repository, github
 
-    async def execute(self, command: ConnectProvider) -> ConnectorDetails:
+    async def execute(self, command: ConnectProviderCommand) -> ConnectorDetails:
         assert command.project_id is not None
         assert command.actor_id is not None
         token = command.access_token.get_secret_value()

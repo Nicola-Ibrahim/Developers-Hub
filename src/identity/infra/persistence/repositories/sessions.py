@@ -268,20 +268,22 @@ class SQLAlchemySessionRepository(SessionRepository):
         )
         return stored is not None and hmac.compare_digest(stored, csrf_digest)
 
-    async def logout(self, token_digest: str, now: datetime) -> None:
+    async def logout(self, token_digest: str, now: datetime) -> UUID | None:
         row = await self._session.scalar(
             select(SessionRow).where(SessionRow.token_digest == token_digest).with_for_update()
         )
-        if row is not None and row.revoked_at is None:
-            row.revoked_at = now
-            await self._record_activity(
-                row.user_id,
-                row.user_id,
-                row.selected_project_id,
-                "browser_logout",
-                "succeeded",
-                now,
-            )
+        if row is None or row.revoked_at is not None:
+            return None
+        row.revoked_at = now
+        await self._record_activity(
+            row.user_id,
+            row.user_id,
+            row.selected_project_id,
+            "browser_logout",
+            "succeeded",
+            now,
+        )
+        return row.id
 
     async def logout_all(self, user_id: UUID, now: datetime) -> int:
         result = await self._session.execute(

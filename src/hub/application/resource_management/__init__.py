@@ -1,1 +1,1 @@
-"""Resource management messages and handlers."""
+"""Resource management commands, queries, and handlers."""

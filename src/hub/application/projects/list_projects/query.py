@@ -7,7 +7,7 @@ from hub.application.projects.result import ProjectDetails
 from shared.mediator import Query
 
 
-class ListProjects(BaseModel, Query[tuple[ProjectDetails, ...]]):
+class ListProjectsQuery(BaseModel, Query[tuple[ProjectDetails, ...]]):
     authorization_action: ClassVar[str] = "projects.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

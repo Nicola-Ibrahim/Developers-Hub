@@ -17,7 +17,7 @@ class DatabaseConnection:
     instructions: str
 
 
-class GetDatabaseConnection(BaseModel, Query[DatabaseConnection]):
+class GetDatabaseConnectionQuery(BaseModel, Query[DatabaseConnection]):
     authorization_action: ClassVar[str] = "resources.database.connection.get"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

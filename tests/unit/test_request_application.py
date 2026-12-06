@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from hub.application.projects.create_project.command import CreateProject
+from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.create_project.handler import (
     CreateProjectHandler,
 )
@@ -15,7 +15,7 @@ from hub.application.projects.get_project.handler import (
     ReadProjectHandler,
 )
 from hub.application.projects.get_project.query import (
-    GetProject,
+    GetProjectQuery,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
@@ -31,24 +31,24 @@ from hub.application.resource_management.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 from hub.application.resource_management.get_operation.handler import (
     ReadOperationHandler,
 )
 from hub.application.resource_management.get_operation.query import (
-    GetOperation,
+    GetOperationQuery,
 )
 from hub.application.resource_management.get_resource.handler import (
     ReadResourceHandler,
 )
 from hub.application.resource_management.get_resource.query import (
-    GetResource,
+    GetResourceQuery,
 )
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
 from hub.application.resource_management.list_resources.query import (
-    ListResources,
+    ListResourcesQuery,
 )
 from hub.application.resource_management.read_models import (
     OperationDetails,
@@ -56,7 +56,7 @@ from hub.application.resource_management.read_models import (
 )
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
-    RequestTemporaryDatabase,
+    RequestTemporaryDatabaseCommand,
 )
 from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
@@ -205,7 +205,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 return ProjectAccessReferences(PROJECT_ID, TEAM_ID)
 
         result = await CreateProjectHandler(Directory(), repository, repository).execute(
-            CreateProject(name="demo", owning_team="platform", environments=("dev",))
+            CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",))
         )
 
         self.assertTrue(result.configured)
@@ -234,7 +234,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabase(
+                RequestTemporaryDatabaseCommand(
                     actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(),
@@ -263,7 +263,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await service.execute(
-            RequestTemporaryDatabase(
+            RequestTemporaryDatabaseCommand(
                 actor_id=USER_ID,
                 project_id=PROJECT_ID,
                 request=_command(ttl_seconds=3600),
@@ -292,7 +292,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabase(
+                RequestTemporaryDatabaseCommand(
                     actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(version="99"),
@@ -316,7 +316,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await service.execute(
-            RequestTemporaryDatabase(
+            RequestTemporaryDatabaseCommand(
                 actor_id=USER_ID,
                 project_id=PROJECT_ID,
                 request=_command(),
@@ -340,7 +340,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabase(
+                RequestTemporaryDatabaseCommand(
                     actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(),
@@ -355,7 +355,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     def test_resource_query_bounds_pagination(self) -> None:
         for invalid_limit in (False, True, 0, 101):
             with self.assertRaises(ValidationError):
-                ListResources(
+                ListResourcesQuery(
                     actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     after=None,
@@ -366,17 +366,19 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         repository = FakePlatformLedgerRepository()
 
         with self.assertRaises(PlatformRequestError) as project_error:
-            await ReadProjectHandler(repository).execute(GetProject(project_id=OTHER_PROJECT_ID))
+            await ReadProjectHandler(repository).execute(
+                GetProjectQuery(project_id=OTHER_PROJECT_ID)
+            )
         self.assertEqual(repository.calls, [("get_project", OTHER_PROJECT_ID)])
         with self.assertRaises(PlatformRequestError):
-            await ReadProjectHandler(repository).execute(GetProject(project_id=PROJECT_ID))
+            await ReadProjectHandler(repository).execute(GetProjectQuery(project_id=PROJECT_ID))
         with self.assertRaises(PlatformRequestError) as resource_error:
             await ReadResourceHandler(repository).execute(
-                GetResource(project_id=PROJECT_ID, resource_id=RESOURCE_ID)
+                GetResourceQuery(project_id=PROJECT_ID, resource_id=RESOURCE_ID)
             )
         with self.assertRaises(PlatformRequestError) as operation_error:
             await ReadOperationHandler(repository).execute(
-                GetOperation(project_id=PROJECT_ID, operation_id=OPERATION_ID)
+                GetOperationQuery(project_id=PROJECT_ID, operation_id=OPERATION_ID)
             )
 
         self.assertEqual(
@@ -401,7 +403,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         repository = FakePlatformLedgerRepository()
 
         result = await ReadResourcesHandler(repository).execute(
-            ListResources(
+            ListResourcesQuery(
                 project_id=PROJECT_ID,
                 after=RESOURCE_ID,
                 limit=100,
@@ -416,7 +418,7 @@ class CatalogApplicationTests(unittest.TestCase):
     def test_catalog_exposes_default_postgres_as_not_requestable(self) -> None:
         result = asyncio.run(
             ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                ListCatalog(project_id=PROJECT_ID)
+                ListCatalogQuery(project_id=PROJECT_ID)
             )
         )
 

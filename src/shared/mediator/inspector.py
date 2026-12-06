@@ -19,11 +19,11 @@ class HandlerInspector:
         cls,
         application: ModuleType,
         *,
-        internal_messages: Collection[type[object]] = (),
+        internal_commands_and_queries: Collection[type[object]] = (),
     ) -> HandlerRegistry:
         commands: list[tuple[type[Command[Any]], type[Any]]] = []
         queries: list[tuple[type[Query[Any]], type[Any]]] = []
-        messages: set[type[Command[Any]] | type[Query[Any]]] = set()
+        commands_and_queries: set[type[Command[Any]] | type[Query[Any]]] = set()
 
         for entry in walk_packages(application.__path__, application.__name__ + "."):
             module = import_module(entry.name)
@@ -31,30 +31,32 @@ class HandlerInspector:
                 if not isinstance(value, type) or value.__module__ != entry.name:
                     continue
                 if issubclass(value, Command | Query) and value not in (Command, Query):
-                    messages.add(value)
+                    commands_and_queries.add(value)
                 if value in (CommandHandler, QueryHandler):
                     continue
                 if issubclass(value, CommandHandler):
-                    message = cls._message_type(value, CommandHandler)
-                    if not issubclass(message, Command):
+                    command_or_query = cls._command_or_query_type(value, CommandHandler)
+                    if not issubclass(command_or_query, Command):
                         raise RegistrationError("A command handler must declare a Command type")
-                    if message in internal_messages:
+                    if command_or_query in internal_commands_and_queries:
                         continue
-                    commands.append((message, value))
+                    commands.append((command_or_query, value))
                 elif issubclass(value, QueryHandler):
-                    message = cls._message_type(value, QueryHandler)
-                    if not issubclass(message, Query):
+                    command_or_query = cls._command_or_query_type(value, QueryHandler)
+                    if not issubclass(command_or_query, Query):
                         raise RegistrationError("A query handler must declare a Query type")
-                    if message in internal_messages:
+                    if command_or_query in internal_commands_and_queries:
                         continue
-                    queries.append((message, value))
+                    queries.append((command_or_query, value))
 
         registry = HandlerRegistry(commands=commands, queries=queries)
-        registry.require_messages(messages - set(internal_messages))
+        registry.require_commands_and_queries(
+            commands_and_queries - set(internal_commands_and_queries)
+        )
         return registry
 
     @staticmethod
-    def _message_type(handler: type[Any], contract: type[Any]) -> type[Any]:
+    def _command_or_query_type(handler: type[Any], contract: type[Any]) -> type[Any]:
         for base in getattr(handler, "__orig_bases__", ()):
             if get_origin(base) is contract:
                 args = get_args(base)

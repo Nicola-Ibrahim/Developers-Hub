@@ -20,30 +20,30 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
 from hub.application.projects.get_project.query import (
-    GetProject,
+    GetProjectQuery,
 )
 from hub.application.projects.list_projects.query import (
-    ListProjects,
+    ListProjectsQuery,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
 from hub.application.resource_management.get_operation.query import (
-    GetOperation,
+    GetOperationQuery,
 )
 from hub.application.resource_management.get_resource.query import (
-    GetResource,
+    GetResourceQuery,
 )
 from hub.application.resource_management.list_resources.query import (
-    ListResources,
+    ListResourcesQuery,
 )
 from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
-    RequestTemporaryDatabase,
+    RequestTemporaryDatabaseCommand,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resource_management.operation import AcceptedResourceRequest
@@ -95,13 +95,13 @@ class FakePlatformQueries:
         self.credentials: RequestCredentials | None = None
         self.authenticator: RequestAuthenticator | None = None
 
-    async def _authorize_message(self, message):
+    async def _authorize_command_or_query(self, command_or_query):
         assert self.credentials is not None and self.authenticator is not None
         principal = await self.authenticator.authenticate(self.credentials)
         update = {"actor_id": principal.actor_id}
-        if hasattr(message, "project_id") and message.project_id is None:
+        if hasattr(command_or_query, "project_id") and command_or_query.project_id is None:
             update["project_id"] = principal.project_id
-        return message.model_copy(update=update)
+        return command_or_query.model_copy(update=update)
 
     def _authorize(self, actor_id) -> None:
         if actor_id != OWNER_ID:
@@ -189,10 +189,10 @@ class FakePlatformQueries:
 
     async def execute(self, command):
         try:
-            command = await self._authorize_message(command)
+            command = await self._authorize_command_or_query(command)
         except AuthenticationRequired:
             return Result.fail(AuthenticationRejected())
-        assert isinstance(command, RequestTemporaryDatabase)
+        assert isinstance(command, RequestTemporaryDatabaseCommand)
         result = await self.request_database(
             command.actor_id, command.project_id, command.request, command.idempotency_key
         )
@@ -204,20 +204,20 @@ class FakePlatformQueries:
 
     async def query(self, query):
         try:
-            query = await self._authorize_message(query)
+            query = await self._authorize_command_or_query(query)
         except AuthenticationRequired:
             return Result.fail(AuthenticationRejected())
-        if isinstance(query, ListProjects):
+        if isinstance(query, ListProjectsQuery):
             return Result.ok(await self.projects(query.actor_id))
-        if isinstance(query, GetProject):
+        if isinstance(query, GetProjectQuery):
             return Result.ok(await self.project(query.actor_id, query.project_id))
-        if isinstance(query, ListResources):
+        if isinstance(query, ListResourcesQuery):
             return Result.ok(
                 await self.resources(query.actor_id, query.project_id, query.after, query.limit)
             )
-        if isinstance(query, GetResource):
+        if isinstance(query, GetResourceQuery):
             return Result.ok(await self.resource(query.actor_id, query.resource_id))
-        if isinstance(query, GetOperation):
+        if isinstance(query, GetOperationQuery):
             result = await self.operation(query.actor_id, query.operation_id)
             return result if isinstance(result, Result) else Result.ok(result)
         raise AssertionError(type(query))
@@ -318,7 +318,7 @@ class ApiOnlyPlatformProvider(Provider):
 
         class Reader(OperationProgressReader):
             async def read(self, operation_id):
-                result = await self.queries.query(GetOperation(operation_id=operation_id))
+                result = await self.queries.query(GetOperationQuery(operation_id=operation_id))
                 return result if isinstance(result, Result) else Result.ok(result)
 
             @asynccontextmanager

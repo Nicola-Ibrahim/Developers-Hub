@@ -7,7 +7,7 @@ from hub.application.resource_management.read_models import ResourceDetails
 from shared.mediator import Query
 
 
-class GetResource(BaseModel, Query[ResourceDetails]):
+class GetResourceQuery(BaseModel, Query[ResourceDetails]):
     authorization_action: ClassVar[str] = "resources.get"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

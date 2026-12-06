@@ -1,1 +1,1 @@
-"""DisconnectProvider use case."""
+"""DisconnectProviderCommand use case."""

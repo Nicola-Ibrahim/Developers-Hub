@@ -12,39 +12,40 @@ from shared.mediator import (
     Mediator,
     Query,
     RegistrationError,
-    UnsupportedMessage,
+    UnsupportedCommandOrQuery,
 )
 
 
-class ChangeName(Command[str]):
+class ChangeNameCommand(Command[str]):
     pass
 
 
-class ReadName(Query[str]):
+class ReadNameQuery(Query[str]):
     pass
 
 
 class ChangeNameHandler:
-    async def execute(self, message: ChangeName) -> str:
+    async def execute(self, command_or_query: ChangeNameCommand) -> str:
         return "changed"
 
 
 class ReadNameHandler:
-    async def execute(self, message: ReadName) -> str:
+    async def execute(self, command_or_query: ReadNameQuery) -> str:
         return "read"
 
 
 def test_registry_rejects_duplicates_and_wrong_message_kinds() -> None:
     with pytest.raises(RegistrationError, match="more than one"):
-        HandlerRegistry(commands=[(ChangeName, ChangeNameHandler)] * 2, queries=[])
+        HandlerRegistry(commands=[(ChangeNameCommand, ChangeNameHandler)] * 2, queries=[])
     with pytest.raises(RegistrationError, match="wrong kind"):
-        HandlerRegistry(commands=[(ReadName, ReadNameHandler)], queries=[])
+        HandlerRegistry(commands=[(ReadNameQuery, ReadNameHandler)], queries=[])
 
 
 def test_dispatch_resolves_only_selected_handler_and_rejects_unknown() -> None:
     selected: list[type[object]] = []
     registry = HandlerRegistry(
-        commands=[(ChangeName, ChangeNameHandler)], queries=[(ReadName, ReadNameHandler)]
+        commands=[(ChangeNameCommand, ChangeNameHandler)],
+        queries=[(ReadNameQuery, ReadNameHandler)],
     )
 
     async def resolve(handler: type[object]) -> object:
@@ -54,19 +55,22 @@ def test_dispatch_resolves_only_selected_handler_and_rejects_unknown() -> None:
     module = Mediator(registry, resolve)
 
     async def run() -> None:
-        assert await module.execute(ChangeName()) == "changed"
+        assert await module.execute(ChangeNameCommand()) == "changed"
         assert selected == [ChangeNameHandler]
-        assert await module.query(ReadName()) == "read"
+        assert await module.query(ReadNameQuery()) == "read"
         assert selected == [ChangeNameHandler, ReadNameHandler]
-        with pytest.raises(UnsupportedMessage, match="Unsupported command"):
-            await Mediator(HandlerRegistry(commands=[], queries=[]), resolve).execute(ChangeName())
+        with pytest.raises(UnsupportedCommandOrQuery, match="Unsupported command"):
+            await Mediator(HandlerRegistry(commands=[], queries=[]), resolve).execute(
+                ChangeNameCommand()
+            )
 
     asyncio.run(run())
 
 
 def test_registry_also_supplies_dishka_handler_bindings() -> None:
     registry = HandlerRegistry(
-        commands=[(ChangeName, ChangeNameHandler)], queries=[(ReadName, ReadNameHandler)]
+        commands=[(ChangeNameCommand, ChangeNameHandler)],
+        queries=[(ReadNameQuery, ReadNameHandler)],
     )
     provider = Provider()
     register_handlers(provider, registry, scope=Scope.APP)
@@ -75,8 +79,8 @@ def test_registry_also_supplies_dishka_handler_bindings() -> None:
         container = make_async_container(provider)
         try:
             mediator = Mediator(registry, container.get)
-            assert await mediator.execute(ChangeName()) == "changed"
-            assert await mediator.query(ReadName()) == "read"
+            assert await mediator.execute(ChangeNameCommand()) == "changed"
+            assert await mediator.query(ReadNameQuery()) == "read"
         finally:
             await container.close()
 

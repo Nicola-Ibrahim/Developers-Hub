@@ -9,7 +9,7 @@ from shared.mediator.messages import Command, Query
 
 
 class HandlerRegistry:
-    """Map each application message type to exactly one handler type."""
+    """Map each command and query type to exactly one handler type."""
 
     def __init__(
         self,
@@ -20,12 +20,15 @@ class HandlerRegistry:
         self.commands = MappingProxyType(self._build(commands, Command))
         self.queries = MappingProxyType(self._build(queries, Query))
 
-    def require_messages(self, messages: Iterable[type[Command[Any]] | type[Query[Any]]]) -> None:
-        for message in messages:
-            registered = self.commands if issubclass(message, Command) else self.queries
-            if message not in registered:
+    def require_commands_and_queries(
+        self, commands_and_queries: Iterable[type[Command[Any]] | type[Query[Any]]]
+    ) -> None:
+        for command_or_query in commands_and_queries:
+            registered = self.commands if issubclass(command_or_query, Command) else self.queries
+            if command_or_query not in registered:
                 raise RegistrationError(
-                    f"No handler for required message {message.__module__}.{message.__qualname__}"
+                    "No handler for required command or query "
+                    f"{command_or_query.__module__}.{command_or_query.__qualname__}"
                 )
 
     @staticmethod
@@ -33,12 +36,14 @@ class HandlerRegistry:
         registrations: Iterable[tuple[type[Any], type[Any]]], marker: type[Any]
     ) -> dict[type[Any], type[Any]]:
         result: dict[type[Any], type[Any]] = {}
-        for message, handler in registrations:
-            if not isinstance(message, type) or not issubclass(message, marker):
-                raise RegistrationError("A message is registered under the wrong kind")
-            if message in result:
-                raise RegistrationError(f"{message.__qualname__} has more than one handler")
+        for command_or_query, handler in registrations:
+            if not isinstance(command_or_query, type) or not issubclass(command_or_query, marker):
+                raise RegistrationError("A command or query is registered under the wrong kind")
+            if command_or_query in result:
+                raise RegistrationError(
+                    f"{command_or_query.__qualname__} has more than one handler"
+                )
             if not isinstance(handler, type) or not callable(getattr(handler, "execute", None)):
                 raise RegistrationError("A registered handler must define execute")
-            result[message] = handler
+            result[command_or_query] = handler
         return result

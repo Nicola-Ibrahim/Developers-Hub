@@ -94,7 +94,9 @@ async def create_token(
     result = await module.execute(command)
 
     view = result.on_match(
-        lambda value: PersonalTokenSecretResponse(**_view(value[0]).model_dump(), secret=value[1]),
+        lambda value: PersonalTokenSecretResponse(
+            **_view(value.token).model_dump(), secret=value.secret
+        ),
         raise_application_error,
     )
     response.headers["Cache-Control"] = "no-store"
@@ -118,13 +120,11 @@ async def rotate_token(
     command = RotatePersonalTokenCommand(actor_id=actor_id, token_id=token_id)
     result = await module.execute(command)
 
-    issued_token = result.on_match(lambda value: value, raise_application_error)
-    if issued_token is None:
+    rotation = result.on_match(lambda value: value, raise_application_error)
+    if not rotation.rotated or rotation.token is None or rotation.secret is None:
         raise APIError(404, "not_found", "Token not found")
     response.headers["Cache-Control"] = "no-store"
-    return PersonalTokenSecretResponse(
-        **_view(issued_token[0]).model_dump(), secret=issued_token[1]
-    )
+    return PersonalTokenSecretResponse(**_view(rotation.token).model_dump(), secret=rotation.secret)
 
 
 @router.delete(
@@ -145,8 +145,8 @@ async def revoke_token(
     command = RevokePersonalTokenCommand(actor_id=actor_id, token_id=token_id)
     result = await module.execute(command)
 
-    revoked = result.on_match(lambda value: value, raise_application_error)
-    if not revoked:
+    revocation = result.on_match(lambda value: value, raise_application_error)
+    if not revocation.revoked:
         raise APIError(404, "not_found", "Token not found")
     response.headers["Cache-Control"] = "no-store"
     response.status_code = 204

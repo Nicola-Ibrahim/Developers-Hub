@@ -9,7 +9,7 @@ from hub.application.resource_management.submit_database_request.result import (
 from shared.mediator import Command
 
 
-class DeleteDatabase(BaseModel, Command[AcceptedDatabaseRequest]):
+class DeleteDatabaseCommand(BaseModel, Command[AcceptedDatabaseRequest]):
     authorization_action: ClassVar[str] = "resources.database.delete"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

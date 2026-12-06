@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.interfaces.security import PasswordHasher
+from identity.application.shared.results import PasswordChanged
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
@@ -61,12 +62,12 @@ class ChangePasswordHandler(CommandHandler[ChangePasswordCommand]):
         self.sessions = sessions
         self.passwords = passwords
 
-    async def execute(self, command: ChangePasswordCommand) -> None:
+    async def execute(self, command: ChangePasswordCommand) -> PasswordChanged:
         account = await self.load_account(command)
         if account is None or account.user_id != command.actor_id:
             raise SessionAuthenticationRejected()
         prepared = await verify_password_change(self.passwords, account, command)
-        await self.persist_password_change(command, prepared)
+        return await self.persist_password_change(command, prepared)
 
     async def load_account(self, command: ChangePasswordCommand) -> AccountCredentials | None:
         return await self.users.find_login_account(command.actor_name)
@@ -80,7 +81,7 @@ class ChangePasswordHandler(CommandHandler[ChangePasswordCommand]):
 
     async def persist_password_change(
         self, command: ChangePasswordCommand, prepared: PreparedPasswordChange
-    ) -> None:
+    ) -> PasswordChanged:
 
         now = datetime.now(UTC)
         if not await self.users.change_password(
@@ -91,3 +92,4 @@ class ChangePasswordHandler(CommandHandler[ChangePasswordCommand]):
         ):
             raise SessionAuthenticationRejected()
         await self.sessions.revoke_user_sessions(command.actor_id, now)
+        return PasswordChanged(command.actor_id)

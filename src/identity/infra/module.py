@@ -1,4 +1,4 @@
-"""Explicit Identity message registration and application dispatch."""
+"""Explicit Identity command/query registration and application dispatch."""
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -39,6 +39,7 @@ from identity.application.sessions.select_active_project.command import (
     SelectActiveProjectCommand,
 )
 from identity.application.shared.errors import IdentityUnavailable
+from identity.application.shared.results import PasswordChanged, PasswordSetupCompleted
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.session_repository import SessionRepository
@@ -71,11 +72,11 @@ _EXPECTED_ERRORS = (
 IDENTITY_HANDLER_REGISTRY = HandlerInspector.inspect(identity_application)
 
 
-IDENTITY_REQUEST_MESSAGES: tuple[type[object], ...] = ()
+IDENTITY_REQUEST_COMMANDS_AND_QUERIES: tuple[type[object], ...] = ()
 
 
 class IdentityModule(IdentityModuleContract):
-    """Route public Identity messages and secure browser operations internally."""
+    """Route Identity commands and queries and secure browser operations internally."""
 
     def __init__(self, container: AsyncContainer, credentials: RequestCredentials) -> None:
         self._container = container
@@ -120,7 +121,7 @@ class IdentityModule(IdentityModuleContract):
 
     async def _change_password(
         self, command: ChangePasswordCommand, precondition: ActionPrecondition
-    ) -> None:
+    ) -> PasswordChanged:
         async with self._container(scope=Scope.ACTION) as read_container:
             handler = await read_container.get(ChangePasswordHandler)
             unit = await read_container.get(SqlAlchemyUnitOfWork)
@@ -130,13 +131,15 @@ class IdentityModule(IdentityModuleContract):
             handler = await write_container.get(ChangePasswordHandler)
             unit = await write_container.get(SqlAlchemyUnitOfWork)
 
-            async def persist() -> None:
+            async def persist() -> PasswordChanged:
                 await self._run_precondition(write_container, precondition)
-                await handler.persist_password_change(command, prepared)
+                return await handler.persist_password_change(command, prepared)
 
             return await self._run_uow(unit, persist)
 
-    async def _complete_password_setup(self, command: CompletePasswordSetupCommand) -> bool:
+    async def _complete_password_setup(
+        self, command: CompletePasswordSetupCommand
+    ) -> PasswordSetupCompleted:
         async with self._container(scope=Scope.ACTION) as action_container:
             handler = await action_container.get(CompletePasswordSetupHandler)
             prepared = await handler.prepare(command)
@@ -189,16 +192,18 @@ class IdentityModule(IdentityModuleContract):
             lambda mediator: mediator.query(query), await self._precondition(query)
         )
 
-    async def _precondition(self, message: object) -> ActionPrecondition:
+    async def _precondition(self, command_or_query: object) -> ActionPrecondition:
         credentials = self._session_credentials()
         token = credentials.session_token
         if token is None:
             raise SessionAuthenticationRejected()
-        if getattr(message, "session_token", token) != token:
+        if getattr(command_or_query, "session_token", token) != token:
             raise SessionAuthenticationRejected()
         hasher = await self._container.get(TokenHasher)
         digest = hasher.digest(token)
-        verify_csrf = isinstance(message, Command) and not isinstance(message, RotateCsrfCommand)
+        verify_csrf = isinstance(command_or_query, Command) and not isinstance(
+            command_or_query, RotateCsrfCommand
+        )
         csrf_digest = (
             hasher.digest(credentials.csrf_token)
             if verify_csrf and credentials.csrf_token
@@ -210,12 +215,16 @@ class IdentityModule(IdentityModuleContract):
         ) -> SessionPrincipal:
             token_id = None
             target = None
-            if isinstance(message, RotatePersonalTokenCommand | RevokePersonalTokenCommand):
-                token_id = message.token_id
+            if isinstance(
+                command_or_query, RotatePersonalTokenCommand | RevokePersonalTokenCommand
+            ):
+                token_id = command_or_query.token_id
                 if tokens is None:
                     raise SessionAuthenticationRejected()
                 # The token row must be acquired before session authentication locks the user.
-                target = await tokens.lock_personal_token(token_id, user_id=message.actor_id)
+                target = await tokens.lock_personal_token(
+                    token_id, user_id=command_or_query.actor_id
+                )
             principal = await sessions.authorize_session_operation(
                 digest,
                 credentials.project_id,
@@ -227,7 +236,7 @@ class IdentityModule(IdentityModuleContract):
                 and (csrf_digest is None or not await sessions.validate_csrf(digest, csrf_digest))
             ):
                 raise SessionAuthenticationRejected()
-            if getattr(message, "actor_id", principal.user_id) != principal.user_id:
+            if getattr(command_or_query, "actor_id", principal.user_id) != principal.user_id:
                 raise SessionAuthenticationRejected()
 
             kind = "session"
@@ -236,10 +245,12 @@ class IdentityModule(IdentityModuleContract):
             project_id = principal.project_id
             role = principal.role
             denied = AuthorizationDenied()
-            if isinstance(message, ProfileQuery | SecurityHistoryQuery | UpdateProfileCommand):
+            if isinstance(
+                command_or_query, ProfileQuery | SecurityHistoryQuery | UpdateProfileCommand
+            ):
                 kind = "profile"
             if isinstance(
-                message,
+                command_or_query,
                 CreatePersonalTokenCommand
                 | ListPersonalTokensQuery
                 | RotatePersonalTokenCommand
@@ -250,12 +261,15 @@ class IdentityModule(IdentityModuleContract):
                 owner_id = target.user_id if target is not None else None
                 if owner_id != principal.user_id:
                     denied = AuthorizationDenied(404, "not_found", "Token not found")
-            if isinstance(message, CreatePersonalTokenCommand) and message.project_id != project_id:
+            if (
+                isinstance(command_or_query, CreatePersonalTokenCommand)
+                and command_or_query.project_id != project_id
+            ):
                 raise SessionAuthenticationRejected()
-            if isinstance(message, RevokeSessionCommand):
-                resource_id = message.session_id
-            if isinstance(message, SelectActiveProjectCommand):
-                project_id = message.project_id
+            if isinstance(command_or_query, RevokeSessionCommand):
+                resource_id = command_or_query.session_id
+            if isinstance(command_or_query, SelectActiveProjectCommand):
+                project_id = command_or_query.project_id
                 membership = next(
                     (item for item in principal.memberships if item.project_id == project_id), None
                 )
@@ -266,7 +280,7 @@ class IdentityModule(IdentityModuleContract):
             authorizer = await self._container.get(AuthorizationDecisionPort)
             await require_authorized(
                 authorizer,
-                message,
+                command_or_query,
                 AuthorizationRequest(
                     principal.user_id,
                     "",

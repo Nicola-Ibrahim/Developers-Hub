@@ -2,8 +2,9 @@ from datetime import UTC, datetime
 
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
+from identity.application.shared.results import PersonalTokenRotation
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from identity.domain.records import ApiTokenAuditEvent, PersonalApiToken
+from identity.domain.records import ApiTokenAuditEvent
 from shared.mediator import CommandHandler
 
 
@@ -19,12 +20,10 @@ class RotatePersonalTokenHandler(CommandHandler[RotatePersonalTokenCommand]):
         self.hasher, self.generator = hasher, generator
         self.allowed_scopes = allowed_scopes
 
-    async def execute(
-        self, command: RotatePersonalTokenCommand
-    ) -> tuple[PersonalApiToken, str] | None:
+    async def execute(self, command: RotatePersonalTokenCommand) -> PersonalTokenRotation:
         locked_token = await self.tokens.lock_personal_token(command.token_id)
         if locked_token is None or locked_token.user_id != command.actor_id:
-            return None
+            return PersonalTokenRotation(None)
         now, secret = datetime.now(UTC), self.generator.generate()
         token = await self.tokens.rotate_personal_token(
             user_id=command.actor_id,
@@ -34,10 +33,10 @@ class RotatePersonalTokenHandler(CommandHandler[RotatePersonalTokenCommand]):
             allowed_scopes=self.allowed_scopes,
         )
         if token is None:
-            return None
+            return PersonalTokenRotation(None)
         await self.tokens.record_token_audit(
             ApiTokenAuditEvent(
                 command.actor_id, token.project_id, "token_rotated", "succeeded", token.token_id
             )
         )
-        return token, secret
+        return PersonalTokenRotation(token, secret)

@@ -112,6 +112,7 @@ def test_logout_and_revoke_all_write_using_prevalidated_session_context(monkeypa
 
         async def logout(self, token_digest, time):
             calls.append(("logout", (token_digest, time)))
+            return uuid4()
 
         async def logout_all(self, owner_id, time):
             calls.append(("logout_all", (owner_id, time)))
@@ -135,8 +136,8 @@ def test_logout_and_revoke_all_write_using_prevalidated_session_context(monkeypa
     revoke_all = RevokeAllSessionsHandler(repository)
 
     async def verify() -> None:
-        assert await logout.execute(LogoutCommand(session_token="session")) is None
-        assert await revoke_all.execute(RevokeAllSessionsCommand(actor_id=user_id)) == 3
+        assert (await logout.execute(LogoutCommand(session_token="session"))).revoked
+        assert (await revoke_all.execute(RevokeAllSessionsCommand(actor_id=user_id))).count == 3
 
     asyncio.run(verify())
     assert calls == [

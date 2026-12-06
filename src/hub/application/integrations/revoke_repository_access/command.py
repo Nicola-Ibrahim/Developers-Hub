@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.integrations.revoke_repository_access.result import RepositoryAccessRevoked
 from shared.mediator import Command
 
 
-class RevokeRepositoryAccess(BaseModel, Command[None]):
+class RevokeRepositoryAccessCommand(BaseModel, Command[RepositoryAccessRevoked]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.repository_access.revoke"
 

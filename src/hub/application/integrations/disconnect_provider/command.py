@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.integrations.disconnect_provider.result import ProviderDisconnected
 from shared.mediator import Command
 
 
-class DisconnectProvider(BaseModel, Command[None]):
+class DisconnectProviderCommand(BaseModel, Command[ProviderDisconnected]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.provider.disconnect"
 

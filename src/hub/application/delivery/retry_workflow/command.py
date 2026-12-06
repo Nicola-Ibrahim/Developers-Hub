@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.delivery.retry_workflow.result import WorkflowRunRetried
 from shared.mediator import Command
 
 
-class RetryWorkflow(BaseModel, Command[None]):
+class RetryWorkflowCommand(BaseModel, Command[WorkflowRunRetried]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflow_runs.retry"
     actor_id: UUID | None = None

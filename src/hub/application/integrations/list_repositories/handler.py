@@ -1,13 +1,13 @@
-from hub.application.integrations.list_repositories.query import ListRepositories
+from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
 from hub.application.interfaces.integrations import IntegrationRepository, RepositoryDetails
 from shared.mediator import QueryHandler
 
 
-class ListRepositoriesHandler(QueryHandler[ListRepositories]):
+class ListRepositoriesHandler(QueryHandler[ListRepositoriesQuery]):
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 
-    async def execute(self, query: ListRepositories) -> tuple[RepositoryDetails, ...]:
+    async def execute(self, query: ListRepositoriesQuery) -> tuple[RepositoryDetails, ...]:
         assert query.project_id is not None
         assert query.actor_id is not None
         return await self.repository.list_repositories(

@@ -10,7 +10,7 @@ from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.catalog.schemas import CatalogResponse, PostgresOptionView
 from hub.application.interfaces.module import PlatformModule
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 
 router = APIRouter()
 
@@ -25,8 +25,8 @@ router = APIRouter()
 async def catalog(
     project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
 ) -> CatalogResponse:
-    message = ListCatalog(project_id=project_id)
-    result = await module.query(message)
+    query = ListCatalogQuery(project_id=project_id)
+    result = await module.query(query)
     return result.on_match(
         lambda catalog: CatalogResponse(
             project_id=catalog.project_id,

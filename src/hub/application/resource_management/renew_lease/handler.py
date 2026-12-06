@@ -3,7 +3,7 @@ from hub.application.interfaces.resources import (
     ResourceSnapshot,
 )
 from hub.application.resource_management.renew_lease.command import (
-    RenewDatabase,
+    RenewDatabaseCommand,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
@@ -11,11 +11,11 @@ from hub.domain.resource_management.revision import ResourceRevision
 from shared.mediator import CommandHandler
 
 
-class RenewDatabaseLeaseHandler(CommandHandler[RenewDatabase]):
+class RenewDatabaseLeaseHandler(CommandHandler[RenewDatabaseCommand]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: RenewDatabase) -> ResourceSnapshot:
+    async def execute(self, command: RenewDatabaseCommand) -> ResourceSnapshot:
         assert command.project_id is not None
         assert command.actor_id is not None
         lifecycle = await self.repository.load_lifecycle_for_update(

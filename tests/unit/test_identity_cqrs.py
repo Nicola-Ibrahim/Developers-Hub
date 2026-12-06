@@ -9,10 +9,10 @@ from hub.application.projects.list_project_members.handler import (
     ListProjectMembersHandler,
 )
 from hub.application.projects.list_project_members.query import (
-    ListProjectMembers,
+    ListProjectMembersQuery,
 )
 from hub.application.projects.manage_project_membership.command import (
-    ManageProjectMembership,
+    ManageProjectMembershipCommand,
 )
 from hub.application.projects.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
@@ -65,7 +65,7 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
     with pytest.raises(InvalidProjectRole, match="role"):
         asyncio.run(
             ManageProjectMembershipHandler(Repository()).execute(
-                ManageProjectMembership(
+                ManageProjectMembershipCommand(
                     actor_id=actor_id,
                     project_id=project_id,
                     user_id=uuid4(),
@@ -87,7 +87,7 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
     repository = ReadRepository()
     result = asyncio.run(
         ListProjectMembersHandler(repository).execute(
-            ListProjectMembers(
+            ListProjectMembersQuery(
                 actor_id=actor_id,
                 project_id=project_id,
             )

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
 from hub.application.projects.create_project.command import (
-    CreateProject,
+    CreateProjectCommand,
 )
 from hub.application.resource_management.catalog.models import (
     PostgresOption,
@@ -166,7 +166,9 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
 def test_registration_is_idempotent_configurable_and_creates_only_project_quota(postgres_engine):
     user_id, project_id, team_id = seed_identity(postgres_engine)
     database = async_engine_for(postgres_engine)
-    registration = CreateProject(name="demo", owning_team="platform", environments=("dev", "test"))
+    registration = CreateProjectCommand(
+        name="demo", owning_team="platform", environments=("dev", "test")
+    )
     try:
         first = asyncio.run(register(database, registration, project_id, team_id))
         second = asyncio.run(register(database, registration, project_id, team_id))
@@ -176,7 +178,7 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
             asyncio.run(
                 register(
                     database,
-                    CreateProject(
+                    CreateProjectCommand(
                         name="demo",
                         owning_team="platform",
                         environments=("dev",),
@@ -211,7 +213,7 @@ def test_project_can_be_configured_once(postgres_engine):
         result = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),
@@ -243,7 +245,7 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
         registration = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),
@@ -321,7 +323,7 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
             asyncio.run(
                 register(
                     database,
-                    CreateProject(
+                    CreateProjectCommand(
                         name=name,
                         owning_team="platform",
                         environments=("dev",),
@@ -395,7 +397,7 @@ def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
         registration = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),
@@ -461,7 +463,7 @@ def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
             asyncio.run(
                 register(
                     database,
-                    CreateProject(
+                    CreateProjectCommand(
                         name=name,
                         owning_team="platform",
                         environments=("dev",),
@@ -527,7 +529,7 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
         registration = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),
@@ -628,7 +630,7 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
         registration = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),
@@ -677,7 +679,7 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
         registration = asyncio.run(
             register(
                 database,
-                CreateProject(
+                CreateProjectCommand(
                     name="demo",
                     owning_team="platform",
                     environments=("dev",),

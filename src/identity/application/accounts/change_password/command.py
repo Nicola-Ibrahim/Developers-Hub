@@ -2,10 +2,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from identity.application.shared.results import PasswordChanged
 from shared.mediator import Command
 
 
-class ChangePasswordCommand(BaseModel, Command[None]):
+class ChangePasswordCommand(BaseModel, Command[PasswordChanged]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
 
     actor_id: UUID

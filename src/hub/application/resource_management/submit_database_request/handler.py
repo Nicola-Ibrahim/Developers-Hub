@@ -7,7 +7,7 @@ from hub.application.resource_management.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
-    RequestTemporaryDatabase,
+    RequestTemporaryDatabaseCommand,
 )
 from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
@@ -20,7 +20,7 @@ from hub.domain.resource_management.resource_spec import ResourceSpec
 from shared.mediator import CommandHandler
 
 
-class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
+class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabaseCommand]):
     def __init__(
         self,
         repository: ResourceRepository,
@@ -33,21 +33,21 @@ class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
         self.fingerprint = fingerprint
         self.installation_id = installation_id
 
-    async def execute(self, message: RequestTemporaryDatabase) -> AcceptedDatabaseRequest:
-        assert message.project_id is not None
-        assert message.actor_id is not None
-        command = message.request
-        idempotency_key = IdempotencyKey(message.idempotency_key)
-        request_hash = self.fingerprint.for_value(command)
+    async def execute(self, command: RequestTemporaryDatabaseCommand) -> AcceptedDatabaseRequest:
+        assert command.project_id is not None
+        assert command.actor_id is not None
+        idempotency_key = IdempotencyKey(command.idempotency_key)
+        request = command.request
+        request_hash = self.fingerprint.for_value(request)
         replay = await self.repository.replay_request(
-            project_id=message.project_id,
-            actor_id=message.actor_id,
+            project_id=command.project_id,
+            actor_id=command.actor_id,
             key=idempotency_key,
             request_hash=request_hash,
         )
         if replay is not None:
             return AcceptedDatabaseRequest(replay.resource_id, replay.operation_id, replay.status)
-        option = self.catalog.require_option(command)
+        option = self.catalog.require_option(request)
         if self.installation_id is None:
             raise PlatformRequestError(
                 "installation_not_configured", "Platform installation is not configured", 503
@@ -55,28 +55,28 @@ class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabase]):
         lifecycle = ResourceLifecycle.request(
             resource_id=uuid4(),
             project_id=command.project_id,
-            environment_id=command.environment_id,
-            owner_id=message.actor_id,
+            environment_id=request.environment_id,
+            owner_id=command.actor_id,
             installation_id=self.installation_id,
-            name=ResourceName(command.display_name),
+            name=ResourceName(request.display_name),
             specification=ResourceSpec(
-                command.template_id,
-                command.version,
-                command.target_id,
-                command.size_id,
+                request.template_id,
+                request.version,
+                request.target_id,
+                request.size_id,
                 option.size.cpu_millis,
                 option.size.memory_bytes,
                 option.size.storage_bytes,
                 option.max_lifetime_seconds,
                 option.size.storage_enforcement,
             ),
-            now=message.now,
-            ttl_seconds=command.ttl_seconds,
+            now=command.now,
+            ttl_seconds=request.ttl_seconds,
             max_lifetime_seconds=option.max_lifetime_seconds,
         )
         accepted = await self.repository.accept_database_request(
-            project_id=message.project_id,
-            actor_id=message.actor_id,
+            project_id=command.project_id,
+            actor_id=command.actor_id,
             lifecycle=lifecycle,
             key=idempotency_key,
             request_hash=request_hash,

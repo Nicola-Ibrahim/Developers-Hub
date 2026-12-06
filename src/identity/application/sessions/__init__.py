@@ -1,1 +1,1 @@
-"""Session messages and handlers discovered by the Identity mediator."""
+"""Session commands, queries, and handlers discovered by the Identity mediator."""

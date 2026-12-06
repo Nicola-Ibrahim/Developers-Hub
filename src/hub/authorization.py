@@ -8,7 +8,7 @@ ALL_SCOPES = ("catalog:read", "resources:read", "resources:write", "connections:
 
 
 def authorization_facts(
-    message: object,
+    command_or_query: object,
     *,
     actor_id: UUID,
     project_id: UUID | None,
@@ -18,10 +18,10 @@ def authorization_facts(
     target_exists: bool | None = None,
     repository_role: str | None = None,
 ) -> AuthorizationRequest:
-    """Form the policy request without adding an authorization wrapper to messages."""
-    kind = getattr(message, "authorization_resource", None)
+    """Form the policy request without adding wrappers to commands or queries."""
+    kind = getattr(command_or_query, "authorization_resource", None)
     if kind is None:
-        module = type(message).__module__
+        module = type(command_or_query).__module__
         kind = (
             "integrations"
             if ".integrations." in module
@@ -33,15 +33,15 @@ def authorization_facts(
         )
     resource_id = next(
         (
-            getattr(message, key)
+            getattr(command_or_query, key)
             for key in ("repository_id", "resource_id", "operation_id", "project_id")
-            if isinstance(getattr(message, key, None), UUID)
+            if isinstance(getattr(command_or_query, key, None), UUID)
         ),
         None,
     )
     return AuthorizationRequest(
         subject_id=actor_id,
-        action=getattr(message, "authorization_action", ""),
+        action=getattr(command_or_query, "authorization_action", ""),
         resource_kind=kind,
         resource_id=resource_id,
         project_id=project_id,

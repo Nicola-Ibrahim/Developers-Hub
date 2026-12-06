@@ -8,7 +8,7 @@ from hub.application.interfaces.resources import ResourceActivity
 from shared.mediator import Query
 
 
-class ListResourceActivity(BaseModel, Query[tuple[ResourceActivity, ...]]):
+class ListResourceActivityQuery(BaseModel, Query[tuple[ResourceActivity, ...]]):
     authorization_action: ClassVar[str] = "resources.activity.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

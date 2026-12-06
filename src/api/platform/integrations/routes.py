@@ -18,19 +18,23 @@ from api.platform.integrations.schemas import (
     RepositoryMemberView,
     RepositoryView,
 )
-from hub.application.integrations.connect_provider.command import ConnectProvider
-from hub.application.integrations.connect_repository.command import ConnectRepository
-from hub.application.integrations.disconnect_provider.command import DisconnectProvider
-from hub.application.integrations.disconnect_repository.command import DisconnectRepository
-from hub.application.integrations.get_repository.query import GetRepository
-from hub.application.integrations.grant_repository_access.command import GrantRepositoryAccess
-from hub.application.integrations.list_available_repositories.query import (
-    ListAvailableRepositories,
+from hub.application.integrations.connect_provider.command import ConnectProviderCommand
+from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
+from hub.application.integrations.disconnect_provider.command import DisconnectProviderCommand
+from hub.application.integrations.disconnect_repository.command import DisconnectRepositoryCommand
+from hub.application.integrations.get_repository.query import GetRepositoryQuery
+from hub.application.integrations.grant_repository_access.command import (
+    GrantRepositoryAccessCommand,
 )
-from hub.application.integrations.list_connectors.query import ListConnectors
-from hub.application.integrations.list_repositories.query import ListRepositories
-from hub.application.integrations.list_repository_members.query import ListRepositoryMembers
-from hub.application.integrations.revoke_repository_access.command import RevokeRepositoryAccess
+from hub.application.integrations.list_available_repositories.query import (
+    ListAvailableRepositoriesQuery,
+)
+from hub.application.integrations.list_connectors.query import ListConnectorsQuery
+from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
+from hub.application.integrations.list_repository_members.query import ListRepositoryMembersQuery
+from hub.application.integrations.revoke_repository_access.command import (
+    RevokeRepositoryAccessCommand,
+)
 from hub.application.interfaces.module import PlatformModule
 
 router = APIRouter(tags=["integrations"])
@@ -49,13 +53,12 @@ async def connect_github(
     body: ConnectProviderRequest,
     module: FromDishka[PlatformModule],
 ) -> ConnectorView:
-    result = await module.execute(
-        ConnectProvider(
-            project_id=project_id,
-            access_token=body.access_token,
-            now=datetime.now(UTC),
-        )
+    command = ConnectProviderCommand(
+        project_id=project_id,
+        access_token=body.access_token,
+        now=datetime.now(UTC),
     )
+    result = await module.execute(command)
     return result.on_match(
         lambda value: ConnectorView.model_validate(asdict(value)), raise_application_error
     )
@@ -66,7 +69,8 @@ async def connect_github(
 async def list_connectors(
     project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
 ) -> list[ConnectorView]:
-    result = await module.query(ListConnectors(project_id=project_id))
+    query = ListConnectorsQuery(project_id=project_id)
+    result = await module.query(query)
     return result.on_match(
         lambda values: [ConnectorView.model_validate(asdict(value)) for value in values],
         raise_application_error,
@@ -85,9 +89,8 @@ async def disconnect_github(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        DisconnectProvider(project_id=project_id, connector_id=connector_id)
-    )
+    command = DisconnectProviderCommand(project_id=project_id, connector_id=connector_id)
+    result = await module.execute(command)
     result.on_match(lambda _: None, raise_application_error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -103,9 +106,8 @@ async def available_repositories(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> list[AvailableRepositoryView]:
-    result = await module.query(
-        ListAvailableRepositories(project_id=project_id, connector_id=connector_id)
-    )
+    query = ListAvailableRepositoriesQuery(project_id=project_id, connector_id=connector_id)
+    result = await module.query(query)
     return result.on_match(
         lambda values: [AvailableRepositoryView.model_validate(asdict(value)) for value in values],
         raise_application_error,
@@ -125,13 +127,12 @@ async def connect_repository(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> RepositoryView:
-    result = await module.execute(
-        ConnectRepository(
-            project_id=project_id,
-            connector_id=body.connector_id,
-            provider_repository_id=body.provider_repository_id,
-        )
+    command = ConnectRepositoryCommand(
+        project_id=project_id,
+        connector_id=body.connector_id,
+        provider_repository_id=body.provider_repository_id,
     )
+    result = await module.execute(command)
     return result.on_match(
         lambda value: RepositoryView.model_validate(asdict(value)), raise_application_error
     )
@@ -142,7 +143,8 @@ async def connect_repository(
 async def list_repositories(
     project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
 ) -> list[RepositoryView]:
-    result = await module.query(ListRepositories(project_id=project_id))
+    query = ListRepositoriesQuery(project_id=project_id)
+    result = await module.query(query)
     return result.on_match(
         lambda values: [RepositoryView.model_validate(asdict(value)) for value in values],
         raise_application_error,
@@ -157,7 +159,8 @@ async def get_repository(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> RepositoryView:
-    result = await module.query(GetRepository(project_id=project_id, repository_id=repository_id))
+    query = GetRepositoryQuery(project_id=project_id, repository_id=repository_id)
+    result = await module.query(query)
     return result.on_match(
         lambda value: RepositoryView.model_validate(asdict(value)), raise_application_error
     )
@@ -175,9 +178,8 @@ async def disconnect_repository(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        DisconnectRepository(project_id=project_id, repository_id=repository_id)
-    )
+    command = DisconnectRepositoryCommand(project_id=project_id, repository_id=repository_id)
+    result = await module.execute(command)
     result.on_match(lambda _: None, raise_application_error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -196,14 +198,13 @@ async def grant_repository_access(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        GrantRepositoryAccess(
-            project_id=project_id,
-            repository_id=repository_id,
-            user_id=user_id,
-            role=body.role,
-        )
+    command = GrantRepositoryAccessCommand(
+        project_id=project_id,
+        repository_id=repository_id,
+        user_id=user_id,
+        role=body.role,
     )
+    result = await module.execute(command)
     result.on_match(lambda _: None, raise_application_error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -221,13 +222,12 @@ async def revoke_repository_access(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        RevokeRepositoryAccess(
-            project_id=project_id,
-            repository_id=repository_id,
-            user_id=user_id,
-        )
+    command = RevokeRepositoryAccessCommand(
+        project_id=project_id,
+        repository_id=repository_id,
+        user_id=user_id,
     )
+    result = await module.execute(command)
     result.on_match(lambda _: None, raise_application_error)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -243,9 +243,8 @@ async def list_repository_members(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> list[RepositoryMemberView]:
-    result = await module.query(
-        ListRepositoryMembers(project_id=project_id, repository_id=repository_id)
-    )
+    query = ListRepositoryMembersQuery(project_id=project_id, repository_id=repository_id)
+    result = await module.query(query)
     return result.on_match(
         lambda values: [RepositoryMemberView.model_validate(asdict(value)) for value in values],
         raise_application_error,

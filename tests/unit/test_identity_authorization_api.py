@@ -15,6 +15,7 @@ from identity.application.api_tokens.create_personal_token.command import Create
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginResult
+from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.application.profile.read_profile.query import ProfileQuery
@@ -23,6 +24,7 @@ from identity.application.sessions.revoke_all_sessions.command import RevokeAllS
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
 from identity.application.sessions.select_active_project.command import SelectActiveProjectCommand
+from identity.application.shared.results import PersonalTokenIssued, SessionLogout, SessionsRevoked
 from identity.domain.records import AccountProfile, PersonalApiToken, SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.infra.security.jwt import JwtSessionTokens
@@ -75,26 +77,28 @@ class Identity:
             )
         )
 
-    def _result(self, message):
-        if isinstance(message, SelectActiveProjectCommand | RotateCsrfCommand):
+    def _result(self, command_or_query):
+        if isinstance(command_or_query, SelectActiveProjectCommand | RotateCsrfCommand):
             return self.principal
-        if isinstance(message, RevokeAllSessionsCommand):
-            return 1
-        if isinstance(message, CreatePersonalTokenCommand):
+        if isinstance(command_or_query, RevokeAllSessionsCommand):
+            return SessionsRevoked(USER, 1)
+        if isinstance(command_or_query, CreatePersonalTokenCommand):
             item = PersonalApiToken(
                 uuid4(),
-                message.name,
+                command_or_query.name,
                 PROJECT,
-                message.scopes,
-                datetime.now(UTC) + timedelta(hours=message.hours),
+                command_or_query.scopes,
+                datetime.now(UTC) + timedelta(hours=command_or_query.hours),
                 None,
                 created_at=datetime.now(UTC),
             )
-            return item, "one-time-secret"
-        if isinstance(message, UpdateProfileCommand):
-            return AccountProfile(USER, "alice", message.display_name)
-        if isinstance(message, RevokeSessionCommand):
+            return PersonalTokenIssued(item, "one-time-secret")
+        if isinstance(command_or_query, UpdateProfileCommand):
+            return AccountProfile(USER, "alice", command_or_query.display_name)
+        if isinstance(command_or_query, RevokeSessionCommand):
             return True
+        if isinstance(command_or_query, LogoutCommand):
+            return SessionLogout(SESSION, True)
         return None
 
 

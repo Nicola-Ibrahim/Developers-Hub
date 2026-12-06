@@ -51,11 +51,10 @@ async def login(
     with login_request_rate_limiter.admit(peer) as allowed:
         if not allowed:
             raise APIError(429, "login_rate_limited", "Too many login requests. Try again later.")
-        result = await module.execute(
-            LoginCommand(
-                user_name=body.user_name, password=body.password, project_id=body.project_id
-            )
+        command = LoginCommand(
+            user_name=body.user_name, password=body.password, project_id=body.project_id
         )
+        result = await module.execute(command)
 
     view, session = result.on_match(
         lambda value: (
@@ -148,7 +147,9 @@ async def logout_all(
     command = RevokeAllSessionsCommand(actor_id=actor.user_id)
     result = await module.execute(command)
 
-    view = result.on_match(lambda count: LogoutAllResponse(revoked=count), raise_application_error)
+    view = result.on_match(
+        lambda outcome: LogoutAllResponse(revoked=outcome.count), raise_application_error
+    )
     response.delete_cookie(
         SESSION_COOKIE,
         path="/api/v1",

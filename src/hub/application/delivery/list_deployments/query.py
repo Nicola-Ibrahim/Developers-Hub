@@ -7,7 +7,7 @@ from hub.application.interfaces.delivery import DeploymentDetails
 from shared.mediator import Query
 
 
-class ListDeployments(BaseModel, Query[tuple[DeploymentDetails, ...]]):
+class ListDeploymentsQuery(BaseModel, Query[tuple[DeploymentDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.deployments.list"
     actor_id: UUID | None = None

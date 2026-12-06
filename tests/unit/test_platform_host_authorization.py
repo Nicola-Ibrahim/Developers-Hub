@@ -6,7 +6,7 @@ from uuid import uuid4
 from dishka import Scope
 
 from hub.application.resource_management.get_resource.handler import ReadResourceHandler
-from hub.application.resource_management.get_resource.query import GetResource
+from hub.application.resource_management.get_resource.query import GetResourceQuery
 from hub.application.shared.errors import CatalogForbidden
 from hub.infra.module import PlatformModule
 from shared.authorization.credentials import RequestCredentials
@@ -69,9 +69,9 @@ def test_opa_denial_prevents_handler_dispatch(monkeypatch) -> None:
             if kind is ReadResourceHandler:
 
                 class Handler:
-                    async def execute(self, message):
+                    async def execute(self, command_or_query):
                         resolved.append("handler")
-                        return message
+                        return command_or_query
 
                 return Handler()
             raise AssertionError(f"unexpected resolution: {kind}")
@@ -87,7 +87,7 @@ def test_opa_denial_prevents_handler_dispatch(monkeypatch) -> None:
     monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
     authorizer = Authorizer(False)
     module = PlatformModule(Container(), authorizer)
-    result = asyncio.run(module.query(GetResource(resource_id=uuid4())))
+    result = asyncio.run(module.query(GetResourceQuery(resource_id=uuid4())))
 
     assert result.is_fail and isinstance(result.failure.error, CatalogForbidden)
     assert authorizer.requests[0].subject_id == user_id
@@ -112,8 +112,8 @@ def test_opa_receives_facts_from_credentials_and_locked_membership(monkeypatch) 
             return TrustedIdentity(user_id, project_id, "admin", ("resources:read",))
 
     class Handler:
-        async def execute(self, message):
-            return message
+        async def execute(self, command_or_query):
+            return command_or_query
 
     class Container:
         async def get(self, kind, **_kwargs):
@@ -149,7 +149,7 @@ def test_opa_receives_facts_from_credentials_and_locked_membership(monkeypatch) 
     monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
     authorizer = Authorizer(True)
     result = asyncio.run(
-        PlatformModule(Container(), authorizer).query(GetResource(resource_id=resource_id))
+        PlatformModule(Container(), authorizer).query(GetResourceQuery(resource_id=resource_id))
     )
 
     assert result.is_ok

@@ -6,20 +6,20 @@ from hub.application.interfaces.resources import (
 )
 from hub.application.resource_management.read_connection.query import (
     DatabaseConnection,
-    GetDatabaseConnection,
+    GetDatabaseConnectionQuery,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from shared.mediator import QueryHandler
 
 
-class GetDatabaseConnectionQueryHandler(QueryHandler[GetDatabaseConnection]):
+class GetDatabaseConnectionQueryHandler(QueryHandler[GetDatabaseConnectionQuery]):
     def __init__(
         self, repository: ResourceRepository, cipher: ResourceCredentialCipher | None
     ) -> None:
         self.repository, self.cipher = repository, cipher
 
-    async def execute(self, query: GetDatabaseConnection) -> DatabaseConnection:
+    async def execute(self, query: GetDatabaseConnectionQuery) -> DatabaseConnection:
         assert query.project_id is not None
         assert query.actor_id is not None
         if self.cipher is None:

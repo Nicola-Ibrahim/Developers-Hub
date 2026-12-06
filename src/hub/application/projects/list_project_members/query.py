@@ -8,7 +8,7 @@ from shared.mediator import Query
 type ProjectMemberDetails = tuple[UUID, str, str, bool]
 
 
-class ListProjectMembers(BaseModel, Query[tuple[ProjectMemberDetails, ...]]):
+class ListProjectMembersQuery(BaseModel, Query[tuple[ProjectMemberDetails, ...]]):
     authorization_action: ClassVar[str] = "projects.members.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

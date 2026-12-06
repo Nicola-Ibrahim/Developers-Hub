@@ -12,9 +12,9 @@ from hub.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
 
 
-async def target_project_id(session: AsyncSession, message: object) -> UUID | None:
+async def target_project_id(session: AsyncSession, command_or_query: object) -> UUID | None:
     """Resolve the target's project inside the action transaction."""
-    operation_id = getattr(message, "operation_id", None)
+    operation_id = getattr(command_or_query, "operation_id", None)
     if isinstance(operation_id, UUID):
         return cast(
             UUID | None,
@@ -24,13 +24,13 @@ async def target_project_id(session: AsyncSession, message: object) -> UUID | No
                 .where(Operation.id == operation_id)
             ),
         )
-    resource_id = getattr(message, "resource_id", None)
+    resource_id = getattr(command_or_query, "resource_id", None)
     if isinstance(resource_id, UUID):
         return cast(
             UUID | None,
             await session.scalar(select(Resource.project_id).where(Resource.id == resource_id)),
         )
-    repository_id = getattr(message, "repository_id", None)
+    repository_id = getattr(command_or_query, "repository_id", None)
     if isinstance(repository_id, UUID):
         return cast(
             UUID | None,
@@ -40,7 +40,7 @@ async def target_project_id(session: AsyncSession, message: object) -> UUID | No
                 )
             ),
         )
-    connector_id = getattr(message, "connector_id", None)
+    connector_id = getattr(command_or_query, "connector_id", None)
     if isinstance(connector_id, UUID):
         return cast(
             UUID | None,
@@ -53,12 +53,12 @@ async def target_project_id(session: AsyncSession, message: object) -> UUID | No
 
 async def trusted_ownership_facts(
     session: AsyncSession,
-    message: object,
+    command_or_query: object,
     project_id: UUID,
     facts: AuthorizationRequest,
 ) -> AuthorizationRequest:
     """Read existence and owner facts using only the caller's locked project target."""
-    operation_id = getattr(message, "operation_id", None)
+    operation_id = getattr(command_or_query, "operation_id", None)
     if isinstance(operation_id, UUID):
         result = await session.execute(
             select(Operation.id, Resource.owner_id)
@@ -76,7 +76,7 @@ async def trusted_ownership_facts(
             target_exists=operation is not None,
         )
 
-    resource_id = getattr(message, "resource_id", None)
+    resource_id = getattr(command_or_query, "resource_id", None)
     if isinstance(resource_id, UUID):
         row = await session.scalar(
             select(Resource)

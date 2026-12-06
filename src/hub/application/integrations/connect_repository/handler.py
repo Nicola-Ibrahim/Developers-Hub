@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from hub.application.integrations.connect_repository.command import ConnectRepository
+from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -13,11 +13,11 @@ from hub.domain.integrations.repository_slug import RepositorySlug
 from shared.mediator import CommandHandler
 
 
-class ConnectRepositoryHandler(CommandHandler[ConnectRepository]):
+class ConnectRepositoryHandler(CommandHandler[ConnectRepositoryCommand]):
     def __init__(self, repository: IntegrationRepository, github: GitHubProvider) -> None:
         self.repository, self.github = repository, github
 
-    async def execute(self, command: ConnectRepository) -> RepositoryDetails:
+    async def execute(self, command: ConnectRepositoryCommand) -> RepositoryDetails:
         assert command.project_id is not None
         credential = await self.repository.get_connector_credential(
             project_id=command.project_id, connector_id=command.connector_id

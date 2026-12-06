@@ -10,7 +10,7 @@ from hub.application.resource_management.catalog.catalog import (
 from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 from hub.authorization import ALL_SCOPES
 
 
@@ -21,7 +21,7 @@ class ReadCatalogTests(unittest.TestCase):
     def test_returns_disabled_option_for_authorized_project(self) -> None:
         result = asyncio.run(
             ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                ListCatalog(project_id=self.project_id)
+                ListCatalogQuery(project_id=self.project_id)
             )
         )
 
@@ -45,7 +45,7 @@ class ReadCatalogTests(unittest.TestCase):
         self.assertEqual(
             asyncio.run(
                 ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
-                    ListCatalog(project_id=other_project)
+                    ListCatalogQuery(project_id=other_project)
                 )
             ).project_id,
             other_project,

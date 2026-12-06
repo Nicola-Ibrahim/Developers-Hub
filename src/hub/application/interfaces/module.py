@@ -1,4 +1,4 @@
-"""Typed platform module contract; messages live beside their use cases."""
+"""Typed platform command/query dispatch contract."""
 
 from abc import ABC, abstractmethod
 from typing import TypeVar

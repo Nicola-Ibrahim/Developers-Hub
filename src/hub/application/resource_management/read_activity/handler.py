@@ -3,16 +3,16 @@ from hub.application.interfaces.resources import (
     ResourceRepository,
 )
 from hub.application.resource_management.read_activity.query import (
-    ListResourceActivity,
+    ListResourceActivityQuery,
 )
 from shared.mediator import QueryHandler
 
 
-class ListResourceActivityQueryHandler(QueryHandler[ListResourceActivity]):
+class ListResourceActivityQueryHandler(QueryHandler[ListResourceActivityQuery]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, query: ListResourceActivity) -> tuple[ResourceActivity, ...]:
+    async def execute(self, query: ListResourceActivityQuery) -> tuple[ResourceActivity, ...]:
         assert query.project_id is not None
         return await self.repository.activity(
             query.project_id,

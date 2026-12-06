@@ -1,4 +1,4 @@
-"""Use a message registry to register constructor-injected handlers with Dishka."""
+"""Register command and query handlers with Dishka."""
 
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
@@ -13,17 +13,21 @@ def register_handlers(
     registry: HandlerRegistry,
     *,
     scope: Scope,
-    messages: Collection[type[object]] | None = None,
-    exclude_messages: Collection[type[object]] = (),
+    commands_and_queries: Collection[type[object]] | None = None,
+    exclude_commands_and_queries: Collection[type[object]] = (),
     factories: Mapping[type[object], Callable[..., Any]] | None = None,
 ) -> None:
     handlers = dict.fromkeys(
         handler
-        for message, handler in (*registry.commands.items(), *registry.queries.items())
-        if (messages is None or message in messages) and message not in exclude_messages
+        for command_or_query, handler in (
+            *registry.commands.items(),
+            *registry.queries.items(),
+        )
+        if (commands_and_queries is None or command_or_query in commands_and_queries)
+        and command_or_query not in exclude_commands_and_queries
     )
     factories = factories or {}
     if factories.keys() - handlers.keys():
-        raise RegistrationError("A handler factory has no message registration")
+        raise RegistrationError("A handler factory has no command or query registration")
     for handler in handlers:
         provider.provide(factories.get(handler, handler), provides=handler, scope=scope)

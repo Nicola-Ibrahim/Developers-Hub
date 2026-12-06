@@ -13,10 +13,10 @@ from api.app import create_app
 from api.settings.config import APISettings
 from backend import BackendContainer
 from backend_settings import BackendSettings
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.infra.persistence.models.user import InternalUserRow
-from shared.authorization.dispatch import operation_id
+from shared.authorization.dispatch import authorization_action_for
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision
 from shared.db.settings import DatabaseSettings
@@ -209,8 +209,8 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
             catalog = client.get(f"/api/v1/projects/{project_id}/catalog")
             assert profile.status_code == catalog.status_code == expected
             assert [request.action for request in calls] == [
-                operation_id(UpdateProfileCommand),
-                operation_id(ListCatalog),
+                authorization_action_for(UpdateProfileCommand),
+                authorization_action_for(ListCatalogQuery),
             ]
             assert all(request.subject_id == user_id for request in calls)
     finally:

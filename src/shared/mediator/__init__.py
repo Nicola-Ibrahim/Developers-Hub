@@ -1,6 +1,6 @@
-"""Public application message and dispatch types."""
+"""Public command, query, and dispatch types."""
 
-from shared.mediator.errors import RegistrationError, UnsupportedMessage
+from shared.mediator.errors import RegistrationError, UnsupportedCommandOrQuery
 from shared.mediator.inspector import HandlerInspector
 from shared.mediator.mediator import Mediator
 from shared.mediator.messages import Command, CommandHandler, Query, QueryHandler
@@ -15,5 +15,5 @@ __all__ = [
     "Query",
     "QueryHandler",
     "RegistrationError",
-    "UnsupportedMessage",
+    "UnsupportedCommandOrQuery",
 ]

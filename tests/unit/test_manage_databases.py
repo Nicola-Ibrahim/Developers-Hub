@@ -14,7 +14,7 @@ from hub.application.resource_management.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
 from hub.application.resource_management.read_connection.query import (
-    GetDatabaseConnection,
+    GetDatabaseConnectionQuery,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resource_management.lease import ResourceLease
@@ -35,7 +35,7 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
     with pytest.raises(PlatformRequestError) as error:
         asyncio.run(
             GetDatabaseConnectionQueryHandler(Repository(), None).execute(
-                GetDatabaseConnection(
+                GetDatabaseConnectionQuery(
                     actor_id=user_id, project_id=project_id, resource_id=resource_id
                 )
             )
@@ -94,7 +94,9 @@ def test_connection_encodes_credential_components_without_exposing_repr():
 
     result = asyncio.run(
         GetDatabaseConnectionQueryHandler(Repository(), Cipher()).execute(
-            GetDatabaseConnection(actor_id=user_id, project_id=project_id, resource_id=resource_id)
+            GetDatabaseConnectionQuery(
+                actor_id=user_id, project_id=project_id, resource_id=resource_id
+            )
         )
     )
     assert result.connection_string == ("postgresql://user%40name:pass%3Aword@[::1]:5432/db%2Fname")

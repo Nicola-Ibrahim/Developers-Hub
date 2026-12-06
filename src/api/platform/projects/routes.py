@@ -11,9 +11,9 @@ from api.core.errors import error_responses, raise_application_error
 from api.platform.projects.memberships import router as memberships_router
 from api.platform.projects.schemas import ProjectUpdateBody, ProjectView
 from hub.application.interfaces.module import PlatformModule
-from hub.application.projects.get_project.query import GetProject
-from hub.application.projects.list_projects.query import ListProjects
-from hub.application.projects.update_project.command import UpdateProject
+from hub.application.projects.get_project.query import GetProjectQuery
+from hub.application.projects.list_projects.query import ListProjectsQuery
+from hub.application.projects.update_project.command import UpdateProjectCommand
 
 router = APIRouter()
 
@@ -31,7 +31,8 @@ async def update_project(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> ProjectView:
-    result = await module.execute(UpdateProject(project_id=project_id, name=body.name))
+    command = UpdateProjectCommand(project_id=project_id, name=body.name)
+    result = await module.execute(command)
     return result.on_match(
         lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
     )
@@ -49,7 +50,8 @@ async def project(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> ProjectView:
-    result = await module.query(GetProject(project_id=project_id))
+    query = GetProjectQuery(project_id=project_id)
+    result = await module.query(query)
     return result.on_match(
         lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
     )
@@ -66,7 +68,8 @@ async def projects(
     _credentials: Credentials,
     module: FromDishka[PlatformModule],
 ) -> list[ProjectView]:
-    result = await module.query(ListProjects())
+    query = ListProjectsQuery()
+    result = await module.query(query)
     return result.on_match(
         lambda rows: [ProjectView.model_validate(asdict(row)) for row in rows],
         raise_application_error,

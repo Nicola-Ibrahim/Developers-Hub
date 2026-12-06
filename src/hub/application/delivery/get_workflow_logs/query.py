@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from shared.mediator import Query
 
 
-class GetWorkflowLogs(BaseModel, Query[tuple[tuple[str, str], ...]]):
+class GetWorkflowLogsQuery(BaseModel, Query[tuple[tuple[str, str], ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflow_runs.logs.get"
     actor_id: UUID | None = None

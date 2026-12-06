@@ -10,8 +10,10 @@ from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.projects.schemas import MembershipBody, ProjectMemberView
 from hub.application.interfaces.module import PlatformModule
-from hub.application.projects.list_project_members.query import ListProjectMembers
-from hub.application.projects.manage_project_membership.command import ManageProjectMembership
+from hub.application.projects.list_project_members.query import ListProjectMembersQuery
+from hub.application.projects.manage_project_membership.command import (
+    ManageProjectMembershipCommand,
+)
 
 router = APIRouter()
 
@@ -30,7 +32,8 @@ async def list_project_members(
     module: FromDishka[PlatformModule],
 ) -> list[ProjectMemberView]:
     response.headers["Cache-Control"] = "no-store"
-    result = await module.query(ListProjectMembers(project_id=project_id))
+    query = ListProjectMembersQuery(project_id=project_id)
+    result = await module.query(query)
     members = result.on_match(lambda value: value, raise_application_error)
     return [
         ProjectMemberView(user_id=user_id, user_name=name, role=role, active=active)
@@ -52,14 +55,13 @@ async def set_project_member(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        ManageProjectMembership(
-            project_id=project_id,
-            user_id=user_id,
-            role=body.role,
-            now=datetime.now(UTC),
-        )
+    command = ManageProjectMembershipCommand(
+        project_id=project_id,
+        user_id=user_id,
+        role=body.role,
+        now=datetime.now(UTC),
     )
+    result = await module.execute(command)
     result.on_match(lambda value: value, raise_application_error)
     return Response(status_code=204)
 
@@ -77,13 +79,12 @@ async def remove_project_member(
     _credentials: ProjectCredentials,
     module: FromDishka[PlatformModule],
 ) -> Response:
-    result = await module.execute(
-        ManageProjectMembership(
-            project_id=project_id,
-            user_id=user_id,
-            role=None,
-            now=datetime.now(UTC),
-        )
+    command = ManageProjectMembershipCommand(
+        project_id=project_id,
+        user_id=user_id,
+        role=None,
+        now=datetime.now(UTC),
     )
+    result = await module.execute(command)
     result.on_match(lambda value: value, raise_application_error)
     return Response(status_code=204)

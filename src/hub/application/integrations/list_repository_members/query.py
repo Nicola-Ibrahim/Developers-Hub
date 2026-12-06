@@ -7,7 +7,7 @@ from hub.application.interfaces.integrations import RepositoryMember
 from shared.mediator import Query
 
 
-class ListRepositoryMembers(BaseModel, Query[tuple[RepositoryMember, ...]]):
+class ListRepositoryMembersQuery(BaseModel, Query[tuple[RepositoryMember, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.repository_access.list"
 

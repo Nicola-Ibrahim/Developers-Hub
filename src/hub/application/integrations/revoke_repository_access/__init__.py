@@ -1,1 +1,1 @@
-"""RevokeRepositoryAccess use case."""
+"""RevokeRepositoryAccessCommand use case."""

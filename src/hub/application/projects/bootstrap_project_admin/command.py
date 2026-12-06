@@ -4,10 +4,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.domain.projects.project_membership import ProjectMembership
 from shared.mediator import Command
 
 
-class BootstrapProjectAdmin(BaseModel, Command[None]):
+class BootstrapProjectAdminCommand(BaseModel, Command[ProjectMembership]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "projects.admin.bootstrap"
 

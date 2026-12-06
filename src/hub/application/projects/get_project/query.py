@@ -7,7 +7,7 @@ from hub.application.projects.result import ProjectDetails
 from shared.mediator import Query
 
 
-class GetProject(BaseModel, Query[ProjectDetails]):
+class GetProjectQuery(BaseModel, Query[ProjectDetails]):
     authorization_action: ClassVar[str] = "projects.get"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

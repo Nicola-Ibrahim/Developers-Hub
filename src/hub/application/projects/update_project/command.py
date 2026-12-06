@@ -7,7 +7,7 @@ from hub.application.projects.result import ProjectDetails
 from shared.mediator import Command
 
 
-class UpdateProject(BaseModel, Command[ProjectDetails]):
+class UpdateProjectCommand(BaseModel, Command[ProjectDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "projects.update"
     actor_id: UUID | None = None

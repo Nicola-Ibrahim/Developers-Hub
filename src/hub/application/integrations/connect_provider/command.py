@@ -8,7 +8,7 @@ from hub.application.interfaces.integrations import ConnectorDetails
 from shared.mediator import Command
 
 
-class ConnectProvider(BaseModel, Command[ConnectorDetails]):
+class ConnectProviderCommand(BaseModel, Command[ConnectorDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.provider.connect"
 

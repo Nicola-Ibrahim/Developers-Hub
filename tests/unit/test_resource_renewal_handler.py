@@ -5,11 +5,11 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.resource_management.delete_database.command import DeleteDatabase
+from hub.application.resource_management.delete_database.command import DeleteDatabaseCommand
 from hub.application.resource_management.delete_database.handler import (
     DeleteTemporaryDatabaseHandler,
 )
-from hub.application.resource_management.renew_lease.command import RenewDatabase
+from hub.application.resource_management.renew_lease.command import RenewDatabaseCommand
 from hub.application.resource_management.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
@@ -44,7 +44,7 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now + timedelta(minutes=5)
     repository.save_renewal.return_value = "saved-snapshot"
-    command = RenewDatabase(
+    command = RenewDatabaseCommand(
         actor_id=user_id,
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
@@ -73,7 +73,7 @@ def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
     repository = AsyncMock()
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now
-    command = RenewDatabase(
+    command = RenewDatabaseCommand(
         actor_id=uuid4(),
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
@@ -97,7 +97,7 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     repository.save_deletion.return_value = AcceptedResourceRequest(
         lifecycle.resource.id, operation_id
     )
-    command = DeleteDatabase(
+    command = DeleteDatabaseCommand(
         actor_id=actor_id,
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,

@@ -1,1 +1,1 @@
-"""ListConnectors use case."""
+"""ListConnectorsQuery use case."""

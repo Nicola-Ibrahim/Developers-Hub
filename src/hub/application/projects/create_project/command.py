@@ -6,7 +6,7 @@ from hub.application.projects.result import ProjectDetails
 from shared.mediator import Command
 
 
-class CreateProject(BaseModel, Command[ProjectDetails]):
+class CreateProjectCommand(BaseModel, Command[ProjectDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "projects.create"
 

@@ -7,7 +7,7 @@ from hub.application.interfaces.delivery import WorkflowRunDetails
 from shared.mediator import Query
 
 
-class GetWorkflowRun(BaseModel, Query[WorkflowRunDetails]):
+class GetWorkflowRunQuery(BaseModel, Query[WorkflowRunDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflow_runs.get"
     actor_id: UUID | None = None

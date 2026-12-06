@@ -111,22 +111,16 @@ def test_authenticate_api_token_rejects_invalid_repository_snapshot(changes):
 def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
     token_id = uuid4()
     missing = FakeRepository(token=None)
-    assert (
-        asyncio.run(
-            RevokeApiTokenHandler(missing).execute(RevokeApiTokenCommand(token_id=token_id))
-        )
-        is False
-    )
+    assert not asyncio.run(
+        RevokeApiTokenHandler(missing).execute(RevokeApiTokenCommand(token_id=token_id))
+    ).revoked
     assert [call[0] for call in missing.calls] == ["find_api_token"]
 
     existing = ApiTokenStatus(token_id, uuid4(), uuid4(), None)
     repository = FakeRepository(token=existing)
-    assert (
-        asyncio.run(
-            RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
-        )
-        is True
-    )
+    assert asyncio.run(
+        RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
+    ).revoked
     assert [call[0] for call in repository.calls] == [
         "find_api_token",
         "revoke_api_token",
@@ -136,10 +130,7 @@ def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
 
     repository.calls.clear()
     repository.token = ApiTokenStatus(token_id, existing.user_id, existing.project_id, NOW)
-    assert (
-        asyncio.run(
-            RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
-        )
-        is True
-    )
+    assert asyncio.run(
+        RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
+    ).revoked
     assert [call[0] for call in repository.calls] == ["find_api_token"]

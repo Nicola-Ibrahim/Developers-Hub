@@ -1,1 +1,1 @@
-"""GrantRepositoryAccess use case."""
+"""GrantRepositoryAccessCommand use case."""

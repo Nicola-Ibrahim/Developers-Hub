@@ -45,12 +45,11 @@ async def browser_me(
     response: Response,
     module: FromDishka[IdentityModule],
 ) -> BrowserIdentityResponse:
-    result = await module.query(
-        AuthenticateSessionQuery(
-            session_token=require_cookie_session(credentials),
-            project_id=credentials.project_id,
-        )
+    query = AuthenticateSessionQuery(
+        session_token=require_cookie_session(credentials),
+        project_id=credentials.project_id,
     )
+    result = await module.query(query)
 
     view = result.on_match(
         lambda principal: BrowserIdentityResponse(principal=_principal_identity(principal)),

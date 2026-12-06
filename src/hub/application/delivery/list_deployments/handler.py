@@ -1,11 +1,11 @@
-from hub.application.delivery.list_deployments.query import ListDeployments
+from hub.application.delivery.list_deployments.query import ListDeploymentsQuery
 from hub.application.delivery.provider import connector_for, deployment
 from hub.application.interfaces.delivery import DeploymentDetails
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from shared.mediator import QueryHandler
 
 
-class ListDeploymentsHandler(QueryHandler[ListDeployments]):
+class ListDeploymentsHandler(QueryHandler[ListDeploymentsQuery]):
     def __init__(
         self,
         integrations: IntegrationRepository,
@@ -13,7 +13,7 @@ class ListDeploymentsHandler(QueryHandler[ListDeployments]):
     ) -> None:
         self.integrations, self.github = integrations, github
 
-    async def execute(self, query: ListDeployments) -> tuple[DeploymentDetails, ...]:
+    async def execute(self, query: ListDeploymentsQuery) -> tuple[DeploymentDetails, ...]:
         assert query.project_id is not None
         assert query.actor_id is not None
         slug, credential = await connector_for(

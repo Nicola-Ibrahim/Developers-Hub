@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.delivery.trigger_workflow.result import WorkflowTriggered
 from shared.mediator import Command
 
 
-class TriggerWorkflow(BaseModel, Command[None]):
+class TriggerWorkflowCommand(BaseModel, Command[WorkflowTriggered]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflows.trigger"
     actor_id: UUID | None = None

@@ -1,1 +1,1 @@
-"""DisconnectRepository use case."""
+"""DisconnectRepositoryCommand use case."""

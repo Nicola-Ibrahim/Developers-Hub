@@ -23,7 +23,7 @@ class DatabaseRequest:
     ttl_seconds: int
 
 
-class RequestTemporaryDatabase(BaseModel, Command[AcceptedDatabaseRequest]):
+class RequestTemporaryDatabaseCommand(BaseModel, Command[AcceptedDatabaseRequest]):
     authorization_action: ClassVar[str] = "resources.database.request"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

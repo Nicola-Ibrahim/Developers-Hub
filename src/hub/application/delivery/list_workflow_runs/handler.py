@@ -1,15 +1,15 @@
-from hub.application.delivery.list_workflow_runs.query import ListWorkflowRuns
+from hub.application.delivery.list_workflow_runs.query import ListWorkflowRunsQuery
 from hub.application.delivery.provider import connector_for, workflow_run
 from hub.application.interfaces.delivery import WorkflowRunDetails
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from shared.mediator import QueryHandler
 
 
-class ListWorkflowRunsHandler(QueryHandler[ListWorkflowRuns]):
+class ListWorkflowRunsHandler(QueryHandler[ListWorkflowRunsQuery]):
     def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
         self.integrations, self.github = integrations, github
 
-    async def execute(self, query: ListWorkflowRuns) -> tuple[WorkflowRunDetails, ...]:
+    async def execute(self, query: ListWorkflowRunsQuery) -> tuple[WorkflowRunDetails, ...]:
         assert query.project_id is not None
         assert query.actor_id is not None
         slug, credential = await connector_for(

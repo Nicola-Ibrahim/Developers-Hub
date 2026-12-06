@@ -1,1 +1,1 @@
-"""ConnectRepository use case."""
+"""ConnectRepositoryCommand use case."""

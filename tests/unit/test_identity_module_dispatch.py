@@ -54,7 +54,7 @@ from shared.authorization.interfaces import (
 )
 from shared.authorization.models import AuthorizationDecision
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.mediator import HandlerRegistry, RegistrationError, UnsupportedMessage
+from shared.mediator import HandlerRegistry, RegistrationError, UnsupportedCommandOrQuery
 
 
 def test_identity_messages_have_explicit_complete_registrations() -> None:
@@ -99,8 +99,8 @@ def test_identity_registry_rejects_incomplete_or_ambiguous_bindings() -> None:
             commands=[(LoginCommand, LoginHandler)] * 2,
             queries=[],
         )
-    with pytest.raises(RegistrationError, match="required message"):
-        HandlerRegistry(commands=[], queries=[]).require_messages([LoginCommand])
+    with pytest.raises(RegistrationError, match="required command or query"):
+        HandlerRegistry(commands=[], queries=[]).require_commands_and_queries([LoginCommand])
 
 
 def test_identity_dispatch_resolves_only_selected_handler() -> None:
@@ -157,7 +157,7 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
         result = await dispatcher.execute(command)
         assert result.is_ok and result.value == "alice"
         assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
-        with pytest.raises(UnsupportedMessage, match="Unsupported query"):
+        with pytest.raises(UnsupportedCommandOrQuery, match="Unsupported query"):
             await dispatcher.query(UnknownQuery())
         assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
 

@@ -22,7 +22,7 @@ from backend import BackendContainer
 from backend_settings import BackendSettings
 from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.create_project.command import (
-    CreateProject,
+    CreateProjectCommand,
 )
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
@@ -92,9 +92,9 @@ def client_for(sync_engine, config=None):
         asyncio.run(database.dispose())
 
 
-async def dispatch_browser(dispatch, credentials, session, message):
+async def dispatch_browser(dispatch, credentials, session, command_or_query):
     credentials.identity = session
-    result = await dispatch(message)
+    result = await dispatch(command_or_query)
     if result.is_fail:
         raise result.failure.error
     return result.value
@@ -131,7 +131,7 @@ async def create_project_with_container(database: AsyncEngine, config, project):
         async with container() as scope:
             module = await scope.get(PlatformModule)
             result = await module.execute(
-                CreateProject(
+                CreateProjectCommand(
                     name=project,
                     owning_team="test-team",
                     environments=("dev",),

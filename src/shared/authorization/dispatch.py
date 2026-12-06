@@ -7,27 +7,29 @@ from shared.authorization.interfaces import AuthorizationDecisionPort, Authoriza
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
 
 
-def operation_id(message: object) -> str:
-    message_type = message if isinstance(message, type) else type(message)
-    configured = getattr(message_type, "authorization_action", None)
+def authorization_action_for(command_or_query: object) -> str:
+    request_type = (
+        command_or_query if isinstance(command_or_query, type) else type(command_or_query)
+    )
+    configured = getattr(request_type, "authorization_action", None)
     if isinstance(configured, str) and configured:
         return configured
     actions = {
-        "GetProject": "projects.get",
-        "ListProjects": "projects.list",
-        "ListProjectMembers": "projects.members.list",
-        "ManageProjectMembership": "projects.members.manage",
-        "UpdateProject": "projects.update",
-        "CreateProject": "projects.create",
-        "ListCatalog": "resources.catalog.list",
-        "ListResources": "resources.list",
-        "GetResource": "resources.get",
-        "GetOperation": "resources.operations.get",
-        "ListResourceActivity": "resources.activity.list",
-        "GetDatabaseConnection": "resources.database.connection.get",
-        "RequestTemporaryDatabase": "resources.database.request",
-        "DeleteDatabase": "resources.database.delete",
-        "RenewDatabase": "resources.lease.renew",
+        "GetProjectQuery": "projects.get",
+        "ListProjectsQuery": "projects.list",
+        "ListProjectMembersQuery": "projects.members.list",
+        "ManageProjectMembershipCommand": "projects.members.manage",
+        "UpdateProjectCommand": "projects.update",
+        "CreateProjectCommand": "projects.create",
+        "ListCatalogQuery": "resources.catalog.list",
+        "ListResourcesQuery": "resources.list",
+        "GetResourceQuery": "resources.get",
+        "GetOperationQuery": "resources.operations.get",
+        "ListResourceActivityQuery": "resources.activity.list",
+        "GetDatabaseConnectionQuery": "resources.database.connection.get",
+        "RequestTemporaryDatabaseCommand": "resources.database.request",
+        "DeleteDatabaseCommand": "resources.database.delete",
+        "RenewDatabaseCommand": "resources.lease.renew",
         "ListSessionsQuery": "identity.sessions.list",
         "ProfileQuery": "identity.profile.get",
         "SecurityHistoryQuery": "identity.security_history.list",
@@ -44,20 +46,22 @@ def operation_id(message: object) -> str:
         "SelectActiveProjectCommand": "identity.projects.select_active",
     }
     try:
-        return actions[message_type.__name__]
+        return actions[request_type.__name__]
     except KeyError:
         raise ValueError(
-            f"No stable authorization action is configured for {message_type.__name__}"
+            f"No stable authorization action is configured for {request_type.__name__}"
         ) from None
 
 
 async def require_authorized(
     authorizer: AuthorizationDecisionPort,
-    message: object,
+    command_or_query: object,
     facts: AuthorizationRequest,
     denied: Exception | Callable[[str | None], Exception],
 ) -> None:
-    decision = await authorizer.evaluate(replace(facts, action=operation_id(message)))
+    decision = await authorizer.evaluate(
+        replace(facts, action=authorization_action_for(command_or_query))
+    )
     if not isinstance(decision, AuthorizationDecision) or type(decision.allowed) is not bool:
         raise AuthorizationUnavailable("Invalid authorization decision")
     if not decision.allowed:

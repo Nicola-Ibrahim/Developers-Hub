@@ -1,6 +1,6 @@
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.projects.bootstrap_project_admin.command import (
-    BootstrapProjectAdmin,
+    BootstrapProjectAdminCommand,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
@@ -10,11 +10,11 @@ from hub.domain.projects.project_role import ProjectRole
 from shared.mediator import CommandHandler
 
 
-class BootstrapProjectAdminHandler(CommandHandler[BootstrapProjectAdmin]):
+class BootstrapProjectAdminHandler(CommandHandler[BootstrapProjectAdminCommand]):
     def __init__(self, repository: ProjectMembershipRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: BootstrapProjectAdmin) -> None:
+    async def execute(self, command: BootstrapProjectAdminCommand) -> ProjectMembership:
         assert command.project_id is not None
         active, _current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id, project_id=command.project_id
@@ -34,3 +34,4 @@ class BootstrapProjectAdminHandler(CommandHandler[BootstrapProjectAdmin]):
             now=command.now,
             activity_action="first_project_admin_bootstrapped",
         )
+        return membership

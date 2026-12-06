@@ -1,6 +1,6 @@
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resource_management.delete_database.command import (
-    DeleteDatabase,
+    DeleteDatabaseCommand,
 )
 from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
@@ -10,11 +10,11 @@ from hub.domain.errors import DomainError
 from shared.mediator import CommandHandler
 
 
-class DeleteTemporaryDatabaseHandler(CommandHandler[DeleteDatabase]):
+class DeleteTemporaryDatabaseHandler(CommandHandler[DeleteDatabaseCommand]):
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: DeleteDatabase) -> AcceptedDatabaseRequest:
+    async def execute(self, command: DeleteDatabaseCommand) -> AcceptedDatabaseRequest:
         assert command.project_id is not None
         assert command.actor_id is not None
         lifecycle = await self.repository.load_lifecycle_for_update(

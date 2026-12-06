@@ -20,7 +20,7 @@ from hub.application.resource_management.catalog.catalog import (
 from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ListCatalog
+from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.api_tokens.authenticate_api_token.handler import (
     AuthenticateApiTokenHandler,
 )
@@ -336,19 +336,19 @@ def test_http_transport_works_with_fake_application_ports():
             return "ready"
 
     class FakeIdentityQuery:
-        async def query(self, message):
-            assert isinstance(message, AuthenticateApiTokenQuery)
+        async def query(self, query):
+            assert isinstance(query, AuthenticateApiTokenQuery)
             return Result.ok(
                 await AuthenticateApiTokenHandler(Reader(), Hasher()).execute(
-                    AuthenticateApiTokenQuery(token=message.token)
+                    AuthenticateApiTokenQuery(token=query.token)
                 )
             )
 
     class FakePlatformModule:
-        async def query(self, message):
-            assert isinstance(message, ListCatalog)
+        async def query(self, query):
+            assert isinstance(query, ListCatalogQuery)
             return Result.ok(
-                await ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(message)
+                await ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(query)
             )
 
     class FakeCapabilities(Provider):

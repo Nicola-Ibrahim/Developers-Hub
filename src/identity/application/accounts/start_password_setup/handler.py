@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from identity.application.accounts.start_password_setup.command import StartPasswordSetupCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
+from identity.application.shared.results import PasswordSetupStarted
 from identity.domain.interfaces.user_repository import UserRepository
 
 
@@ -16,7 +17,7 @@ class StartPasswordSetupHandler:
         self.generator = generator
         self.hasher = hasher
 
-    async def execute(self, command: StartPasswordSetupCommand) -> str:
+    async def execute(self, command: StartPasswordSetupCommand) -> PasswordSetupStarted:
         secret, now = self.generator.generate(), datetime.now(UTC)
 
         await self.users.issue_password_setup(
@@ -26,4 +27,4 @@ class StartPasswordSetupHandler:
             actor_id=command.actor_id,
             now=now,
         )
-        return secret
+        return PasswordSetupStarted(command.user_id, secret)

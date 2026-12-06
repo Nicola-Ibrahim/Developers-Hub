@@ -20,7 +20,7 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
 from hub.application.resource_management.get_operation.query import (
-    GetOperation,
+    GetOperationQuery,
 )
 
 router = APIRouter()
@@ -40,8 +40,8 @@ _TERMINAL_OPERATION_STATUSES = {"succeeded", "failed", "cancelled"}
 async def operation(
     operation_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> OperationView:
-    message = GetOperation(operation_id=operation_id)
-    result = await module.query(message)
+    query = GetOperationQuery(operation_id=operation_id)
+    result = await module.query(query)
     return result.on_match(
         lambda value: OperationView.model_validate(asdict(value)), raise_application_error
     )

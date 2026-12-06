@@ -68,9 +68,8 @@ async def authenticated_identity(
     module: FromDishka[IdentityModule],
     credentials: Annotated[BrowserCredentials, Depends(browser_request_identity)],
 ) -> SessionPrincipal:
-    result = await module.query(
-        AuthenticateSessionQuery(
-            session_token=require_cookie_session(credentials), project_id=credentials.project_id
-        )
+    query = AuthenticateSessionQuery(
+        session_token=require_cookie_session(credentials), project_id=credentials.project_id
     )
+    result = await module.query(query)
     return result.on_match(lambda value: value, raise_application_error)

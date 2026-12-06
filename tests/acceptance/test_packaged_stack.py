@@ -247,12 +247,12 @@ from pathlib import Path
 from backend import BackendContainer
 from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.bootstrap_project_admin.command import (
-    BootstrapProjectAdmin,
+    BootstrapProjectAdminCommand,
 )
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
 from hub.application.projects.create_project.command import (
-    CreateProject,
+    CreateProjectCommand,
 )
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
@@ -264,7 +264,7 @@ async def seed():
         async with container() as request_scope:
             module = await request_scope.get(PlatformModule)
             result = await module.execute(
-                CreateProject(
+                CreateProjectCommand(
                     name="demo", owning_team="platform",
                 )
             )
@@ -277,7 +277,7 @@ async def seed():
                 CreateUserCommand(user_name="demo", password=password)
             )
             bootstrap = await module.execute(
-                BootstrapProjectAdmin(
+                BootstrapProjectAdminCommand(
                     user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
                 )
             )

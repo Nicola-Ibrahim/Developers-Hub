@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
+from identity.application.shared.results import PersonalTokenIssued
 from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenAuditEvent, PersonalApiToken
@@ -23,7 +24,7 @@ class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
         self.hasher, self.generator = hasher, generator
         self.allowed_scopes = allowed_scopes
 
-    async def execute(self, command: CreatePersonalTokenCommand) -> tuple[PersonalApiToken, str]:
+    async def execute(self, command: CreatePersonalTokenCommand) -> PersonalTokenIssued:
         project_id = command.project_id
         if project_id is None:
             raise IdentityValidationError("Select a project before creating a token")
@@ -47,6 +48,7 @@ class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
         await self.tokens.record_token_audit(
             ApiTokenAuditEvent(command.actor_id, project_id, "token_issued", "succeeded", token_id)
         )
-        return PersonalApiToken(
+        token = PersonalApiToken(
             token_id, name, project_id, scopes, expires_at, None, created_at=now
-        ), secret
+        )
+        return PersonalTokenIssued(token, secret)

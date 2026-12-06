@@ -8,7 +8,7 @@ from hub.application.interfaces.resources import ResourceSnapshot
 from shared.mediator import Command
 
 
-class RenewDatabase(BaseModel, Command[ResourceSnapshot]):
+class RenewDatabaseCommand(BaseModel, Command[ResourceSnapshot]):
     authorization_action: ClassVar[str] = "resources.lease.renew"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

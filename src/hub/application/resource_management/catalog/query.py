@@ -7,7 +7,7 @@ from hub.application.shared.dto import CatalogResult
 from shared.mediator import Query
 
 
-class ListCatalog(BaseModel, Query[CatalogResult]):
+class ListCatalogQuery(BaseModel, Query[CatalogResult]):
     authorization_action: ClassVar[str] = "resources.catalog.list"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

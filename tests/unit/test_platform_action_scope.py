@@ -13,7 +13,7 @@ from backend import BackendContainer
 from backend_settings import BackendSettings
 from hub.application.interfaces.module import PlatformModule
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.resource_management.get_resource.query import GetResource
+from hub.application.resource_management.get_resource.query import GetResourceQuery
 from hub.application.resource_management.read_models import ResourceDetails
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import AuthorizationDecisionPort, RequestAuthenticator
@@ -187,7 +187,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
                 result = await host.query(
-                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                    GetResourceQuery(project_id=trusted_project, resource_id=uuid4())
                 )
                 assert result.is_ok
                 return result.value
@@ -233,10 +233,10 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
             async with container() as request_container:
                 host = await request_container.get(PlatformModule)
                 first = await host.query(
-                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                    GetResourceQuery(project_id=trusted_project, resource_id=uuid4())
                 )
                 second = await host.query(
-                    GetResource(project_id=trusted_project, resource_id=uuid4())
+                    GetResourceQuery(project_id=trusted_project, resource_id=uuid4())
                 )
                 assert first.is_ok
                 assert second.is_ok

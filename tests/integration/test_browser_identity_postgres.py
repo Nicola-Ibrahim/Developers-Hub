@@ -184,8 +184,8 @@ class IdentityFixture:
 
         return Action()
 
-    async def execute(self, message):
-        return await self.handlers[type(message)].execute(message)
+    async def execute(self, command_or_query):
+        return await self.handlers[type(command_or_query)].execute(command_or_query)
 
     async def set_membership(self, actor_id, user_id, project_id, role):
         async with self.sessions() as session, session.begin():
@@ -286,7 +286,7 @@ def test_password_change_during_login_verification_blocks_stale_session(postgres
                     )
                     await identity.execute(
                         CompletePasswordSetupCommand(
-                            secret=setup, new_password="a-different-valid-password"
+                            secret=setup.secret, new_password="a-different-valid-password"
                         )
                     )
             finally:
@@ -326,13 +326,14 @@ def test_browser_session_survives_service_restart_and_revokes_on_password_reset(
         )
         members = await first_service.list_project_members(user_id, project_id)
         assert len(members) == 1 and members[0][0] == user_id
-        added_id = await first_service.execute(
+        created = await first_service.execute(
             CreateUserCommand(
                 user_name=f"member-{uuid4()}",
                 password="a-different-safe-password",
                 actor_id=user_id,
             )
         )
+        added_id = created.user_id
         await first_service.set_membership(user_id, added_id, project_id, "developer")
         await first_service.execute(
             AuthenticateSessionQuery(session_token=login.session_token, project_id=project_id)
@@ -354,15 +355,23 @@ def test_browser_session_survives_service_restart_and_revokes_on_password_reset(
             await restarted.execute(AuthenticateSessionQuery(session_token=login.session_token))
 
         login = await perform_login(restarted, user_name, PASSWORD, project_id)
-        reset = await restarted.execute(
+        setup = await restarted.execute(
             StartPasswordSetupCommand(user_id=user_id, actor_id=user_id)
         )
-        assert await restarted.execute(
-            CompletePasswordSetupCommand(secret=reset, new_password="new-local-safe-password")
-        )
-        assert not await restarted.execute(
-            CompletePasswordSetupCommand(secret=reset, new_password="another-local-safe-password")
-        )
+        assert (
+            await restarted.execute(
+                CompletePasswordSetupCommand(
+                    secret=setup.secret, new_password="new-local-safe-password"
+                )
+            )
+        ).completed
+        assert not (
+            await restarted.execute(
+                CompletePasswordSetupCommand(
+                    secret=setup.secret, new_password="another-local-safe-password"
+                )
+            )
+        ).completed
         with pytest.raises(SessionAuthenticationRejected):
             await restarted.execute(AuthenticateSessionQuery(session_token=login.session_token))
         changed = await perform_login(restarted, user_name, "new-local-safe-password", project_id)
@@ -402,7 +411,7 @@ def test_concurrent_password_setup_issuers_leave_one_setup_active(postgres_engin
             await database.dispose()
 
     issued_secrets = asyncio.run(exercise())
-    digests = {service.digest(secret) for secret in issued_secrets}
+    digests = {service.digest(result.secret) for result in issued_secrets}
     with Session(postgres_engine) as session:
         setups = session.scalars(
             select(PasswordSetupRow).where(PasswordSetupRow.user_id == user_id)
@@ -429,9 +438,10 @@ def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(post
     database = async_engine_for(postgres_engine)
     sessions = async_sessionmaker(database, expire_on_commit=False)
     service = IdentityFixture(sessions, lambda: datetime.now(UTC))
-    old_secret = asyncio.run(
+    old_setup = asyncio.run(
         service.execute(StartPasswordSetupCommand(user_id=user_id, actor_id=user_id))
     )
+    old_secret = old_setup.secret
     with Session(postgres_engine) as session:
         original_hash = session.get(InternalUserRow, user_id).password_hash
     replacement_password = "concurrent-setup-replacement-password"
@@ -452,7 +462,8 @@ def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(post
         finally:
             await database.dispose()
 
-    consumed, new_secret = asyncio.run(exercise())
+    consumed, new_setup = asyncio.run(exercise())
+    new_secret = new_setup.secret
     with Session(postgres_engine) as session:
         setups = session.scalars(
             select(PasswordSetupRow).where(PasswordSetupRow.user_id == user_id)
@@ -471,11 +482,11 @@ def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(post
         assert old_setup.consumed_at is not None
         assert len(active) == 1
         assert active[0].digest == service.digest(new_secret)
-        if consumed:
+        if consumed.completed:
             assert user.password_hash != original_hash
         else:
             assert user.password_hash == original_hash
-        assert consume_audits == int(consumed)
+        assert consume_audits == int(consumed.completed)
 
 
 def test_password_setup_credential_stays_invalid_after_user_disable_and_reenable(postgres_engine):
@@ -497,16 +508,18 @@ def test_password_setup_credential_stays_invalid_after_user_disable_and_reenable
             await service.execute(
                 SetUserStatusCommand(actor_id=user_id, user_id=user_id, active=True)
             )
-            assert not await service.execute(
-                CompletePasswordSetupCommand(
-                    secret=secret, new_password="stale-setup-credential-password"
+            assert not (
+                await service.execute(
+                    CompletePasswordSetupCommand(
+                        secret=secret.secret, new_password="stale-setup-credential-password"
+                    )
                 )
-            )
+            ).completed
             return secret
         finally:
             await database.dispose()
 
-    secret = asyncio.run(exercise())
+    secret = asyncio.run(exercise()).secret
     with Session(postgres_engine) as session:
         setup = session.scalar(
             select(PasswordSetupRow).where(

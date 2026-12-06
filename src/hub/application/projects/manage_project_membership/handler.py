@@ -1,7 +1,8 @@
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.projects.manage_project_membership.command import (
-    ManageProjectMembership,
+    ManageProjectMembershipCommand,
 )
+from hub.application.projects.manage_project_membership.result import ProjectMembershipChanged
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
@@ -10,11 +11,11 @@ from hub.domain.projects.project_role import ProjectRole
 from shared.mediator import CommandHandler
 
 
-class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
+class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembershipCommand]):
     def __init__(self, repository: ProjectMembershipRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: ManageProjectMembership) -> None:
+    async def execute(self, command: ManageProjectMembershipCommand) -> ProjectMembershipChanged:
         assert command.project_id is not None
         assert command.actor_id is not None
         role = ProjectRole(command.role) if command.role is not None else None
@@ -51,3 +52,4 @@ class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembership]):
             project_id=command.project_id,
             now=command.now,
         )
+        return ProjectMembershipChanged(command.project_id, command.user_id, role)

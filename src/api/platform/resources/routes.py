@@ -31,26 +31,26 @@ from api.platform.resources.schemas import (
 )
 from hub.application.interfaces.module import PlatformModule
 from hub.application.resource_management.delete_database.command import (
-    DeleteDatabase,
+    DeleteDatabaseCommand,
 )
 from hub.application.resource_management.get_resource.query import (
-    GetResource,
+    GetResourceQuery,
 )
 from hub.application.resource_management.list_resources.query import (
-    ListResources,
+    ListResourcesQuery,
 )
 from hub.application.resource_management.read_activity.query import (
-    ListResourceActivity,
+    ListResourceActivityQuery,
 )
 from hub.application.resource_management.read_connection.query import (
-    GetDatabaseConnection,
+    GetDatabaseConnectionQuery,
 )
 from hub.application.resource_management.renew_lease.command import (
-    RenewDatabase,
+    RenewDatabaseCommand,
 )
 from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
-    RequestTemporaryDatabase,
+    RequestTemporaryDatabaseCommand,
 )
 
 router = APIRouter()
@@ -69,7 +69,7 @@ router = APIRouter()
 @inject
 async def request_database(
     project_id: UUID,
-    command: ResourceRequest,
+    body: ResourceRequest,
     request: Request,
     response: Response,
     _credentials: ProjectCredentials,
@@ -78,13 +78,13 @@ async def request_database(
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
 ) -> AcceptedWork:
-    message = RequestTemporaryDatabase(
+    command = RequestTemporaryDatabaseCommand(
         project_id=project_id,
-        request=DatabaseRequest(project_id=project_id, **command.model_dump()),
+        request=DatabaseRequest(project_id=project_id, **body.model_dump()),
         idempotency_key=idempotency_key,
         now=datetime.now(UTC),
     )
-    result = await module.execute(message)
+    result = await module.execute(command)
 
     operation = result.on_match(lambda value: value, raise_application_error)
     status_url = str(request.app.url_path_for("operation", operation_id=operation.operation_id))
@@ -119,13 +119,13 @@ async def resources(
     status: ResourceStatus | None = None,
 ) -> ResourcePage:
     after = decode_cursor(cursor, UUID)
-    message = ListResources(
+    query = ListResourcesQuery(
         project_id=project_id,
         after=after[0] if after else None,
         limit=limit,
         status=status.value if status is not None else None,
     )
-    result = await module.query(message)
+    result = await module.query(query)
     return result.on_match(
         lambda rows: ResourcePage(
             items=[ResourceView.model_validate(asdict(row)) for row in rows[:limit]],
@@ -145,8 +145,8 @@ async def resources(
 async def resource(
     resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> ResourceView:
-    message = GetResource(resource_id=resource_id)
-    result = await module.query(message)
+    query = GetResourceQuery(resource_id=resource_id)
+    result = await module.query(query)
     return result.on_match(
         lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
     )
@@ -161,16 +161,16 @@ async def resource(
 @inject
 async def renew(
     resource_id: UUID,
-    command: RenewRequest,
+    body: RenewRequest,
     _credentials: TargetCredentials,
     module: FromDishka[PlatformModule],
 ) -> ResourceView:
-    message = RenewDatabase(
+    command = RenewDatabaseCommand(
         resource_id=resource_id,
-        expected_revision=command.expected_revision,
-        expires_at=command.expires_at,
+        expected_revision=body.expected_revision,
+        expires_at=body.expires_at,
     )
-    result = await module.execute(message)
+    result = await module.execute(command)
     return result.on_match(
         lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
     )
@@ -194,8 +194,8 @@ async def delete_resource(
     _credentials: TargetCredentials,
     module: FromDishka[PlatformModule],
 ) -> AcceptedWork:
-    message = DeleteDatabase(resource_id=resource_id)
-    result = await module.execute(message)
+    command = DeleteDatabaseCommand(resource_id=resource_id)
+    result = await module.execute(command)
     accepted = result.on_match(
         lambda value: AcceptedWork(
             work_id=value.operation_id,
@@ -224,8 +224,8 @@ async def delete_resource(
 async def connection(
     resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
 ) -> ConnectionView:
-    message = GetDatabaseConnection(resource_id=resource_id)
-    result = await module.query(message)
+    query = GetDatabaseConnectionQuery(resource_id=resource_id)
+    result = await module.query(query)
     return result.on_match(
         lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
     )
@@ -250,7 +250,7 @@ async def activity(
 ) -> ActivityPage:
     if since is not None and until is not None and since > until:
         raise APIError(422, "invalid_time_range", "since must be at or before until")
-    message = ListResourceActivity(
+    query = ListResourceActivityQuery(
         project_id=project_id,
         limit=limit,
         after=decode_cursor(cursor, parse_cursor_timestamp, UUID),
@@ -258,7 +258,7 @@ async def activity(
         since=since,
         until=until,
     )
-    result = await module.query(message)
+    result = await module.query(query)
     return result.on_match(
         lambda rows: ActivityPage(
             items=[ActivityView.model_validate(asdict(row)) for row in rows[:limit]],
