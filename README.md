@@ -1,111 +1,182 @@
 # Developers-Hub
 
-Developers-Hub is a project-centric internal developer platform. It provides identity and access management, project and repository authorization, provider connectors, and durable infrastructure resources through a Python modular monolith.
+A project-centric internal developer platform (IDP) built as a DDD-inspired Python modular monolith. It centralizes project and repository access, software delivery monitoring, and temporary infrastructure provisioning.
 
-**Stack:** Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy · Dishka · Docker · Open Policy Agent
+**Stack:** Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy · Dishka · Redis · Taskiq · OPA · Docker · Terraform
 
 ## Capabilities
 
-- **Identity:** accounts, browser sessions, API tokens, project roles, and authorization.
-- **Projects:** project metadata, environments, administrator invariants, and project membership.
-- **Integrations:** project-owned GitHub connectors, multiple connected repositories, and per-repository editor/viewer access.
-- **Delivery:** workflow runs and deployment status are read from GitHub Actions and GitHub Deployments; CI/CD execution remains with the provider.
-- **Resource management:** temporary PostgreSQL resources, quotas, leases, operations, transactional outbox, and durable workers.
+| Area | Capabilities |
+| --- | --- |
+| Identity | Accounts, authentication, browser sessions and API tokens |
+| Projects | Project metadata, environments and membership |
+| Integrations | GitHub connectors, connected repositories and repository-level access |
+| Delivery | GitHub Actions workflows, runs, logs and deployment monitoring |
+| Resources | Temporary PostgreSQL provisioning, quotas, leases and durable operations |
 
 ## Architecture
 
-Identity and Platform are bounded contexts in one API application. The backend runtime assembles their modules and dependency containers. Separate workers execute durable resource provisioning operations.
+### System context — C4 Level 1
 
-![Developers-Hub system context](docs/c4/system-context.svg)
+```mermaid
+---
+config:
+  theme: dark
+---
+flowchart TB
+    User["Developer / Administrator"] -->|Uses| UI["Developer Dashboard"]
+    UI -->|REST API| Hub["Developers-Hub<br/>Internal Developer Platform"]
+    Hub -->|Repository and delivery API| GitHub["GitHub"]
+    Hub -->|Provision and manage resources| Docker["Docker Engine"]
+    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
+    class Hub boundary
+```
 
-[Editable system context](docs/c4/system-context.drawio) · [Container view](docs/c4/containers.svg) · [Editable container view](docs/c4/containers.drawio) · [Architecture details](docs/architecture.md) · [Diagram index](docs/README.md)
+The frontend is maintained separately. GitHub owns external CI/CD execution.
 
-The frontend is an external system that consumes the API. Its source and deployment are maintained outside this repository.
+### Container architecture — C4 Level 2
 
-## Run the Docker workspace
+```mermaid
+---
+config:
+  theme: dark
+---
+flowchart TB
+    UI["External Frontend"]
+    GitHub["GitHub API"]
+    Docker["Docker Engine"]
+    subgraph Platform["Developers-Hub"]
+        API["Control Plane API<br/>FastAPI"]
+        OPA["Policy Service<br/>OPA"]
+        DB[("PostgreSQL<br/>Control-plane state")]
+        Redis[("Redis<br/>Task broker")]
+        Worker["Taskiq Worker<br/>Relay, recovery and provisioning"]
+        Scheduler["Taskiq Scheduler"]
+        API -->|Evaluate policies| OPA
+        API -->|SQL| DB
+        Scheduler -->|Enqueue periodic tasks| Redis
+        Redis -->|Deliver tasks| Worker
+        Worker -->|Publish operation tasks| Redis
+        Worker -->|SQL| DB
+    end
+    UI -->|HTTP / JSON| API
+    API -->|REST| GitHub
+    Worker -->|Provider execution| Docker
+    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
+    class API,Worker,Scheduler boundary
+```
 
-Requires Docker Engine or Docker Desktop, Docker Compose v5.8.1, Bash, Python 3,
-and the Doppler CLI. Log in with `doppler login` and configure the project once
-with `doppler setup --config dev`. The developer CLI selects the `dev` config
-and disables Compose `.env` loading for every operation. Pydantic reads
-Doppler-injected process values directly. Optional integration credentials can
-be omitted or left empty to disable those integrations.
-Start the interactive developer menu from the repository root:
+The API contains the Identity and Hub bounded contexts. Workers and the scheduler run as separate processes.
+
+### Application architecture — Component view
+
+```mermaid
+---
+config:
+  theme: dark
+---
+flowchart TB
+    API["FastAPI Endpoints"]
+    subgraph Request["REQUEST Scope"]
+        IM["IdentityModule"]
+        HM["PlatformModule"]
+        Auth["RequestAuthenticator"]
+        HM --> Auth --> IM
+        subgraph Action["ACTION Scope — Per Operation"]
+            UOW["SqlAlchemyUnitOfWork"]
+            M["Mediator"]
+            H["Command / Query Handler"]
+            R["Repository Adapter"]
+            S["AsyncSession"]
+            M --> H --> R --> S
+            UOW -->|Transaction control| S
+        end
+        IM -->|Ordinary dispatch| M
+        HM -->|Authorized dispatch| M
+        IM --> UOW
+        HM --> UOW
+    end
+    Domain["Domain Model"]
+    OPA["Open Policy Agent"]
+    DB[("PostgreSQL")]
+    API --> IM
+    API --> HM
+    IM <-->|Policy decision| OPA
+    HM <-->|Policy decision| OPA
+    H -->|Invoke behavior when needed| Domain
+    S -->|SQL| DB
+    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
+    classDef transaction fill:#17342e,stroke:#4ade80,color:#f1f5f9
+    class IM,HM boundary
+    class UOW,S transaction
+```
+
+Modules control authorization, transactions and typed results. The ACTION boundary is instantiated separately for each operation; the modules do not permanently share a session. Multi-phase Identity workflows use specialized dispatch paths.
+
+[Architecture documentation](docs/README.md) · [Deployment](docs/infrastructure/deployment.md) · [CI/CD](docs/infrastructure/ci-cd.md)
+
+## Getting started
+
+Requires Docker Engine or Docker Desktop, Docker Compose v5.8.1, Bash, Python 3 and the Doppler CLI.
 
 ```sh
+doppler login
+doppler setup --config dev
 scripts/dev.sh
 ```
 
-The first interactive Docker or database action starts the Doppler login flow
-if the CLI has no authenticated token. Noninteractive commands stop and ask
-you to run `doppler login` explicitly.
+The developer CLI disables Compose `.env` loading and injects configuration through Doppler. Pydantic validates runtime settings.
 
-The home menu routes directly to **Docker management** or **Database
-management**. Docker management builds and starts the platform, reports
-service status, and follows logs. Database management opens a PostgreSQL shell
-inside the Compose database container and provides migration status, history,
-schema checks, a SQL preview, and a confirmation-protected upgrade.
-
-Direct commands remain available for repeatable terminal workflows:
-
-```sh
-scripts/dev.sh up
-scripts/db.sh psql
-scripts/db.sh history
-scripts/db.sh upgrade --yes
-```
-
-All application, database, and migration processes run in Docker. There is no
-host-native FastAPI or Alembic startup path. Build and start from the source
-checkout with:
+Start the complete stack directly if preferred:
 
 ```sh
 doppler run -- docker compose up -d --wait --build
 ```
 
-PostgreSQL and Redis data live in Compose-managed volumes. Alembic completes
-before the API starts. The API and OPA run without source or policy mounts. Use
-`scripts/dev.sh up --api-only` to run the API without the Taskiq worker and
-scheduler.
+| Command | Purpose |
+| --- | --- |
+| `scripts/dev.sh up` | Start the workspace |
+| `scripts/dev.sh up --api-only` | Start without worker and scheduler |
+| `scripts/dev.sh down` | Stop services; preserve data volumes |
+| `scripts/db.sh psql` | PostgreSQL shell |
+| `scripts/db.sh history` | Migration history |
+| `scripts/db.sh upgrade --yes` | Apply migrations |
 
-- API documentation at <http://127.0.0.1:8000/docs>
-- Readiness at <http://127.0.0.1:8000/health/ready>
+API documentation: <http://127.0.0.1:8000/docs> · Readiness: <http://127.0.0.1:8000/health/ready>
 
-Stop local services with `scripts/dev.sh down`. This preserves PostgreSQL and
-Redis data volumes.
+## Runtime and configuration
 
-## Services and configuration
+| Compose service | Responsibility |
+| --- | --- |
+| `api` | Control-plane HTTP API |
+| `opa` | Policy evaluation |
+| `postgres` | Durable control-plane state |
+| `redis` | Persistent task broker |
+| `task-worker` | Outbox relay, recovery and provider execution |
+| `task-scheduler` | Periodic task scheduling |
+| `migrate` | Alembic schema upgrades |
 
-FastAPI, the Taskiq worker, and the single Taskiq scheduler are separate Compose
-services that use the same backend image. The developer CLI starts the whole
-platform through Doppler. The API receives database, backend and HTTP settings; the
-worker receives the backend and broker settings needed for durable resource
-execution; the scheduler receives only shared broker settings. GitHub credentials
-are encrypted on their project connector and used for provider requests. The API and
-scheduler receive no Docker socket access. Redis persists its stream data on a
-named volume. Compose uses its default project network because these services
-need to communicate and no separate trust boundary is defined.
+The API, worker, scheduler and migration services use the same backend image. PostgreSQL and Redis use persistent volumes.
 
-Resource provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an
-installation ID and the resource encryption key. GitHub connector storage uses
-the optional `BACKEND_PROVIDER_CREDENTIAL_KEY` and key ID, supplied to the API
-only; connectors remain disabled until these are configured.
+Local provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID, resource encryption configuration and suitable Docker access. GitHub connectors require `BACKEND_PROVIDER_CREDENTIAL_KEY` and its key ID. Connector credentials are encrypted at rest. Restrict Docker daemon access to trusted operators: container environment variables may contain secrets.
 
-Pydantic settings validate process values supplied by Doppler. Compose forwards
-each setting only to the services that need it and contains no application
-values. Database credentials, backend settings,
-API settings, and Taskiq settings are provided explicitly; optional integration
-credentials can be empty. The backend image runs as UID/GID 10001. The single Compose file
-contains local build targets and is also published to OCI; OCI consumers use
-the pinned image digests with `--no-build`. The published stack has no source
-bind mounts or Docker socket access. Docker-backed provider effects require
-host-specific configuration supplied by the operator.
+## Published stack
 
-Doppler credentials are passed as container environment variables, so users
-with Docker daemon access can inspect them. Restrict Doppler and Docker access
-to trusted developers.
+Use an available release tag and authenticate to GHCR if needed. Supply `POSTGRES_PASSWORD`, `DATABASE_URL` and `BACKEND_TOKEN_PEPPER` through Doppler, keeping database credentials consistent.
 
-Run checks with:
+```sh
+version=v1.0.0
+project=devops-hub
+doppler run -- docker compose \
+  --project-name "$project" \
+  --project-directory "$PWD" \
+  -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" \
+  up --detach --wait --pull always --no-build --yes
+```
+
+The published OCI artifact uses immutable image digests and contains no Docker socket mounts. Provider execution requires operator-supplied host configuration. Stop an existing workspace or use a distinct project and port configuration to avoid conflicts.
+
+## Code quality
 
 ```sh
 uv run ruff check src migrations tests
@@ -114,75 +185,41 @@ uv run mypy src
 uv run pytest -q tests/unit
 ```
 
-Integration tests may require a disposable PostgreSQL database or Docker depending on the test. See [tests](tests/) and [CI](.github/workflows/ci.yml).
+Integration and acceptance tests may require PostgreSQL, OPA and Docker. See [tests](tests/) and [CI](.github/workflows/ci.yml).
 
-## Published stack
+## CI/CD
 
-After a version is released, consumers can start it from an empty directory
-with Docker Compose v5.8.1. Set `version` to an available release tag and
-authenticate to GHCR first if the packages are private. Doppler must provide
-`POSTGRES_PASSWORD`, `DATABASE_URL`,
-and `BACKEND_TOKEN_PEPPER`. Use the same username, password, and database in
-`DATABASE_URL` that you provide to PostgreSQL.
-
-```sh
-version=v1.0.0
-project=devops-hub
-doppler run -- docker compose --project-name "$project" \
-  --project-directory "$PWD" \
-  -f "oci://ghcr.io/nicola-ibrahim/developers-hub-stack:${version}" \
-  up --detach --wait --pull always --no-build --yes
+```mermaid
+---
+config:
+  theme: dark
+---
+flowchart LR
+    Tag["Authorized Tag"] --> CI["CI Validation"] --> Build["Multi-Arch Build"]
+    Build --> Scan["Security Scan"] --> Test["Artifact Validation"]
+    Test --> Promote["Promote Verified Artifacts"] --> GHCR[("GHCR")]
+    classDef success fill:#17342e,stroke:#4ade80,color:#f1f5f9
+    class Promote,GHCR success
 ```
 
-The versioned Compose OCI artifact references immutable image digests. Doppler
-injects values into Compose at runtime. Keep the same database credentials for
-the project volume. On a
-machine with an existing checkout stack, stop it first to free port 8000
-and choose a distinct project name for a separate database. Use the same
-Compose arguments with `down` to stop the stack and preserve its data.
-See [Docker's Compose OCI guide](https://docs.docker.com/compose/how-tos/oci-artifact/).
-GitHub Actions secrets are available only inside workflows that explicitly map
-them; they are not included in the OCI artifact. A consumer workflow must map
-its secrets to runtime variables when starting the stack.
+Releases require a reviewed semantic version tag, configured release authorization (`RELEASE_PUBLISH_ENABLED=true`) and protected release environment. Publishing is separate from deployment; AWS mirroring is disabled. See [release pipeline](docs/infrastructure/ci-cd.md).
 
-## Releases
-
-Application CI runs on branch pushes and pull requests. It checks backend
-code, database and Docker integration, authorization policies, local
-development commands, and a packaged Compose startup. Terraform and Ansible
-validation are outside this application workflow. A release uses a stable
-`vMAJOR.MINOR.PATCH` tag on a commit already reviewed and merged into
-protected `main`. Configure a repository tag ruleset to restrict creation,
-updates and deletion of release tags to authorized maintainers. Configure
-the `release` GitHub environment to allow release tags and require an
-independent reviewer. Set `RELEASE_PUBLISH_ENABLED=true` when these protections
-are in place.
-
-The tag workflow reuses CI validation against the tagged commit, builds each
-AMD64 and ARM64 API and OPA image once, and scans their immutable digests. It
-publishes a candidate Compose OCI artifact, starts it from an empty working
-directory without backend source using only registry content, then promotes
-the verified image digests and copies the exact tested Compose artifact to the
-release tag. Publishing is separate from deployment; AWS mirroring is currently
-disabled.
-
-## Repository map
+## Repository structure
 
 | Path | Responsibility |
 | --- | --- |
-| `src/api/` | FastAPI routes and transport schemas |
+| `src/api/` | HTTP endpoints and transport contracts |
 | `src/identity/` | Identity bounded context |
-| `src/hub/` | Platform bounded context, including provisioning and delivery adapters |
-| `src/shared/` | Cross-context technical primitives |
-| `src/backend.py` | Backend runtime lifecycle and dependency assembly |
-| `tests/` | Unit, integration, and acceptance coverage |
-| `migrations/` | Alembic migration history |
-| `infrastructure/` | Hosting and operations, local AWS Emulator, Terraform, OPA, Ansible, and monitoring |
-| `scripts/` | Local developer tooling |
-| `docs/` | Architecture documentation and diagrams |
-
-Platform workers use durable operation records and preserve resource identity through scoped ownership labels and reconciliation. Terraform state and production hosting configuration remain separate from local emulator state. The [infrastructure guide](infrastructure/README.md) documents operational boundaries.
+| `src/hub/` | Hub bounded context |
+| `src/shared/` | Shared technical primitives |
+| `migrations/` | Database migrations |
+| `tests/` | Unit, integration and acceptance tests |
+| `infrastructure/` | Hosting, policy and operational configuration |
+| `scripts/` | Developer tooling |
+| `docs/` | Architecture documentation |
 
 ## Status
 
-This repository is an actively evolving backend and platform engineering project. Local Docker provisioning is implemented. Production cloud provisioning and SSE progress streaming are not part of the current application behavior. Hosting Terraform describes an optional target and does not indicate a live production deployment.
+Local Docker provisioning and provider-backed GitHub delivery are implemented. Production cloud resource provisioning and SSE progress streaming are not implemented. AWS Terraform describes an optional hosting target, not a confirmed live environment.
+
+[Architecture documentation](docs/README.md) · [Infrastructure guide](infrastructure/README.md)
