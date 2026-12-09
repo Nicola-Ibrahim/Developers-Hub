@@ -3,6 +3,18 @@ package devops.identity
 default allow := false
 
 allow if {
+	input.subject.id == "00000000-0000-0000-0000-000000000000"
+	input.subject.role == "system"
+	input.resource.kind == "system"
+	input.action in {
+		"identity.users.create",
+		"identity.users.status.change",
+		"identity.password_setup.start",
+		"identity.tokens.revoke_system",
+	}
+}
+
+allow if {
 	is_string(input.subject.id)
 	input.subject.id != ""
 	input.subject.id == input.resource.owner_id

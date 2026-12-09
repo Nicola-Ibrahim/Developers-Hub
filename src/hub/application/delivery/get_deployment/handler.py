@@ -17,7 +17,7 @@ class GetDeploymentHandler(QueryHandler[GetDeploymentQuery]):
         assert query.project_id is not None
         assert query.actor_id is not None
         slug, credential = await connector_for(
-            self.integrations, query.actor_id, query.project_id, query.repository_id, write=False
+            self.integrations, query.project_id, query.repository_id
         )
         row = await self.github.get_deployment(credential.access_token, slug, query.deployment_id)
         return deployment(row, query.repository_id)

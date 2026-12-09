@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from hub.domain.errors import DomainError, InvalidProjectRole
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
+from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
@@ -90,6 +92,19 @@ def test_resource_renewal_is_revision_fenced_and_deletion_is_idempotent() -> Non
     deleting = lifecycle.request_deletion()
     assert deleting.resource.status is ResourceStatus.DELETING
     assert deleting.request_deletion() == deleting
+    assert not lifecycle.lease_expired(now)
+    assert lifecycle.requires_deletion(lifecycle.resource.lease.expires_at)
+    deleted = replace(
+        lifecycle,
+        resource=replace(
+            lifecycle.resource,
+            desired_state=DesiredState.DELETED,
+            status=ResourceStatus.DELETED,
+        ),
+    )
+    reopened = deleted.reopen_cleanup()
+    assert reopened.resource.status is ResourceStatus.DELETING
+    assert reopened.resource.generation == deleted.resource.generation + 1
 
 
 def test_resource_admission_rejects_capacity_overrun() -> None:
@@ -97,3 +112,20 @@ def test_resource_admission_rejects_capacity_overrun() -> None:
         Capacity(2, 500, 1024, 2048).require_available(
             Capacity(2, 1000, 2048, 4096), Capacity(1, 100, 256, 512)
         )
+
+
+def test_locked_resource_admission_checks_project_and_target_capacity() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    admission = ResourceAdmission(
+        uuid4(),
+        uuid4(),
+        "local",
+        Capacity(1, 250, 512, 1024),
+        Capacity(3, 2000, 2048, 4096),
+        Capacity(4, 1000, 2048, 4096),
+        Capacity(5, 2000, 4096, 8192),
+        now,
+    )
+    admission.require_available(Capacity(1, 250, 512, 1024))
+    with pytest.raises(DomainError, match="quota"):
+        admission.require_available(Capacity(1, 2000, 1, 1))

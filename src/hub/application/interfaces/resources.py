@@ -9,6 +9,7 @@ from hub.application.resource_management.read_models import (
     OperationDetails,
     ResourceDetails,
 )
+from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import AcceptedResourceRequest
@@ -154,12 +155,24 @@ class ResourceRepository(ABC):
     ) -> AcceptedResourceRequest | None: ...
 
     @abstractmethod
+    async def lock_admission(
+        self,
+        *,
+        project_id: UUID,
+        actor_id: UUID,
+        lifecycle: ResourceLifecycle,
+        key: IdempotencyKey,
+        request_hash: str,
+    ) -> ResourceAdmission | AcceptedResourceRequest: ...
+
+    @abstractmethod
     async def accept_database_request(
         self,
         *,
         project_id: UUID,
         actor_id: UUID,
         lifecycle: ResourceLifecycle,
+        admission: ResourceAdmission,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest: ...

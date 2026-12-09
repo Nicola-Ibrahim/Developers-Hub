@@ -9,9 +9,10 @@ from identity.domain.aggregates.user import User
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.user_name import UserName
+from shared.mediator import CommandHandler
 
 
-class CreateUserHandler:
+class CreateUserHandler(CommandHandler[CreateUserCommand]):
     def __init__(self, users: UserRepository, passwords: PasswordHasher) -> None:
         self.users = users
         self.passwords = passwords

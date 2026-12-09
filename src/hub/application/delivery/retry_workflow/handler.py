@@ -14,10 +14,8 @@ class RetryWorkflowHandler(CommandHandler[RetryWorkflowCommand]):
         assert command.actor_id is not None
         slug, credential = await connector_for(
             self.integrations,
-            command.actor_id,
             command.project_id,
             command.repository_id,
-            write=True,
         )
         await self.github.retry_workflow(credential.access_token, slug, command.run_id)
         return WorkflowRunRetried(command.repository_id, command.run_id)

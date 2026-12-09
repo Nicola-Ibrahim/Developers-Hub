@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from api.core.providers import APIProvider, APISettingsProvider
 from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
-from shared.backend.composition import make_backend_container
+from shared.backend.composition import make_api_container
 from shared.db.providers import ExternalDatabase
 from shared.db.settings import DatabaseSettings
 
@@ -63,7 +63,7 @@ class BackendContainer:
         context: dict[type[object], object] = {}
         if api_settings is not None:
             context[APISettings] = api_settings
-        return make_backend_container(
+        return make_api_container(
             self._backend_settings,
             self._database_settings,
             self._database,

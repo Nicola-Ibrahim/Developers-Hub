@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend_settings import BackendSettings
 from hub.infra.worker_provider import ResourceWorkerProvider
-from shared.backend.composition import make_backend_container
+from shared.backend.composition import make_worker_container
 from shared.db.providers import ExternalDatabase
 from shared.db.settings import DatabaseSettings
 
@@ -36,7 +36,7 @@ class WorkerBackendRuntime:
 
             settings = backend_settings or WorkerBackendSettings()  # type: ignore[call-arg]
             database_config = database_settings or DatabaseSettings()  # type: ignore[call-arg]
-            self.container = make_backend_container(
+            self.container = make_worker_container(
                 settings,
                 database_config,
                 ExternalDatabase(engine),
@@ -46,7 +46,6 @@ class WorkerBackendRuntime:
                     TaskiqRuntimeProvider(),
                 ),
                 overrides=overrides,
-                include_identity=False,
             )
             self._owns_container = True
         else:

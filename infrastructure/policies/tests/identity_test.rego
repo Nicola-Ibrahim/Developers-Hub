@@ -1,5 +1,29 @@
 package devops.identity
 
+test_trusted_system_operations_allowed if {
+	allow with input as {
+		"subject": {"id": "00000000-0000-0000-0000-000000000000", "role": "system"},
+		"action": "identity.users.create",
+		"resource": {"kind": "system"},
+	}
+}
+
+test_unlisted_system_operation_denied if {
+	not allow with input as {
+		"subject": {"id": "00000000-0000-0000-0000-000000000000", "role": "system"},
+		"action": "identity.profile.get",
+		"resource": {"kind": "system"},
+	}
+}
+
+test_fake_system_subject_denied if {
+	not allow with input as {
+		"subject": {"id": "user-a", "role": "system"},
+		"action": "identity.users.create",
+		"resource": {"kind": "system"},
+	}
+}
+
 test_profile_owner_allowed if {
 	allow with input as {
 		"subject": {"id": "user-a"},

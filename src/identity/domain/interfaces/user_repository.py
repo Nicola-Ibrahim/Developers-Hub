@@ -4,11 +4,13 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from uuid import UUID
 
+from identity.domain.aggregates.login_throttle import LoginThrottle
 from identity.domain.aggregates.user import User
 from identity.domain.records import (
     AccountCredentials,
     AccountProfile,
     AccountSessionDetails,
+    LoginAttemptState,
     SecurityActivity,
 )
 from identity.domain.value_objects.password import Password
@@ -50,16 +52,24 @@ class UserRepository(ABC):
     async def find_login_account(self, user_name: str) -> AccountCredentials | None: ...
 
     @abstractmethod
-    async def record_login_attempt(
+    async def load_login_attempt_state(
         self,
         *,
         user_name: str,
         username_digest: str,
-        expected_version: int | None,
-        accepted: bool,
         now: datetime,
-        replacement_password_hash: str | None = None,
-    ) -> tuple[UUID, str, int] | None: ...
+    ) -> LoginAttemptState: ...
+
+    @abstractmethod
+    async def save_login_throttle(self, throttle: LoginThrottle) -> None: ...
+
+    @abstractmethod
+    async def record_login_rejected(self, user_id: UUID | None, now: datetime) -> None: ...
+
+    @abstractmethod
+    async def replace_login_password_hash(
+        self, *, user_id: UUID, expected_version: int, password_hash: str
+    ) -> bool: ...
 
     @abstractmethod
     async def load_session_account(

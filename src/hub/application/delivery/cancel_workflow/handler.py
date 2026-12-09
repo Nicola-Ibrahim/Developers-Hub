@@ -14,10 +14,8 @@ class CancelWorkflowHandler(CommandHandler[CancelWorkflowCommand]):
         assert command.actor_id is not None
         slug, credential = await connector_for(
             self.integrations,
-            command.actor_id,
             command.project_id,
             command.repository_id,
-            write=True,
         )
         await self.github.cancel_workflow(credential.access_token, slug, command.run_id)
         return WorkflowRunCancelled(command.repository_id, command.run_id)

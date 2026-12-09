@@ -78,7 +78,7 @@ class IntegrationRepository(ABC):
 
     @abstractmethod
     async def get_repository(
-        self, *, project_id: UUID, repository_id: UUID, user_id: UUID
+        self, *, project_id: UUID, repository_id: UUID
     ) -> RepositoryDetails | None: ...
 
     @abstractmethod
@@ -102,8 +102,8 @@ class IntegrationRepository(ABC):
     ) -> tuple[RepositoryMember, ...]: ...
 
     @abstractmethod
-    async def repository_for_user(
-        self, *, project_id: UUID, repository_id: UUID, user_id: UUID, write: bool
+    async def repository_for_project(
+        self, *, project_id: UUID, repository_id: UUID
     ) -> tuple[RepositoryDetails, ConnectorCredential]: ...
 
 

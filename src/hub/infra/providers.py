@@ -13,16 +13,11 @@ from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
 from hub.application.interfaces.resources import (
     RequestFingerprint,
-    ResourceCredentialCipher,
     ResourceRepository,
 )
-from hub.application.projects.bootstrap_project_admin.handler import BootstrapProjectAdminHandler
-from hub.application.projects.create_project.handler import CreateProjectHandler
 from hub.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from hub.application.resource_management.submit_database_request.handler import (
-    RequestTemporaryDatabaseHandler,
-)
 from hub.domain.projects.project_directory import ProjectDirectory
+from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
 from hub.infra.github import GitHubProviderAdapter
 from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from hub.infra.module import PlatformModule
@@ -31,7 +26,6 @@ from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegratio
 from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from hub.infra.security.credentials import FernetResourceCredentialCipher
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 from shared.db.settings import DatabaseSettings
@@ -61,14 +55,8 @@ class PlatformProvider(Provider):
         return settings.installation_id
 
     @provide(scope=Scope.APP)
-    def resource_credential_cipher(
-        self, settings: BackendSettings
-    ) -> ResourceCredentialCipher | None:
-        if settings.resource_key is None:
-            return None
-        return FernetResourceCredentialCipher(
-            settings.resource_key.get_secret_value(), settings.resource_key_id
-        )
+    def project_quota_policy(self) -> ProjectQuotaPolicy:
+        return ProjectQuotaPolicy()
 
     @provide(scope=Scope.APP)
     def provider_credential_cipher(
@@ -118,9 +106,6 @@ class PlatformProvider(Provider):
         provides=ResourceRepository,
         scope=Scope.ACTION,
     )
-    create_project_handler = provide(CreateProjectHandler, scope=Scope.ACTION)
-    bootstrap_project_admin = provide(BootstrapProjectAdminHandler, scope=Scope.ACTION)
-    request_database = provide(RequestTemporaryDatabaseHandler, scope=Scope.ACTION)
     request_fingerprint = provide(
         Sha256RequestFingerprint, provides=RequestFingerprint, scope=Scope.APP
     )

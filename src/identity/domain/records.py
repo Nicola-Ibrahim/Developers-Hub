@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
+from identity.domain.aggregates.login_throttle import LoginThrottle
+
 
 @dataclass(frozen=True)
 class ApiTokenStatus:
@@ -22,6 +24,23 @@ class PersonalApiToken:
     expires_at: datetime
     revoked_at: datetime | None
     created_at: datetime
+
+    def can_rotate(self, *, now: datetime, allowed_scopes: tuple[str, ...]) -> bool:
+        return (
+            self.revoked_at is None
+            and self.expires_at > now
+            and set(self.scopes) <= set(allowed_scopes)
+        )
+
+
+@dataclass(frozen=True)
+class PasswordSetup:
+    user_id: UUID
+    expires_at: datetime
+    consumed_at: datetime | None
+
+    def can_be_consumed(self, *, now: datetime, user_active: bool) -> bool:
+        return user_active and self.consumed_at is None and self.expires_at > now
 
 
 @dataclass(frozen=True)
@@ -47,6 +66,16 @@ class AccountCredentials:
     password_hash: str = field(repr=False)
     credential_version: int
     active: bool
+
+
+@dataclass(frozen=True)
+class LoginAttemptState:
+    user_id: UUID | None
+    user_name: str
+    password_hash: str | None = field(repr=False)
+    credential_version: int | None
+    active: bool
+    throttle: LoginThrottle
 
 
 @dataclass(frozen=True)

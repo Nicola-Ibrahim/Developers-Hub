@@ -21,9 +21,11 @@ from hub.application.resource_management.submit_database_request.command import 
     DatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
@@ -131,8 +133,13 @@ async def request(
         max_lifetime_seconds=selected.max_lifetime_seconds,
     )
     async with AsyncSession(database) as session, session.begin():
-        return await SQLAlchemyResourceRepository(session).accept_database_request(
-            access(user_id, project_id), lifecycle, IdempotencyKey(key), digest
+        return await accept_lifecycle(
+            SQLAlchemyResourceRepository(session),
+            user_id,
+            project_id,
+            lifecycle,
+            IdempotencyKey(key),
+            digest,
         )
 
 
@@ -160,6 +167,39 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
         now=now,
         ttl_seconds=ttl_seconds,
         max_lifetime_seconds=selected.max_lifetime_seconds,
+    )
+
+
+async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, digest):
+    admission = await repository.lock_admission(
+        project_id=project_id,
+        actor_id=user_id,
+        lifecycle=lifecycle,
+        key=key,
+        request_hash=digest,
+    )
+    if not isinstance(admission, ResourceAdmission):
+        return admission
+    requested = Capacity(
+        1,
+        lifecycle.resource.specification.cpu_millis,
+        lifecycle.resource.specification.memory_bytes,
+        lifecycle.resource.specification.storage_bytes,
+    )
+    try:
+        admission.require_available(requested)
+    except DomainError as error:
+        raise PlatformRequestError(
+            "quota_exceeded", "Resource request exceeds configured capacity", 409
+        ) from error
+    accepted_lifecycle = lifecycle.accepted_at(admission.accepted_at)
+    return await repository.accept_database_request(
+        project_id=project_id,
+        actor_id=user_id,
+        lifecycle=accepted_lifecycle,
+        admission=admission,
+        key=key,
+        request_hash=digest,
     )
 
 
@@ -567,10 +607,10 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
                             await request_session.execute(
                                 text(f"SET application_name = '{app_name}'")
                             )
-                            return await SQLAlchemyResourceRepository(
-                                request_session
-                            ).accept_database_request(
-                                access(user_id, project_id),
+                            return await accept_lifecycle(
+                                SQLAlchemyResourceRepository(request_session),
+                                user_id,
+                                project_id,
                                 lifecycle_for(user_id, project_id, environment_id, accepted_at, 1),
                                 IdempotencyKey("lease-after-lock"),
                                 "e" * 64,
@@ -643,8 +683,10 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
         async def rolled_back():
             async with AsyncSession(database) as session:
                 async with session.begin():
-                    await SQLAlchemyResourceRepository(session).accept_database_request(
-                        access(user_id, project_id),
+                    await accept_lifecycle(
+                        SQLAlchemyResourceRepository(session),
+                        user_id,
+                        project_id,
                         lifecycle_for(
                             user_id,
                             project_id,
@@ -707,8 +749,10 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
 
             async def invalid_environment():
                 async with AsyncSession(database) as session, session.begin():
-                    await SQLAlchemyResourceRepository(session).accept_database_request(
-                        access(user_id, project_id),
+                    await accept_lifecycle(
+                        SQLAlchemyResourceRepository(session),
+                        user_id,
+                        project_id,
                         lifecycle_for(user_id, project_id, uuid4(), now),
                         IdempotencyKey("invalid-env"),
                         "d" * 64,

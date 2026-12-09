@@ -9,7 +9,6 @@ from hub.domain.errors import DomainError
 
 @dataclass(frozen=True, slots=True)
 class Deployment:
-    id: UUID
     repository_id: UUID
     provider_deployment_id: str
     environment: str

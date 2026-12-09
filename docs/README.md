@@ -20,4 +20,4 @@ Developers-Hub is a modular monolith with two bounded contexts, a shared Postgre
 
 C4-style views describe static structure; sequence diagrams describe interactions; flowcharts describe process boundaries; state diagrams describe lifecycle transitions; ER diagrams describe selected persistence relationships. Mermaid sources are embedded in Markdown.
 
-The diagrams were checked against commit `c0ab4846cd93b96d3140e46eb4f8a6a2fc381af4`. They describe the implemented paths unless explicitly identified as design goals or optional hosting configuration. Source code and migrations remain authoritative.
+The diagrams describe implemented paths unless explicitly identified as a design goal or optional hosting configuration. Source code and migrations remain authoritative.

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PersonalTokenRotation
@@ -14,11 +15,11 @@ class RotatePersonalTokenHandler(CommandHandler[RotatePersonalTokenCommand]):
         tokens: ApiTokenRepository,
         hasher: TokenHasher,
         generator: TokenGenerator,
-        allowed_scopes: tuple[str, ...],
+        token_policy: PersonalTokenPolicy,
     ) -> None:
         self.tokens = tokens
         self.hasher, self.generator = hasher, generator
-        self.allowed_scopes = allowed_scopes
+        self.token_policy = token_policy
 
     async def execute(self, command: RotatePersonalTokenCommand) -> PersonalTokenRotation:
         locked_token = await self.tokens.lock_personal_token(command.token_id)
@@ -30,7 +31,7 @@ class RotatePersonalTokenHandler(CommandHandler[RotatePersonalTokenCommand]):
             token_id=command.token_id,
             digest=self.hasher.digest(secret),
             now=now,
-            allowed_scopes=self.allowed_scopes,
+            allowed_scopes=self.token_policy.allowed_scopes,
         )
         if token is None:
             return PersonalTokenRotation(None)

@@ -12,7 +12,7 @@ from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_directory import ProjectDirectory
 from hub.domain.projects.project_identifier import ProjectIdentifier
-from hub.domain.resource_management.capacity import Capacity
+from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
 from shared.mediator import CommandHandler
 
 
@@ -22,8 +22,10 @@ class CreateProjectHandler(CommandHandler[CreateProjectCommand]):
         directory: ProjectDirectory,
         repository: ProjectRepository,
         resources: ResourceRepository,
+        quota_policy: ProjectQuotaPolicy,
     ) -> None:
         self.directory, self.repository, self.resources = directory, repository, resources
+        self.quota_policy = quota_policy
 
     async def execute(self, command: CreateProjectCommand) -> ProjectDetails:
         try:
@@ -56,7 +58,7 @@ class CreateProjectHandler(CommandHandler[CreateProjectCommand]):
             if not current.has_same_configuration(configured):
                 await self.repository.save(configured)
         await self.resources.initialize_project_quota(
-            project.id, Capacity(3, 2000, 2147483648, 5368709120)
+            project.id, self.quota_policy.default_capacity
         )
         details = await self.repository.get_project(project.id)
         if details is None:

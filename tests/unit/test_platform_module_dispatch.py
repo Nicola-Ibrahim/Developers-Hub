@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import BackendContainer
 from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
+from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
@@ -33,6 +34,7 @@ def test_every_platform_message_is_registered_once() -> None:
         PLATFORM_HANDLER_REGISTRY.queries
     )
     assert all(message.__module__ != "hub.application.module" for message in registered)
+    assert BootstrapProjectAdminCommand in PLATFORM_HANDLER_REGISTRY.commands
 
 
 def test_every_platform_handler_resolves_in_operation_scope_without_database_io() -> None:

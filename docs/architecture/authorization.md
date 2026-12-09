@@ -126,7 +126,7 @@ flowchart TD
     Access --> RR["Role: editor or viewer"]
 ```
 
-Roles govern access through Developers-Hub, not GitHub account permissions. Project membership and repository access are distinct relationships. Database queries must remain scoped even after authorization.
+Project administrators can manage connected repositories for their project. Developers need an explicit repository role: `viewer` for reads and `editor` for writes. These roles govern access through Developers-Hub, not GitHub account permissions. Project membership and repository access are distinct relationships. The Module resolves the current repository role under a shared lock before policy evaluation; repository reads remain project scoped.
 
 The current code uses several expected authorization error types, including `CatalogForbidden` and `PlatformRequestError`. Consolidating these into a consistent, transport-independent error hierarchy is a design goal. OPA unavailability must fail closed.
 

@@ -19,7 +19,6 @@ class WorkflowRunStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class WorkflowRun:
-    id: UUID
     repository_id: UUID
     provider_run_id: str
     workflow_id: str

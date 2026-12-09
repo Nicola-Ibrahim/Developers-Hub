@@ -4,9 +4,10 @@ from identity.application.accounts.start_password_setup.command import StartPass
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PasswordSetupStarted
 from identity.domain.interfaces.user_repository import UserRepository
+from shared.mediator import CommandHandler
 
 
-class StartPasswordSetupHandler:
+class StartPasswordSetupHandler(CommandHandler[StartPasswordSetupCommand]):
     def __init__(
         self,
         users: UserRepository,

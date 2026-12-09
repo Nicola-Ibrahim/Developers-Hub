@@ -6,7 +6,6 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 from pydantic import BaseModel
-from sqlalchemy import select
 
 from hub.application.interfaces.module import PlatformModule as PlatformModuleContract
 from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
@@ -21,8 +20,11 @@ from hub.application.shared.errors import (
 from hub.authorization import authorization_facts
 from hub.domain.errors import DomainError
 from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
-from hub.infra.persistence.authorization import target_project_id, trusted_ownership_facts
-from hub.infra.persistence.models.integrations import ConnectedRepositoryRow, RepositoryAccessRow
+from hub.infra.persistence.authorization import (
+    repository_role_for_operation,
+    target_project_id,
+    trusted_ownership_facts,
+)
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.dispatch import require_authorized
@@ -145,20 +147,20 @@ class PlatformModule(PlatformModuleContract):
                         unit.session, authorized_command_or_query, resolved_project, facts
                     )
                     repository_id = getattr(authorized_command_or_query, "repository_id", None)
-                    if facts.resource_kind == "delivery" and isinstance(repository_id, UUID):
-                        repository_role = await unit.session.scalar(
-                            select(RepositoryAccessRow.role)
-                            .join(
-                                ConnectedRepositoryRow,
-                                ConnectedRepositoryRow.id == RepositoryAccessRow.repository_id,
-                            )
-                            .where(
-                                RepositoryAccessRow.repository_id == repository_id,
-                                RepositoryAccessRow.user_id == actor_id,
-                                ConnectedRepositoryRow.project_id == resolved_project,
-                            )
+                    if facts.resource_kind in {"delivery", "integrations"} and isinstance(
+                        repository_id, UUID
+                    ):
+                        repository_exists, repository_role = await repository_role_for_operation(
+                            unit.session,
+                            project_id=resolved_project,
+                            repository_id=repository_id,
+                            user_id=actor_id,
                         )
-                        facts = replace(facts, repository_role=repository_role)
+                        facts = replace(
+                            facts,
+                            repository_role=repository_role,
+                            target_exists=repository_exists,
+                        )
 
                     def denied(reason: str | None) -> Exception:
                         if reason == "not_found":

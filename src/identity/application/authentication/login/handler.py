@@ -6,9 +6,10 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from identity.application.authentication.login.command import LoginCommand
-from identity.application.authentication.login.result import LoginResult
+from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
+from identity.domain.aggregates.login_throttle import LoginThrottlePolicy
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
@@ -36,8 +37,9 @@ class LoginHandler(CommandHandler[LoginCommand]):
         self.tokens = tokens
         self.hasher = hasher
         self.session_token_issuer = session_token_issuer
+        self.throttle_policy = LoginThrottlePolicy()
 
-    async def execute(self, command: LoginCommand) -> LoginResult:
+    async def execute(self, command: LoginCommand) -> LoginResult | LoginRejected:
         name = UserName(command.user_name).value
         account = await self.load_account(name)
         accepted, replacement_hash = await self.prepare_login(command, account)
@@ -77,24 +79,59 @@ class LoginHandler(CommandHandler[LoginCommand]):
         account: AccountCredentials | None,
         accepted: bool,
         replacement_hash: str | None,
-    ) -> LoginResult:
+    ) -> LoginResult | LoginRejected:
         """Revalidate the credential version and persist login/session atomically."""
         now = datetime.now(UTC)
-        login_account = await self.users.record_login_attempt(
+        state = await self.users.load_login_attempt_state(
             user_name=name,
             username_digest=self.hasher.digest(name),
-            expected_version=account.credential_version if account is not None else None,
-            accepted=accepted,
-            replacement_password_hash=replacement_hash,
             now=now,
         )
-        result = (
-            await self._issue_credentials(self.sessions, *login_account, now)
-            if login_account is not None
-            else None
+        if state.throttle.is_locked(now):
+            await self.users.record_login_rejected(state.user_id, now)
+            return LoginRejected()
+
+        version_revalidated = (
+            account is not None
+            and state.user_id == account.user_id
+            and state.credential_version == account.credential_version
         )
-        if result is None:
-            raise SessionAuthenticationRejected()
+        credentials_accepted = (
+            accepted
+            and version_revalidated
+            and state.active
+            and state.password_hash is not None
+            and state.user_id is not None
+            and state.credential_version is not None
+        )
+        if not credentials_accepted:
+            await self.users.save_login_throttle(state.throttle.reject(now, self.throttle_policy))
+            await self.users.record_login_rejected(state.user_id, now)
+            return LoginRejected()
+        if state.user_id is None or state.credential_version is None:
+            return LoginRejected()
+
+        await self.users.save_login_throttle(state.throttle.accept(now))
+        if replacement_hash is not None:
+            password_hash_saved = await self.users.replace_login_password_hash(
+                user_id=state.user_id,
+                expected_version=state.credential_version,
+                password_hash=replacement_hash,
+            )
+            if not password_hash_saved:
+                await self.users.save_login_throttle(
+                    state.throttle.reject(now, self.throttle_policy)
+                )
+                await self.users.record_login_rejected(state.user_id, now)
+                return LoginRejected()
+
+        result = await self._issue_credentials(
+            self.sessions,
+            state.user_id,
+            state.user_name,
+            state.credential_version,
+            now,
+        )
         (principal, _, expires), token, csrf = result
         project_id = command.project_id
         if project_id is not None:

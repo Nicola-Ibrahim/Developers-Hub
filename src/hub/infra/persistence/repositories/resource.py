@@ -23,19 +23,16 @@ from hub.application.shared.errors import (
     ledger_unavailable,
     resource_not_found,
 )
-from hub.domain.errors import DomainError
+from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.lease import ResourceLease
 from hub.domain.resource_management.operation import (
     AcceptedResourceRequest,
     OperationStatus,
+    ResourceOperation,
 )
-from hub.domain.resource_management.resource import Resource as DomainResource
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.resource_management.statuses import ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow
 from hub.infra.persistence.models.resources import (
@@ -48,51 +45,12 @@ from hub.infra.persistence.models.resources import (
     ResourceSecret,
 )
 from hub.infra.persistence.outbox import enqueue_resource_operation
-
-
-def _to_lifecycle(resource: Resource) -> ResourceLifecycle:
-    maximum = int(resource.configuration.get("max_lifetime_seconds", 86400))
-    return ResourceLifecycle(
-        DomainResource(
-            id=resource.id,
-            project_id=resource.project_id,
-            environment_id=resource.environment_id,
-            owner_id=resource.owner_id,
-            installation_id=resource.installation_id,
-            name=ResourceName(resource.display_name),
-            specification=ResourceSpec(
-                resource.template_id,
-                str(resource.configuration.get("version", "unknown")),
-                resource.target_id,
-                resource.size_id,
-                int(resource.configuration.get("cpu_millis", 0)),
-                int(resource.configuration.get("memory_bytes", 0)),
-                int(resource.configuration.get("storage_bytes", 0)),
-                maximum,
-                str(resource.configuration.get("storage_enforcement", "reservation_only")),
-            ),
-            lease=ResourceLease(
-                resource.created_at.astimezone(UTC),
-                resource.expires_at.astimezone(UTC),
-                maximum,
-            ),
-            desired_state=DesiredState(resource.desired_state),
-            status=ResourceStatus(resource.status),
-            revision=resource.revision,
-            generation=resource.generation,
-            created_at=resource.created_at.astimezone(UTC),
-            failure_code=resource.failure_code,
-        )
-    )
-
-
-def _apply_lifecycle(resource: Resource, lifecycle: ResourceLifecycle) -> None:
-    state = lifecycle.resource
-    resource.desired_state = state.desired_state.value
-    resource.status = state.status.value
-    resource.revision = state.revision
-    resource.generation = state.generation
-    resource.expires_at = state.lease.expires_at
+from hub.infra.persistence.resource_mapping import (
+    apply_resource_lifecycle,
+    apply_resource_operation,
+    resource_lifecycle_from_row,
+    resource_operation_from_row,
+)
 
 
 def _snapshot(resource: Resource) -> ResourceSnapshot:
@@ -180,7 +138,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         resource = await self._session.scalar(statement)
         if resource is None:
             raise resource_not_found()
-        return _to_lifecycle(resource)
+        return resource_lifecycle_from_row(resource)
 
     async def current_time(self) -> datetime:
         now = await self._session.scalar(select(func.clock_timestamp()))
@@ -201,7 +159,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         )
         if resource is None:
             raise resource_not_found()
-        _apply_lifecycle(resource, lifecycle)
+        apply_resource_lifecycle(resource, lifecycle)
         operation = await self._session.scalar(
             select(Operation)
             .where(Operation.resource_id == resource.id)
@@ -234,7 +192,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         )
         if resource is None:
             raise resource_not_found()
-        _apply_lifecycle(resource, lifecycle)
+        apply_resource_lifecycle(resource, lifecycle)
         resource.deletion_reason = "requested"
         operation = await self.mark_for_deletion(resource, "requested", actor_id, now)
         return AcceptedResourceRequest(
@@ -244,12 +202,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
     async def mark_for_deletion(
         self, resource: Resource, reason: str, actor_id: UUID | None, now: datetime
     ) -> Operation:
-        if resource.desired_state != "deleted":
-            resource.desired_state = "deleted"
-            resource.generation += 1
-            resource.revision += 1
-            resource.deletion_reason = reason
-            resource.status = "deleting"
+        lifecycle = resource_lifecycle_from_row(resource).request_deletion()
+        apply_resource_lifecycle(resource, lifecycle)
+        resource.deletion_reason = reason
         operation = await self._session.scalar(
             select(Operation).where(
                 Operation.resource_id == resource.id,
@@ -257,20 +212,29 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 Operation.action == "delete",
             )
         )
+        should_enqueue = False
         if operation is None:
-            operation = Operation(
-                id=uuid4(),
+            requested = ResourceOperation.deletion_requested(
+                operation_id=uuid4(),
                 resource_id=resource.id,
-                resource_revision=resource.generation,
-                action="delete",
-                status="pending",
-                next_attempt_at=now,
-                deadline_at=now + timedelta(days=1),
+                revision=resource.generation,
+                now=now,
+            )
+            operation = Operation(
+                id=requested.id,
+                resource_id=requested.resource_id,
+                resource_revision=requested.resource_revision,
+                action=requested.action,
+                status=requested.status,
+                attempts=requested.attempts,
+                next_attempt_at=requested.next_attempt_at,
+                deadline_at=requested.deadline_at,
+                provider_outcome_uncertain=requested.provider_outcome_uncertain,
                 created_at=now,
             )
             self._session.add(operation)
             await self._session.flush()
-            await enqueue_resource_operation(self._session, operation.id, now)
+            should_enqueue = True
             self._session.add(
                 ResourceActivityRow(
                     actor_id=actor_id,
@@ -282,8 +246,10 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 )
             )
         elif operation.status in {"failed", "cancelled"}:
-            operation.status = "pending"
-            operation.next_attempt_at = now
+            requeued = resource_operation_from_row(operation).requeue(now)
+            apply_resource_operation(operation, requeued)
+            should_enqueue = True
+        if should_enqueue:
             await enqueue_resource_operation(self._session, operation.id, now)
         return operation
 
@@ -443,6 +409,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         project_id: UUID,
         actor_id: UUID,
         lifecycle: ResourceLifecycle,
+        admission: ResourceAdmission,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest:
@@ -450,42 +417,6 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             requested_resource = lifecycle.resource
             if project_id != requested_resource.project_id:
                 raise resource_not_found()
-
-            registration = await self._session.scalar(
-                select(ProjectRow)
-                .where(ProjectRow.id == requested_resource.project_id)
-                .with_for_update(read=True)
-            )
-            if registration is None or not registration.configured:
-                raise resource_not_found()
-            environment = await self._session.scalar(
-                select(ProjectEnvironmentRow).where(
-                    ProjectEnvironmentRow.id == requested_resource.environment_id,
-                    ProjectEnvironmentRow.project_id == requested_resource.project_id,
-                )
-            )
-            if environment is None:
-                raise resource_not_found()
-
-            # Lock both configured capacity rows in a globally deterministic order.
-            quota_keys = sorted(
-                (
-                    ("project", str(requested_resource.project_id)),
-                    ("target", requested_resource.specification.target_id),
-                )
-            )
-            budgets: dict[tuple[str, str], QuotaBudget] = {}
-            for scope, scope_id in quota_keys:
-                budget = await self._session.scalar(
-                    select(QuotaBudget)
-                    .where(QuotaBudget.scope == scope, QuotaBudget.scope_id == scope_id)
-                    .with_for_update()
-                )
-                if budget is None:
-                    raise PlatformRequestError(
-                        "quota_unconfigured", "Required resource quota is not configured", 503
-                    )
-                budgets[(scope, scope_id)] = budget
 
             prior = await self._session.scalar(
                 select(IdempotencyRecord).where(
@@ -511,57 +442,13 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     cast(OperationStatus, operation.status),
                 )
 
-            usage: dict[tuple[str, str], tuple[int, int, int, int]] = {}
-            for scope, scope_id in quota_keys:
-                filters = (
-                    (Resource.project_id == requested_resource.project_id,)
-                    if scope == "project"
-                    else (Resource.target_id == requested_resource.specification.target_id,)
-                )
-                totals = (
-                    await self._session.execute(
-                        select(
-                            func.count(Resource.id),
-                            func.coalesce(func.sum(Reservation.cpu_millis), 0),
-                            func.coalesce(func.sum(Reservation.memory_bytes), 0),
-                            func.coalesce(func.sum(Reservation.storage_bytes), 0),
-                        )
-                        .select_from(Reservation)
-                        .join(Resource, Resource.id == Reservation.resource_id)
-                        .where(Reservation.released_at.is_(None), *filters)
-                    )
-                ).one()
-                usage[(scope, scope_id)] = (totals[0], totals[1], totals[2], totals[3])
-            requested = Capacity(
-                1,
-                requested_resource.specification.cpu_millis,
-                requested_resource.specification.memory_bytes,
-                requested_resource.specification.storage_bytes,
-            )
-            try:
-                for budget_key in quota_keys:
-                    budget = budgets[budget_key]
-                    Capacity(*usage[budget_key]).require_available(
-                        Capacity(
-                            budget.max_resources,
-                            budget.max_cpu_millis,
-                            budget.max_memory_bytes,
-                            budget.max_storage_bytes,
-                        ),
-                        requested,
-                    )
-            except DomainError as error:
-                raise PlatformRequestError(
-                    "quota_exceeded", "Resource request exceeds configured capacity", 409
-                ) from error
-
-            # Capacity locks can wait: lease/deadline start at actual acceptance,
-            # not at the earlier request/authentication time. Preserve validated TTL.
-            accepted_at = await self._session.scalar(select(func.clock_timestamp()))
-            if not isinstance(accepted_at, datetime) or accepted_at.tzinfo is None:
-                raise ledger_unavailable()
-            accepted = lifecycle.accepted_at(accepted_at.astimezone(UTC))
-            state = accepted.resource
+            if (
+                admission.project_id != project_id
+                or admission.environment_id != requested_resource.environment_id
+                or admission.target_id != requested_resource.specification.target_id
+            ):
+                raise resource_not_found()
+            state = requested_resource
             now = state.created_at
             resource_id, operation_id = state.id, uuid4()
             resource = Resource(
@@ -638,6 +525,131 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             )
             await self._session.flush()
             return AcceptedResourceRequest(resource_id, operation_id, "pending")
+        except PlatformRequestError:
+            raise
+        except SQLAlchemyError as exc:
+            raise ledger_unavailable() from exc
+
+    async def lock_admission(
+        self,
+        *,
+        project_id: UUID,
+        actor_id: UUID,
+        lifecycle: ResourceLifecycle,
+        key: IdempotencyKey,
+        request_hash: str,
+    ) -> ResourceAdmission | AcceptedResourceRequest:
+        """Lock quota facts so the handler can apply the domain admission rule."""
+        try:
+            resource = lifecycle.resource
+            if project_id != resource.project_id:
+                raise resource_not_found()
+            registration = await self._session.scalar(
+                select(ProjectRow).where(ProjectRow.id == project_id).with_for_update(read=True)
+            )
+            if registration is None or not registration.configured:
+                raise resource_not_found()
+            environment = await self._session.scalar(
+                select(ProjectEnvironmentRow).where(
+                    ProjectEnvironmentRow.id == resource.environment_id,
+                    ProjectEnvironmentRow.project_id == project_id,
+                )
+            )
+            if environment is None:
+                raise resource_not_found()
+            if resource.environment_id is None:
+                raise resource_not_found()
+
+            quota_keys = sorted(
+                (("project", str(project_id)), ("target", resource.specification.target_id))
+            )
+            budgets: dict[tuple[str, str], QuotaBudget] = {}
+            for scope, scope_id in quota_keys:
+                budget = await self._session.scalar(
+                    select(QuotaBudget)
+                    .where(QuotaBudget.scope == scope, QuotaBudget.scope_id == scope_id)
+                    .with_for_update()
+                )
+                if budget is None:
+                    raise PlatformRequestError(
+                        "quota_unconfigured", "Required resource quota is not configured", 503
+                    )
+                budgets[(scope, scope_id)] = budget
+
+            # A request sharing this project quota can wait behind a committed request.
+            # Recheck idempotency after the lock and before applying the capacity rule.
+            prior = await self._session.scalar(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.user_id == actor_id,
+                    IdempotencyRecord.project_id == project_id,
+                    IdempotencyRecord.route == "/api/v1/resources",
+                    IdempotencyRecord.key == key.value,
+                )
+            )
+            if prior is not None:
+                if prior.request_hash != request_hash:
+                    raise PlatformRequestError(
+                        "idempotency_conflict",
+                        "Idempotency key was already used for a different request",
+                        409,
+                    )
+                operation = await self._session.get(Operation, prior.operation_id)
+                if operation is None:
+                    raise resource_not_found()
+                return AcceptedResourceRequest(
+                    prior.resource_id,
+                    prior.operation_id,
+                    cast(OperationStatus, operation.status),
+                )
+
+            async def usage_for(scope: str, scope_id: str) -> Capacity:
+                filters = (
+                    (Resource.project_id == project_id,)
+                    if scope == "project"
+                    else (Resource.target_id == resource.specification.target_id,)
+                )
+                totals = (
+                    await self._session.execute(
+                        select(
+                            func.count(Resource.id),
+                            func.coalesce(func.sum(Reservation.cpu_millis), 0),
+                            func.coalesce(func.sum(Reservation.memory_bytes), 0),
+                            func.coalesce(func.sum(Reservation.storage_bytes), 0),
+                        )
+                        .select_from(Reservation)
+                        .join(Resource, Resource.id == Reservation.resource_id)
+                        .where(Reservation.released_at.is_(None), *filters)
+                    )
+                ).one()
+                return Capacity(totals[0], totals[1], totals[2], totals[3])
+
+            project_budget = budgets[("project", str(project_id))]
+            target_budget = budgets[("target", resource.specification.target_id)]
+            project_usage = await usage_for("project", str(project_id))
+            target_usage = await usage_for("target", resource.specification.target_id)
+            accepted_at = await self._session.scalar(select(func.clock_timestamp()))
+            if not isinstance(accepted_at, datetime) or accepted_at.tzinfo is None:
+                raise ledger_unavailable()
+            return ResourceAdmission(
+                project_id=project_id,
+                environment_id=resource.environment_id,
+                target_id=resource.specification.target_id,
+                project_usage=project_usage,
+                project_limit=Capacity(
+                    project_budget.max_resources,
+                    project_budget.max_cpu_millis,
+                    project_budget.max_memory_bytes,
+                    project_budget.max_storage_bytes,
+                ),
+                target_usage=target_usage,
+                target_limit=Capacity(
+                    target_budget.max_resources,
+                    target_budget.max_cpu_millis,
+                    target_budget.max_memory_bytes,
+                    target_budget.max_storage_bytes,
+                ),
+                accepted_at=accepted_at.astimezone(UTC),
+            )
         except PlatformRequestError:
             raise
         except SQLAlchemyError as exc:

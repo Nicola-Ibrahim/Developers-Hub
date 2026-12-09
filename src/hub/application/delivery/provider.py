@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from hub.application.interfaces.delivery import (
     DeploymentDetails,
@@ -21,17 +21,11 @@ from hub.domain.errors import DomainError
 
 async def connector_for(
     integrations: IntegrationRepository,
-    actor_id: UUID,
     project_id: UUID,
     repository_id: UUID,
-    *,
-    write: bool,
 ) -> tuple[str, ConnectorCredential]:
-    repository, credential = await integrations.repository_for_user(
-        project_id=project_id,
-        repository_id=repository_id,
-        user_id=actor_id,
-        write=write,
+    repository, credential = await integrations.repository_for_project(
+        project_id=project_id, repository_id=repository_id
     )
     return repository.slug, credential
 
@@ -53,7 +47,6 @@ def workflow_run(value: dict[str, object], repository_id: UUID) -> WorkflowRunDe
     )
     try:
         run = WorkflowRun(
-            id=uuid4(),
             repository_id=repository_id,
             provider_run_id=_identifier(value.get("id")),
             workflow_id=_identifier(value.get("workflow_id")),
@@ -93,7 +86,6 @@ def deployment(value: dict[str, object], repository_id: UUID) -> DeploymentDetai
     updated = _datetime(latest.get("created_at")) if latest.get("created_at") else created
     try:
         record = Deployment(
-            id=uuid4(),
             repository_id=repository_id,
             provider_deployment_id=_identifier(value.get("id")),
             environment=_string(value.get("environment")),

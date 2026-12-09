@@ -152,9 +152,18 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
                 .where(ApiAccessTokenRow.id == token_id, ApiAccessTokenRow.user_id == user_id)
                 .with_for_update()
             )
-            if row is None or row.revoked_at is not None or row.expires_at <= now:
+            if row is None:
                 return None
-            if not set(row.scopes) <= set(allowed_scopes):
+            token = PersonalApiToken(
+                row.id,
+                row.name,
+                row.project_id,
+                tuple(row.scopes),
+                row.expires_at,
+                row.revoked_at,
+                created_at=row.created_at,
+            )
+            if not token.can_rotate(now=now, allowed_scopes=allowed_scopes):
                 return None
             if not await self._project_access.lock_project_membership_role(
                 user_id, row.project_id, shared=False

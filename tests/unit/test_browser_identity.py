@@ -21,10 +21,12 @@ from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import (
     LoginHandler,
 )
+from identity.application.authentication.login.result import LoginRejected
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.shared.principal import principal_for_project
+from identity.domain.aggregates.login_throttle import LoginThrottle
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import AccountCredentials, MembershipDetails
+from identity.domain.records import AccountCredentials, LoginAttemptState, MembershipDetails
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
@@ -194,9 +196,22 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
             events.append(("find", name))
             return None
 
-        async def record_login_attempt(self, **values):
-            events.append(("complete", values["accepted"], values["replacement_password_hash"]))
-            return None
+        async def load_login_attempt_state(self, **values):
+            events.append(("lock_login_state", values["user_name"]))
+            return LoginAttemptState(
+                None,
+                values["user_name"],
+                None,
+                None,
+                False,
+                LoginThrottle(values["username_digest"], 0, values["now"]),
+            )
+
+        async def save_login_throttle(self, throttle):
+            events.append(("save_throttle", throttle.failures))
+
+        async def record_login_rejected(self, user_id, now):
+            events.append(("login_rejected", user_id))
 
         async def select_project(self, **values):
             raise AssertionError("rejected login cannot select a project")
@@ -223,16 +238,15 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
         SessionTokenIssuer(),
     )
 
-    async def execute():
-        with pytest.raises(SessionAuthenticationRejected):
-            await handler.execute(
-                LoginCommand(user_name=" Alice ", password="wrong", project_id=None)
-            )
-
-    asyncio.run(execute())
+    outcome = asyncio.run(
+        handler.execute(LoginCommand(user_name=" Alice ", password="wrong", project_id=None))
+    )
+    assert isinstance(outcome, LoginRejected)
     assert events == [
         ("find", "alice"),
-        ("complete", False, None),
+        ("lock_login_state", "alice"),
+        ("save_throttle", 1),
+        ("login_rejected", None),
     ]
 
 

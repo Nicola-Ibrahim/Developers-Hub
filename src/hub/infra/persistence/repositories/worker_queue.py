@@ -4,6 +4,7 @@ import re
 import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -19,6 +20,9 @@ from hub.application.interfaces.resources import (
     ProvisioningQueue,
     ResourceCredentialCipher,
 )
+from hub.domain.errors import TransitionViolation
+from hub.domain.resource_management.operation import OperationRetryPolicy
+from hub.domain.resource_management.statuses import ResourceStatus
 from hub.infra.persistence.models.resources import (
     Operation,
     ProviderOrphanRow,
@@ -30,6 +34,35 @@ from hub.infra.persistence.outbox import enqueue_resource_operation
 from hub.infra.persistence.repositories.resource import (
     SQLAlchemyResourceRepository,
 )
+from hub.infra.persistence.resource_mapping import (
+    apply_resource_lifecycle,
+    apply_resource_operation,
+    resource_lifecycle_from_row,
+    resource_operation_from_row,
+)
+
+_OPERATION_RETRY_POLICY = OperationRetryPolicy()
+
+
+def _set_resource_status(
+    resource: Resource,
+    target: ResourceStatus,
+    *,
+    failure_code: str | None = None,
+    deletion_confirmed: bool = False,
+    outstanding_provider_operations: bool = True,
+) -> None:
+    lifecycle = resource_lifecycle_from_row(resource).record_status(
+        target,
+        deletion_confirmed=deletion_confirmed,
+        outstanding_provider_operations=outstanding_provider_operations,
+    )
+    if failure_code is not None:
+        lifecycle = replace(
+            lifecycle,
+            resource=replace(lifecycle.resource, failure_code=failure_code),
+        )
+    apply_resource_lifecycle(resource, lifecycle)
 
 
 class SqlAlchemyProvisioningQueue(ProvisioningQueue):
@@ -77,17 +110,20 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             )
             if operation is None:
                 return None
+            lifecycle = resource_lifecycle_from_row(resource)
+            expired = lifecycle.lease_expired(now)
             if operation.action != "delete" and (
-                resource.desired_state == "deleted"
-                or resource.expires_at <= now
+                lifecycle.requires_deletion(now)
                 or operation.resource_revision != resource.generation
             ):
-                operation.status = "cancelled"
-                if operation.attempts == 0:
-                    operation.provider_outcome_uncertain = False
+                cancelled = resource_operation_from_row(operation).cancel(
+                    now,
+                    provider_outcome_uncertain=False if operation.attempts == 0 else None,
+                )
+                apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
-                    "expired" if resource.expires_at <= now else "cancelled",
+                    "expired" if expired else "cancelled",
                     None,
                     now,
                 )
@@ -95,9 +131,13 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             stored = await session.get(ResourceSecret, resource.id)
             if operation.action == "provision" and stored is None:
                 if resource.status not in {"pending", "provisioning"} or operation.attempts > 0:
-                    operation.status = "failed"
-                    operation.error_code = "credential_missing"
-                    resource.status = "failed"
+                    failed = resource_operation_from_row(operation).reject_before_execution(
+                        now=now, error_code="credential_missing"
+                    )
+                    apply_resource_operation(operation, failed)
+                    _set_resource_status(
+                        resource, ResourceStatus.FAILED, failure_code="credential_missing"
+                    )
                     return None
                 credentials = DatabaseCredentials(
                     "u_" + resource.id.hex[:20],
@@ -115,26 +155,24 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 credentials = self.cipher.decrypt(resource.id, stored.ciphertext, stored.key_id)
             else:
                 credentials = DatabaseCredentials("", "", "", "")
-            operation.status = "running"
-            operation.claim_token = uuid4()
-            operation.claim_expires_at = now + timedelta(seconds=30)
-            operation.heartbeat_at = now
-            operation.attempts += 1
-            if operation.action in {"provision", "delete"}:
-                operation.provider_outcome_uncertain = True
+            claim_token = uuid4()
+            claimed = resource_operation_from_row(operation).claim(
+                token=claim_token, now=now, duration=timedelta(seconds=30)
+            )
+            apply_resource_operation(operation, claimed)
             if operation.action == "provision":
-                resource.status = "provisioning"
+                _set_resource_status(resource, ResourceStatus.PROVISIONING)
             if operation.action == "delete":
-                resource.status = "deleting"
+                _set_resource_status(resource, ResourceStatus.DELETING)
             return ProvisioningJob(
                 operation.id,
                 resource.id,
                 resource.installation_id,
                 operation.resource_revision,
-                operation.claim_token,
+                claim_token,
                 operation.action,
-                int(resource.configuration.get("cpu_millis", 500)),
-                int(resource.configuration.get("memory_bytes", 536870912)),
+                int(resource.configuration.get("cpu_millis", 0)),
+                int(resource.configuration.get("memory_bytes", 0)),
                 credentials,
             )
 
@@ -174,8 +212,13 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             )
             if operation is None:
                 return False
-            operation.heartbeat_at = now
-            operation.claim_expires_at = now + timedelta(seconds=30)
+            try:
+                renewed = resource_operation_from_row(operation).heartbeat(
+                    token=job.claim_token, now=now, duration=timedelta(seconds=30)
+                )
+            except TransitionViolation:
+                return False
+            apply_resource_operation(operation, renewed)
             return True
 
     async def _locked(
@@ -211,7 +254,8 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 or resource.expires_at <= now
                 or resource.generation != job.generation
             ):
-                operation.status = "cancelled"
+                cancelled = resource_operation_from_row(operation).cancel(now)
+                apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
                     "expired" if resource.expires_at <= now else "cancelled",
@@ -234,7 +278,8 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 or resource.expires_at <= now
                 or resource.generation != job.generation
             ):
-                operation.status = "cancelled"
+                cancelled = resource_operation_from_row(operation).cancel(now)
+                apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
                     "expired" if resource.expires_at <= now else "cancelled",
@@ -242,13 +287,12 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                     now,
                 )
                 return
-            resource.status = "ready"
+            _set_resource_status(resource, ResourceStatus.READY)
             resource.failure_code = None
             resource.provider_id = f"dh-{resource.installation_id.hex[:8]}-{resource.id.hex}"
             resource.endpoint = {"host": endpoint.host, "port": endpoint.port}
-            operation.status = "succeeded"
-            operation.completed_at = now
-            operation.error_code = None
+            completed = resource_operation_from_row(operation).complete(now)
+            apply_resource_operation(operation, completed)
 
     async def deleted(self, job: ProvisioningJob, observation: DeletionObservation) -> None:
         async with self.sessions() as session, session.begin():
@@ -270,27 +314,33 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             )
             if observation.observed_owned_object:
                 for previous in pending:
-                    previous.provider_outcome_uncertain = False
                     if previous.status in {"pending", "running"}:
-                        previous.status = "cancelled"
+                        cancelled = resource_operation_from_row(previous).cancel(
+                            now, provider_outcome_uncertain=False
+                        )
+                        apply_resource_operation(previous, cancelled)
             uncertain = any(previous.provider_outcome_uncertain for previous in pending)
             if not observation.absent or uncertain:
-                resource.status = "cleanup_failed"
-                resource.failure_code = (
-                    "provider_outcome_unknown" if uncertain else "cleanup_incomplete"
+                failure_code = "provider_outcome_unknown" if uncertain else "cleanup_incomplete"
+                deferred = resource_operation_from_row(operation).defer(
+                    now=now, delay=timedelta(seconds=15), error_code=failure_code
                 )
-                operation.status = "pending"
-                operation.error_code = resource.failure_code
-                operation.next_attempt_at = now + timedelta(seconds=15)
+                apply_resource_operation(operation, deferred)
+                _set_resource_status(
+                    resource, ResourceStatus.CLEANUP_FAILED, failure_code=failure_code
+                )
                 await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
                 return
-            resource.status = "deleted"
+            completed = resource_operation_from_row(operation).complete(now)
+            apply_resource_operation(operation, completed)
+            _set_resource_status(
+                resource,
+                ResourceStatus.DELETED,
+                deletion_confirmed=True,
+                outstanding_provider_operations=False,
+            )
             resource.deleted_at = now
             resource.endpoint = None
-            resource.failure_code = None
-            operation.status = "succeeded"
-            operation.completed_at = now
-            operation.provider_outcome_uncertain = False
             reservation = await session.get(Reservation, resource.id)
             if reservation is not None and reservation.released_at is None:
                 reservation.released_at = now
@@ -306,38 +356,31 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             assert operation is not None
             now = datetime.now(UTC)
             if resource.generation != job.generation:
-                operation.status = "cancelled"
-                operation.completed_at = now
+                cancelled = resource_operation_from_row(operation).cancel(now)
+                apply_resource_operation(operation, cancelled)
                 # Keep the uncertainty marker: deletion must observe the provider before
                 # releasing this resource's quota or credentials.
                 return
             code = error.code if re.fullmatch("[a-z_]{1,80}", error.code) else "provider_failure"
-            operation.error_code = code
-            operation.provider_outcome_uncertain = (
-                operation.provider_outcome_uncertain or error.uncertain
+            failed = resource_operation_from_row(operation).fail(
+                now=now,
+                error_code=code,
+                uncertain=error.uncertain,
+                retry_policy=_OPERATION_RETRY_POLICY,
             )
+            apply_resource_operation(operation, failed)
             if job.action == "reconcile":
-                operation.status = "failed"
-                operation.completed_at = now
-                resource.status = "failed"
-                resource.failure_code = code
+                _set_resource_status(resource, ResourceStatus.FAILED, failure_code=code)
             elif job.action == "delete":
-                operation.status = "pending"
-                operation.next_attempt_at = now + timedelta(
-                    seconds=min(60, 2 ** min(operation.attempts, 5))
-                )
-                await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
-                resource.status = "cleanup_failed"
-                resource.failure_code = code
-            elif operation.attempts < 5 and now < operation.deadline_at:
-                operation.status = "pending"
-                operation.next_attempt_at = now + timedelta(seconds=min(30, 2**operation.attempts))
+                _set_resource_status(resource, ResourceStatus.CLEANUP_FAILED, failure_code=code)
+                if operation.status == "pending":
+                    await enqueue_resource_operation(
+                        session, operation.id, operation.next_attempt_at
+                    )
+            elif operation.status == "pending":
                 await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
             else:
-                operation.status = "failed"
-                operation.completed_at = now
-                resource.status = "failed"
-                resource.failure_code = code
+                _set_resource_status(resource, ResourceStatus.FAILED, failure_code=code)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource, "provision_failed", None, now
                 )
@@ -398,14 +441,13 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                     # Its row was locked by another worker; defer this observation.
                     continue
                 resource = known[resource_id]
-                if resource.status == "deleted":
-                    resource.status = "deleting"
-                    operation = await SQLAlchemyResourceRepository(session).mark_for_deletion(
+                current_lifecycle = resource_lifecycle_from_row(resource)
+                lifecycle = current_lifecycle.reopen_cleanup()
+                if lifecycle != current_lifecycle:
+                    apply_resource_lifecycle(resource, lifecycle)
+                    await SQLAlchemyResourceRepository(session).mark_for_deletion(
                         resource, "requested", None, now
                     )
-                    operation.status = "pending"
-                    operation.next_attempt_at = now
-                    await enqueue_resource_operation(session, operation.id, now)
             for resource in known.values():
                 if resource.status != "ready" or resource.desired_state != "running":
                     continue

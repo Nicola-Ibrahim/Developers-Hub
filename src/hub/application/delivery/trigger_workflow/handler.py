@@ -18,10 +18,8 @@ class TriggerWorkflowHandler(CommandHandler[TriggerWorkflowCommand]):
             raise PlatformRequestError("workflow_input_invalid", "Workflow inputs are invalid", 422)
         slug, credential = await connector_for(
             self.integrations,
-            command.actor_id,
             command.project_id,
             command.repository_id,
-            write=True,
         )
         await self.github.trigger_workflow(
             credential.access_token,

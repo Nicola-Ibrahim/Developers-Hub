@@ -35,7 +35,7 @@ flowchart TB
     class Resource,Operation,Reservation,Idempotency,Activity,Outbox transaction
 ```
 
-The repository currently checks capacity and coordinates the multi-record write, including the outbox helper. Moving business decisions and orchestration out of this adapter is a design goal; this diagram reflects the existing code.
+The repository locks quota rows and reads current reservations into `ResourceAdmission`. The handler applies the domain capacity invariant while those locks remain held in the Module transaction, then coordinates acceptance through the repository. Resource operation claims, heartbeats, completion, cancellation, retry eligibility, and lifecycle transitions are represented by domain behavior and persisted in short worker transactions. The repository atomically saves the resource, operation, reservation, idempotency record, activity, and outbox message.
 
 ## Resource request sequence
 
@@ -68,9 +68,11 @@ sequenceDiagram
     else New request
         H->>E: Construct resource lifecycle
         E-->>H: Validated resource
+        H->>R: lock_admission
+        R->>DB: Lock quota rows and load usage snapshot
+        R-->>H: Locked ResourceAdmission facts
+        H->>E: Apply capacity policy
         H->>R: accept_database_request
-        R->>DB: Lock quota and admission state
-        R->>DB: Recheck idempotency and capacity
         R->>DB: Persist resource and operation
         R->>DB: Persist reservation and activity
         R->>DB: Persist idempotency record

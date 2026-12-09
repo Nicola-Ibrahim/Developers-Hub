@@ -4,9 +4,10 @@ from identity.application.api_tokens.revoke_api_token.command import RevokeApiTo
 from identity.application.shared.results import ApiTokenRevocation
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenAuditEvent
+from shared.mediator import CommandHandler
 
 
-class RevokeApiTokenHandler:
+class RevokeApiTokenHandler(CommandHandler[RevokeApiTokenCommand]):
     def __init__(self, repository: ApiTokenRepository) -> None:
         self.repository = repository
 

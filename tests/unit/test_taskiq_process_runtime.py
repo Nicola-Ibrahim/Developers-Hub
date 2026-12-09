@@ -101,8 +101,9 @@ forbidden = [
     if name == 'api' or name.startswith('api.')
     or name == 'dishka.integrations.fastapi'
     or name.startswith('dishka.integrations.fastapi.')
+    or name in {'backend_composition', 'hub.infra.providers', 'identity.infra.providers'}
 ]
-assert not forbidden, f'HTTP application modules loaded: {forbidden}'
+assert not forbidden, f'API composition modules loaded in worker: {forbidden}'
 """
     _run_isolated_script(script, entrypoint)
 

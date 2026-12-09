@@ -1,6 +1,5 @@
 """Discover typed handlers declared in an application package."""
 
-from collections.abc import Collection
 from importlib import import_module
 from pkgutil import walk_packages
 from types import ModuleType
@@ -18,8 +17,6 @@ class HandlerInspector:
     def inspect(
         cls,
         application: ModuleType,
-        *,
-        internal_commands_and_queries: Collection[type[object]] = (),
     ) -> HandlerRegistry:
         commands: list[tuple[type[Command[Any]], type[Any]]] = []
         queries: list[tuple[type[Query[Any]], type[Any]]] = []
@@ -38,21 +35,15 @@ class HandlerInspector:
                     command_or_query = cls._command_or_query_type(value, CommandHandler)
                     if not issubclass(command_or_query, Command):
                         raise RegistrationError("A command handler must declare a Command type")
-                    if command_or_query in internal_commands_and_queries:
-                        continue
                     commands.append((command_or_query, value))
                 elif issubclass(value, QueryHandler):
                     command_or_query = cls._command_or_query_type(value, QueryHandler)
                     if not issubclass(command_or_query, Query):
                         raise RegistrationError("A query handler must declare a Query type")
-                    if command_or_query in internal_commands_and_queries:
-                        continue
                     queries.append((command_or_query, value))
 
         registry = HandlerRegistry(commands=commands, queries=queries)
-        registry.require_commands_and_queries(
-            commands_and_queries - set(internal_commands_and_queries)
-        )
+        registry.require_commands_and_queries(commands_and_queries)
         return registry
 
     @staticmethod

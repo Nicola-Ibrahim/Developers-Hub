@@ -11,6 +11,7 @@ from backend_composition import (
 )
 from backend_settings import BackendSettings
 from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
+from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
 )
@@ -29,10 +30,7 @@ from identity.application.sessions.select_active_project.handler import SelectAc
 from identity.domain.aggregates.session import Session
 from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.infra.providers import (
-    IdentityProvider,
-    IdentityTokenScopePolicy,
-)
+from identity.infra.providers import IdentityProvider
 from shared.authorization.credentials import RequestCredentials
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -171,10 +169,6 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
         def backend_settings(self) -> BackendSettings:
             return backend_settings
 
-        @provide(scope=Scope.APP)
-        def token_scope_policy(self) -> IdentityTokenScopePolicy:
-            return IdentityTokenScopePolicy(("catalog:read",))
-
         @provide(scope=Scope.REQUEST)
         def request_credentials(self) -> RequestCredentials:
             return RequestCredentials()
@@ -190,6 +184,7 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
             RootProvider(),
             IdentityProvider(),
             IdentityPlatformIntegrationProvider(),
+            context={PersonalTokenPolicy: PersonalTokenPolicy(("catalog:read",))},
         )
         try:
             for handler_type in (

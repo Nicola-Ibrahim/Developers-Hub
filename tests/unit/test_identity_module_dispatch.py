@@ -13,17 +13,23 @@ from identity.application.accounts.complete_password_setup.command import (
 from identity.application.accounts.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
+from identity.application.accounts.create_user.command import CreateUserCommand
+from identity.application.accounts.create_user.handler import CreateUserHandler
+from identity.application.accounts.set_user_status.command import SetUserStatusCommand
+from identity.application.accounts.start_password_setup.command import StartPasswordSetupCommand
 from identity.application.api_tokens.authenticate_api_token.handler import (
     AuthenticateApiTokenHandler,
 )
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
+from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
+from identity.application.authentication.login.result import LoginRejected
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.authentication.logout.handler import LogoutHandler
 from identity.application.interfaces.security import TokenHasher
@@ -42,6 +48,7 @@ from identity.application.sessions.select_active_project.command import (
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
+from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.infra.module import (
     IDENTITY_HANDLER_REGISTRY,
     IdentityModule,
@@ -78,6 +85,10 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         RotatePersonalTokenCommand,
         RevokePersonalTokenCommand,
         CompletePasswordSetupCommand,
+        CreateUserCommand,
+        SetUserStatusCommand,
+        StartPasswordSetupCommand,
+        RevokeApiTokenCommand,
     }
     assert set(IDENTITY_HANDLER_REGISTRY.queries) == {
         AuthenticateApiTokenQuery,
@@ -108,6 +119,7 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
 
     scopes = []
     resolved: list[type[object]] = []
+    committed = []
 
     class SelectedHandler:
         async def load_account(self, user_name):
@@ -117,7 +129,7 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
             return False, None
 
         async def persist_login(self, command, name, account, accepted, replacement_hash):
-            return command.user_name
+            return LoginRejected()
 
     instances = {LoginHandler: SelectedHandler()}
 
@@ -134,7 +146,9 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
 
                 class Unit:
                     async def run(self, action, materialize):
-                        return materialize(await action())
+                        value = materialize(await action())
+                        committed.append(value)
+                        return value
 
                 return Unit()
             return instances[handler]
@@ -155,11 +169,71 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
         dispatcher = IdentityModule(Container(), RequestCredentials())
         command = LoginCommand(user_name="alice", password="secret", project_id=None)
         result = await dispatcher.execute(command)
-        assert result.is_ok and result.value == "alice"
+        assert result.is_fail
+        assert isinstance(result.failure.error, SessionAuthenticationRejected)
+        assert committed == [None, LoginRejected()]
         assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
         with pytest.raises(UnsupportedCommandOrQuery, match="Unsupported query"):
             await dispatcher.query(UnknownQuery())
         assert resolved == [LoginHandler, SqlAlchemyUnitOfWork, LoginHandler, SqlAlchemyUnitOfWork]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_internal_identity_commands_use_trusted_opa_dispatch(allowed: bool) -> None:
+    from dishka import Scope
+
+    authorization_requests = []
+    handler_calls = []
+
+    class Authorizer:
+        async def evaluate(self, request):
+            authorization_requests.append(request)
+            return AuthorizationDecision(allowed, "test")
+
+    class Handler:
+        async def execute(self, command):
+            handler_calls.append(command)
+            return object()
+
+    class ActionContainer:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, handler_type, component=None):
+            if handler_type is SqlAlchemyUnitOfWork:
+
+                class Unit:
+                    async def run(self, action, materialize):
+                        return materialize(await action())
+
+                return Unit()
+            assert handler_type is CreateUserHandler
+            return Handler()
+
+    class Container:
+        async def get(self, handler_type):
+            assert handler_type is AuthorizationDecisionPort
+            return Authorizer()
+
+        def __call__(self, *, scope):
+            assert scope is Scope.ACTION
+            return ActionContainer()
+
+    async def run():
+        module = IdentityModule(Container(), RequestCredentials())
+        result = await module.execute(CreateUserCommand(user_name="alice", password="secret"))
+        assert result.is_ok is allowed
+        assert len(authorization_requests) == 1
+        request = authorization_requests[0]
+        assert request.action == "identity.users.create"
+        assert request.resource_kind == "system"
+        assert request.role == "system"
+        assert len(handler_calls) == int(allowed)
 
     asyncio.run(run())
 

@@ -13,6 +13,9 @@ from hub.application.resource_management.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
+from hub.domain.errors import DomainError
+from hub.domain.resource_management.admission import ResourceAdmission
+from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
@@ -74,10 +77,36 @@ class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabaseCom
             ttl_seconds=request.ttl_seconds,
             max_lifetime_seconds=option.max_lifetime_seconds,
         )
+        admission = await self.repository.lock_admission(
+            project_id=command.project_id,
+            actor_id=command.actor_id,
+            lifecycle=lifecycle,
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if not isinstance(admission, ResourceAdmission):
+            return AcceptedDatabaseRequest(
+                admission.resource_id, admission.operation_id, admission.status
+            )
+        try:
+            admission.require_available(
+                Capacity(
+                    1,
+                    lifecycle.resource.specification.cpu_millis,
+                    lifecycle.resource.specification.memory_bytes,
+                    lifecycle.resource.specification.storage_bytes,
+                )
+            )
+        except DomainError as error:
+            raise PlatformRequestError(
+                "quota_exceeded", "Resource request exceeds configured capacity", 409
+            ) from error
+        lifecycle = lifecycle.accepted_at(admission.accepted_at)
         accepted = await self.repository.accept_database_request(
             project_id=command.project_id,
             actor_id=command.actor_id,
             lifecycle=lifecycle,
+            admission=admission,
             key=idempotency_key,
             request_hash=request_hash,
         )

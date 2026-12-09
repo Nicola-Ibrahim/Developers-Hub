@@ -15,7 +15,9 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 }
 
 reason := "not_found" if {
-	data.devops.resources.target_not_found
+	data.devops.resources.target_not_found or
+	data.devops.integrations.target_not_found or
+	data.devops.delivery.target_not_found
 } else := "ownership" if {
 	data.devops.resources.ownership_denied
 } else := null

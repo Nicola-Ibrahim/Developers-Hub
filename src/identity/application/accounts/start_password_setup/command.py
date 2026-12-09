@@ -1,10 +1,15 @@
+from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from identity.application.shared.results import PasswordSetupStarted
+from shared.mediator import Command
 
-class StartPasswordSetupCommand(BaseModel):
+
+class StartPasswordSetupCommand(BaseModel, Command[PasswordSetupStarted]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+    authorization_action: ClassVar[str] = "identity.password_setup.start"
 
     user_id: UUID
     actor_id: UUID

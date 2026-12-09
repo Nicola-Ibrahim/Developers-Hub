@@ -7,7 +7,11 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.infra.persistence.models.integrations import ConnectedRepositoryRow, ConnectorRow
+from hub.infra.persistence.models.integrations import (
+    ConnectedRepositoryRow,
+    ConnectorRow,
+    RepositoryAccessRow,
+)
 from hub.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
 
@@ -92,3 +96,29 @@ async def trusted_ownership_facts(
             target_exists=row is not None,
         )
     return facts
+
+
+async def repository_role_for_operation(
+    session: AsyncSession,
+    *,
+    project_id: UUID,
+    repository_id: UUID,
+    user_id: UUID,
+) -> tuple[bool, str | None]:
+    """Resolve repository permissions while locking the project-scoped repository target."""
+    result = await session.execute(
+        select(ConnectedRepositoryRow.id, RepositoryAccessRow.role)
+        .select_from(ConnectedRepositoryRow)
+        .outerjoin(
+            RepositoryAccessRow,
+            (RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id)
+            & (RepositoryAccessRow.user_id == user_id),
+        )
+        .where(
+            ConnectedRepositoryRow.id == repository_id,
+            ConnectedRepositoryRow.project_id == project_id,
+        )
+        .with_for_update(read=True, of=ConnectedRepositoryRow)
+    )
+    row = result.first()
+    return (False, None) if row is None else (True, row.role)

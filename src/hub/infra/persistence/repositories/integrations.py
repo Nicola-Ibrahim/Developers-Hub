@@ -153,25 +153,13 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             )
 
     async def get_repository(
-        self, *, project_id: UUID, repository_id: UUID, user_id: UUID
+        self, *, project_id: UUID, repository_id: UUID
     ) -> RepositoryDetails | None:
         row = await self.session.scalar(
-            select(ConnectedRepositoryRow)
-            .join(
-                ProjectMembershipRow,
-                ProjectMembershipRow.project_id == ConnectedRepositoryRow.project_id,
-            )
-            .outerjoin(
-                RepositoryAccessRow,
-                RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id,
-            )
-            .where(
+            select(ConnectedRepositoryRow).where(
                 ConnectedRepositoryRow.id == repository_id,
                 ConnectedRepositoryRow.project_id == project_id,
-                ProjectMembershipRow.user_id == user_id,
-                (ProjectMembershipRow.role == "admin") | (RepositoryAccessRow.user_id == user_id),
             )
-            .distinct()
         )
         return self._repository_details(row) if row is not None else None
 
@@ -269,8 +257,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         )
         return tuple(RepositoryMember(row.user_id, row.role) for row in rows)
 
-    async def repository_for_user(
-        self, *, project_id: UUID, repository_id: UUID, user_id: UUID, write: bool
+    async def repository_for_project(
+        self, *, project_id: UUID, repository_id: UUID
     ) -> tuple[RepositoryDetails, ConnectorCredential]:
         row = await self.session.scalar(
             select(ConnectedRepositoryRow)
@@ -284,20 +272,6 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         if row is None:
             raise PlatformRequestError(
                 "repository_not_found", "Connected repository was not found", 404
-            )
-        membership = await self.session.get(ProjectMembershipRow, (user_id, project_id))
-        if membership is None:
-            raise PlatformRequestError(
-                "repository_not_found", "Connected repository was not found", 404
-            )
-        repository_role = await self.session.get(RepositoryAccessRow, (repository_id, user_id))
-        allowed = membership.role == "admin" or (
-            repository_role is not None
-            and repository_role.role in ({"editor"} if write else {"editor", "viewer"})
-        )
-        if not allowed:
-            raise PlatformRequestError(
-                "repository_access_denied", "Repository access is not permitted", 403
             )
         credential = await self.get_connector_credential(
             project_id=project_id, connector_id=row.connector_id

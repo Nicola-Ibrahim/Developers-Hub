@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -8,12 +9,30 @@ from identity.application.api_tokens.create_personal_token.command import Create
 from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
 from identity.application.api_tokens.list_personal_tokens.handler import PersonalTokenQueryHandler
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
+from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
 from identity.application.api_tokens.revoke_personal_token.handler import RevokePersonalTokenHandler
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
 from identity.application.api_tokens.rotate_personal_token.handler import RotatePersonalTokenHandler
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import ApiTokenStatus, PersonalApiToken
+from identity.domain.records import ApiTokenStatus, PasswordSetup, PersonalApiToken
+
+
+def test_token_rotation_and_password_setup_rules_are_domain_behavior():
+    now = datetime.now(UTC)
+    token = PersonalApiToken(
+        uuid4(), "deploy", uuid4(), ("catalog:read",), now + timedelta(hours=1), None, now
+    )
+    assert token.can_rotate(now=now, allowed_scopes=("catalog:read",))
+    assert not token.can_rotate(now=now, allowed_scopes=())
+    assert not replace(token, expires_at=now).can_rotate(now=now, allowed_scopes=("catalog:read",))
+
+    setup = PasswordSetup(uuid4(), now + timedelta(minutes=5), None)
+    assert setup.can_be_consumed(now=now, user_active=True)
+    assert not setup.can_be_consumed(now=now, user_active=False)
+    assert not PasswordSetup(setup.user_id, setup.expires_at, now).can_be_consumed(
+        now=now, user_active=True
+    )
 
 
 def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_scopes():
@@ -59,7 +78,7 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
         tokens,
         hasher,
         Generator(),
-        ("catalog:read", "resources:read"),
+        PersonalTokenPolicy(("catalog:read", "resources:read")),
     )
     reader = PersonalTokenQueryHandler(tokens)
     issued = asyncio.run(
@@ -112,7 +131,9 @@ def test_rotation_locks_token_before_owner_check():
             return "secret"
 
     tokens = Tokens()
-    handler = RotatePersonalTokenHandler(tokens, Hasher(), Generator(), ("catalog:read",))
+    handler = RotatePersonalTokenHandler(
+        tokens, Hasher(), Generator(), PersonalTokenPolicy(("catalog:read",))
+    )
     assert not asyncio.run(
         handler.execute(RotatePersonalTokenCommand(actor_id=uuid4(), token_id=token_id))
     ).rotated
@@ -159,7 +180,9 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
         def generate(self):
             return "replacement-secret"
 
-    handler = RotatePersonalTokenHandler(Tokens(), Hasher(), Generator(), ("catalog:read",))
+    handler = RotatePersonalTokenHandler(
+        Tokens(), Hasher(), Generator(), PersonalTokenPolicy(("catalog:read",))
+    )
     rotation = asyncio.run(
         handler.execute(RotatePersonalTokenCommand(actor_id=owner, token_id=old_id))
     )

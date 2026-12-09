@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
+from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PersonalTokenIssued
 from identity.domain.errors import IdentityValidationError
@@ -18,11 +19,11 @@ class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
         tokens: ApiTokenRepository,
         hasher: TokenHasher,
         generator: TokenGenerator,
-        allowed_scopes: tuple[str, ...],
+        token_policy: PersonalTokenPolicy,
     ) -> None:
         self.tokens = tokens
         self.hasher, self.generator = hasher, generator
-        self.allowed_scopes = allowed_scopes
+        self.token_policy = token_policy
 
     async def execute(self, command: CreatePersonalTokenCommand) -> PersonalTokenIssued:
         project_id = command.project_id
@@ -31,7 +32,9 @@ class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
         name = PersonalTokenName(command.name).value
         lifetime = TokenLifetime(command.hours)
         scopes = TokenScopes.select(
-            command.scopes, allowed=self.allowed_scopes, defaults=self.allowed_scopes
+            command.scopes,
+            allowed=self.token_policy.allowed_scopes,
+            defaults=self.token_policy.allowed_scopes,
         ).values
         now = datetime.now(UTC)
         expires_at = now + timedelta(hours=lifetime.hours)

@@ -102,6 +102,30 @@ class ResourceLifecycle:
             )
         )
 
+    def lease_expired(self, now: datetime) -> bool:
+        if now.tzinfo is None:
+            raise DomainError("Current time must be timezone-aware.")
+        return self.resource.lease.expires_at <= now
+
+    def requires_deletion(self, now: datetime) -> bool:
+        return self.resource.desired_state is DesiredState.DELETED or self.lease_expired(now)
+
+    def reopen_cleanup(self) -> "ResourceLifecycle":
+        resource = self.resource
+        if (
+            resource.desired_state is not DesiredState.DELETED
+            or resource.status is not ResourceStatus.DELETED
+        ):
+            return self
+        return ResourceLifecycle(
+            replace(
+                resource,
+                status=ResourceStatus.DELETING,
+                revision=resource.revision + 1,
+                generation=resource.generation + 1,
+            )
+        )
+
     def record_status(
         self,
         target: ResourceStatus,

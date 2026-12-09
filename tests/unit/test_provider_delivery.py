@@ -25,7 +25,7 @@ def test_provider_credential_cipher_binds_ciphertext_to_connector_and_key():
         cipher.decrypt(connector_id, ciphertext, "key-b")
 
 
-def test_delivery_resolves_repository_through_actor_project_and_write_role():
+def test_delivery_resolves_repository_inside_authorized_project_scope():
     project_id, user_id, repository_id = uuid4(), uuid4(), uuid4()
     connector = Connector(uuid4(), project_id, Provider.GITHUB, "octo", user_id)
     credential = ConnectorCredential(connector, "token")
@@ -41,22 +41,18 @@ def test_delivery_resolves_repository_through_actor_project_and_write_role():
     )
 
     class Integrations:
-        async def repository_for_user(self, **kwargs):
+        async def repository_for_project(self, **kwargs):
             assert kwargs == {
                 "project_id": project_id,
                 "repository_id": repository_id,
-                "user_id": user_id,
-                "write": True,
             }
             return repository, credential
 
     slug, resolved = asyncio.run(
         connector_for(
             Integrations(),
-            user_id,
             project_id,
             repository_id,
-            write=True,
         )
     )
     assert slug == "octo/repo"

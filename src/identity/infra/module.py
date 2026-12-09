@@ -16,9 +16,13 @@ from identity.application.accounts.complete_password_setup.command import (
 from identity.application.accounts.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
+from identity.application.accounts.create_user.command import CreateUserCommand
+from identity.application.accounts.set_user_status.command import SetUserStatusCommand
+from identity.application.accounts.start_password_setup.command import StartPasswordSetupCommand
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
+from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
 from identity.application.authentication.authenticate_session.query import (
@@ -26,7 +30,7 @@ from identity.application.authentication.authenticate_session.query import (
 )
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
-from identity.application.authentication.login.result import LoginResult
+from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.dispatch import ActionPrecondition
 from identity.application.interfaces.dispatch import IdentityModule as IdentityModuleContract
 from identity.application.interfaces.security import TokenHasher
@@ -60,6 +64,13 @@ from shared.result import Result
 
 ResultT = TypeVar("ResultT")
 UnitValueT = TypeVar("UnitValueT")
+_SYSTEM_SUBJECT = UUID("00000000-0000-0000-0000-000000000000")
+_SYSTEM_COMMANDS = (
+    CreateUserCommand,
+    SetUserStatusCommand,
+    StartPasswordSetupCommand,
+    RevokeApiTokenCommand,
+)
 
 _EXPECTED_ERRORS = (
     AuthenticationRejected,
@@ -70,9 +81,6 @@ _EXPECTED_ERRORS = (
 )
 
 IDENTITY_HANDLER_REGISTRY = HandlerInspector.inspect(identity_application)
-
-
-IDENTITY_REQUEST_COMMANDS_AND_QUERIES: tuple[type[object], ...] = ()
 
 
 class IdentityModule(IdentityModuleContract):
@@ -92,6 +100,8 @@ class IdentityModule(IdentityModuleContract):
     async def _execute(self, command: Command[ResultT]) -> ResultT:
         if type(command) not in IDENTITY_HANDLER_REGISTRY.commands:
             return await self._mediator.execute(command)
+        if isinstance(command, _SYSTEM_COMMANDS):
+            return cast(ResultT, await self._execute_system(command))
         if isinstance(command, LoginCommand):
             return cast(ResultT, await self._login(command))
         if isinstance(command, CompletePasswordSetupCommand):
@@ -100,6 +110,22 @@ class IdentityModule(IdentityModuleContract):
         if isinstance(command, ChangePasswordCommand):
             return cast(ResultT, await self._change_password(command, precondition))
         return await self._dispatch_action(lambda mediator: mediator.execute(command), precondition)
+
+    async def _execute_system(self, command: Command[ResultT]) -> ResultT:
+        action = getattr(command, "authorization_action", None)
+        if not isinstance(action, str):
+            raise TypeError("System commands must declare an authorization action")
+        resource_id = getattr(command, "token_id", None)
+        facts = AuthorizationRequest(
+            subject_id=_SYSTEM_SUBJECT,
+            action=action,
+            resource_kind="system",
+            resource_id=resource_id,
+            role="system",
+        )
+        authorizer = await self._container.get(AuthorizationDecisionPort)
+        await require_authorized(authorizer, command, facts, AuthorizationDenied())
+        return await self._dispatch_action(lambda mediator: mediator.execute(command))
 
     async def _login(self, command: LoginCommand) -> LoginResult:
         # Commit the credential read before running an expensive password check.
@@ -112,12 +138,17 @@ class IdentityModule(IdentityModuleContract):
         async with self._container(scope=Scope.ACTION) as write_container:
             handler = await write_container.get(LoginHandler)
             unit = await write_container.get(SqlAlchemyUnitOfWork)
-            return await self._run_uow(
+            outcome = await self._run_uow(
                 unit,
                 lambda: handler.persist_login(
                     command, UserName(command.user_name).value, account, *prepared
                 ),
             )
+        if isinstance(outcome, LoginRejected):
+            # The rejected attempt and its audit/throttle changes are committed before translating
+            # the outcome to the public authentication failure.
+            raise SessionAuthenticationRejected()
+        return outcome
 
     async def _change_password(
         self, command: ChangePasswordCommand, precondition: ActionPrecondition

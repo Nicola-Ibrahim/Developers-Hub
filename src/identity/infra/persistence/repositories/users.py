@@ -1,12 +1,15 @@
 """SQLAlchemy repository for Identity user and password setup state."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from identity.domain.aggregates.login_throttle import LoginThrottle
 from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.user_repository import UserRepository
@@ -14,6 +17,8 @@ from identity.domain.records import (
     AccountCredentials,
     AccountProfile,
     AccountSessionDetails,
+    LoginAttemptState,
+    PasswordSetup,
     SecurityActivity,
 )
 from identity.domain.value_objects.credential_version import CredentialVersion
@@ -24,10 +29,6 @@ from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import LoginThrottleRow
 from identity.infra.persistence.models.user import InternalUserRow, PasswordSetupRow
 from shared.infra.persistence.audit import AuditEvent
-
-_THROTTLE_WINDOW = timedelta(minutes=15)
-_MAX_FAILURES = 6
-_LOCK_TIME = timedelta(minutes=15)
 
 
 class SQLAlchemyUserRepository(UserRepository):
@@ -48,7 +49,7 @@ class SQLAlchemyUserRepository(UserRepository):
         user = await self._session.scalar(
             select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
         )
-        if user is None or not user.active:
+        if user is None:
             return None
         user.display_name = display_name
         await self._record_activity(user_id, user_id, None, "profile_updated", "succeeded", now)
@@ -126,21 +127,16 @@ class SQLAlchemyUserRepository(UserRepository):
             active=user.active,
         )
 
-    async def record_login_attempt(
+    async def load_login_attempt_state(
         self,
         *,
         user_name: str,
         username_digest: str,
-        expected_version: int | None,
-        accepted: bool,
         now: datetime,
-        replacement_password_hash: str | None = None,
-    ) -> tuple[UUID, str, int] | None:
+    ) -> LoginAttemptState:
         user = await self._session.scalar(
             select(InternalUserRow).where(InternalUserRow.name == user_name).with_for_update()
         )
-        if user is None:
-            return None
         await self._session.execute(
             insert(LoginThrottleRow)
             .values(username_digest=username_digest, failures=0, window_started_at=now)
@@ -152,26 +148,44 @@ class SQLAlchemyUserRepository(UserRepository):
             .with_for_update()
         )
         assert throttle is not None
-        if throttle.locked_until is not None and throttle.locked_until > now:
-            return None
-        if not accepted or not user.active or user.password_hash is None:
-            if throttle.window_started_at + _THROTTLE_WINDOW <= now:
-                throttle.failures = 0
-                throttle.window_started_at = now
-                throttle.locked_until = None
-            throttle.failures += 1
-            if throttle.failures >= _MAX_FAILURES:
-                throttle.locked_until = now + _LOCK_TIME
-            await self._record_activity(None, user.id, None, "login_rejected", "failed", now)
-            return None
-        if user.credential_version != expected_version:
-            return None
-        if replacement_password_hash is not None:
-            user.password_hash = replacement_password_hash
-        throttle.failures = 0
-        throttle.window_started_at = now
-        throttle.locked_until = None
-        return user.id, user.name, user.credential_version
+        return LoginAttemptState(
+            user_id=user.id if user is not None else None,
+            user_name=user.name if user is not None else user_name,
+            password_hash=user.password_hash if user is not None else None,
+            credential_version=user.credential_version if user is not None else None,
+            active=user.active if user is not None else False,
+            throttle=LoginThrottle(
+                throttle.username_digest,
+                throttle.failures,
+                throttle.window_started_at,
+                throttle.locked_until,
+            ),
+        )
+
+    async def save_login_throttle(self, throttle: LoginThrottle) -> None:
+        row = await self._session.get(LoginThrottleRow, throttle.username_digest)
+        if row is None:
+            raise RuntimeError("Locked login throttle row disappeared")
+        row.failures = throttle.failures
+        row.window_started_at = throttle.window_started_at
+        row.locked_until = throttle.locked_until
+
+    async def record_login_rejected(self, user_id: UUID | None, now: datetime) -> None:
+        await self._record_activity(None, user_id, None, "login_rejected", "failed", now)
+
+    async def replace_login_password_hash(
+        self, *, user_id: UUID, expected_version: int, password_hash: str
+    ) -> bool:
+        result = await self._session.execute(
+            update(InternalUserRow)
+            .where(
+                InternalUserRow.id == user_id,
+                InternalUserRow.active.is_(True),
+                InternalUserRow.credential_version == expected_version,
+            )
+            .values(password_hash=password_hash)
+        )
+        return cast(CursorResult[Any], result).rowcount == 1
 
     async def load_session_account(
         self, user_id: UUID, *, lock_for_update: bool = False, shared_lock: bool = False
@@ -284,10 +298,14 @@ class SQLAlchemyUserRepository(UserRepository):
                 PasswordSetupRow.digest == digest, PasswordSetupRow.user_id == user_id
             )
         )
-        if setup is None or setup.consumed_at is not None or setup.expires_at <= now:
+        if setup is None:
+            return None
+        account = self._to_domain_user(user)
+        password_setup = PasswordSetup(setup.user_id, setup.expires_at, setup.consumed_at)
+        if not password_setup.can_be_consumed(now=now, user_active=account.active):
             return None
         await self._invalidate_password_setups(user_id, now)
-        updated = self._to_domain_user(user).change_credentials(password)
+        updated = account.change_credentials(password)
         user.password_hash = password_hash
         user.credential_version = updated.credential_version.value
         await self._record_activity(

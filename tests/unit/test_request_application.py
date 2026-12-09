@@ -70,7 +70,10 @@ from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_directory import ProjectAccessReferences
 from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.resource_management.admission import ResourceAdmission
+from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
+from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 
@@ -139,13 +142,35 @@ class FakePlatformLedgerRepository:
             raise self.replay_error
         return self.replay
 
-    async def accept_database_request(self, *, project_id, actor_id, lifecycle, key, request_hash):
+    async def lock_admission(self, *, project_id, actor_id, lifecycle, key, request_hash):
+        self.calls.append(("lock_admission", project_id, actor_id, lifecycle, key, request_hash))
+        if self.replay_error is not None:
+            raise self.replay_error
+        if self.replay is not None:
+            return self.replay
+        unlimited = Capacity(100, 100000, 100000, 100000)
+        empty = Capacity(0, 0, 0, 0)
+        return ResourceAdmission(
+            project_id,
+            lifecycle.resource.environment_id,
+            lifecycle.resource.specification.target_id,
+            empty,
+            unlimited,
+            empty,
+            unlimited,
+            NOW,
+        )
+
+    async def accept_database_request(
+        self, *, project_id, actor_id, lifecycle, admission, key, request_hash
+    ):
         self.calls.append(
             (
                 "accept_database_request",
                 project_id,
                 actor_id,
                 lifecycle,
+                admission,
                 key,
                 request_hash,
             )
@@ -204,9 +229,9 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 assert (project_name, team_name) == ("demo", "platform")
                 return ProjectAccessReferences(PROJECT_ID, TEAM_ID)
 
-        result = await CreateProjectHandler(Directory(), repository, repository).execute(
-            CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",))
-        )
+        result = await CreateProjectHandler(
+            Directory(), repository, repository, ProjectQuotaPolicy()
+        ).execute(CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",)))
 
         self.assertTrue(result.configured)
         self.assertEqual(repository.calls[0], ("get", PROJECT_ID))

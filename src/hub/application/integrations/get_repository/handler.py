@@ -14,7 +14,6 @@ class GetRepositoryHandler(QueryHandler[GetRepositoryQuery]):
         repository = await self.repository.get_repository(
             project_id=query.project_id,
             repository_id=query.repository_id,
-            user_id=query.actor_id,
         )
         if repository is None:
             raise PlatformRequestError(

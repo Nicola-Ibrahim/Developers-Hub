@@ -39,6 +39,7 @@ from identity.application.authentication.authenticate_session.handler import (
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
+from identity.application.authentication.login.result import LoginRejected
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.authentication.logout.handler import LogoutHandler
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
@@ -178,9 +179,12 @@ class IdentityFixture:
                 users, repository = _identity_repositories(session)
                 project_access = SQLAlchemyProjectAccessRules(session)
                 handler = build_handler(users, repository, project_access)
-                return await SqlAlchemyUnitOfWork(session).run(
+                outcome = await SqlAlchemyUnitOfWork(session).run(
                     lambda: handler.execute(command), lambda result: result
                 )
+                if isinstance(outcome, LoginRejected):
+                    raise SessionAuthenticationRejected()
+                return outcome
 
         return Action()
 
@@ -540,6 +544,9 @@ def test_persistent_username_throttle_blocks_retries_without_revealing_account(p
     service = IdentityFixture(sessions, lambda: datetime.now(UTC))
 
     async def exercise():
+        unknown_name = f"missing-{uuid4()}"
+        with pytest.raises(SessionAuthenticationRejected):
+            await perform_login(service, unknown_name, "incorrect password", None)
         for _ in range(6):
             with pytest.raises(SessionAuthenticationRejected):
                 await perform_login(service, user_name, "incorrect password", None)
@@ -552,6 +559,11 @@ def test_persistent_username_throttle_blocks_retries_without_revealing_account(p
             assert throttle.failures == 6
             assert throttle.locked_until is not None
             assert session.query(SessionRow).count() == 0
+            unknown_throttle = session.get(LoginThrottleRow, service.digest(unknown_name))
+            assert unknown_throttle is not None and unknown_throttle.failures == 1
+            assert (
+                session.query(IdentityActivityRow).filter_by(action="login_rejected").count() == 8
+            )
 
     try:
         asyncio.run(exercise())
