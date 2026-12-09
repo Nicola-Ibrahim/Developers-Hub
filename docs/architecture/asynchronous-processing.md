@@ -21,21 +21,19 @@ flowchart TB
         Operation[("Operation")]
         Reservation[("Reservation")]
         Idempotency[("Idempotency Record")]
-        Activity[("Activity Record")]
         Outbox[("Outbox Message")]
     end
     R --> Resource
     R --> Operation
     R --> Reservation
     R --> Idempotency
-    R --> Activity
     O --> Outbox
     M -.->|Controls commit or rollback| TX
     classDef transaction fill:#17342e,stroke:#4ade80,color:#f1f5f9
-    class Resource,Operation,Reservation,Idempotency,Activity,Outbox transaction
+    class Resource,Operation,Reservation,Idempotency,Outbox transaction
 ```
 
-The repository locks quota rows and reads current reservations into `ResourceAdmission`. The handler applies the domain capacity invariant while those locks remain held in the Module transaction, then coordinates acceptance through the repository. Resource operation claims, heartbeats, completion, cancellation, retry eligibility, and lifecycle transitions are represented by domain behavior and persisted in short worker transactions. The repository atomically saves the resource, operation, reservation, idempotency record, activity, and outbox message.
+The repository locks quota rows and reads current reservations into `ResourceAdmission`. The handler applies the domain capacity invariant while those locks remain held in the Module transaction, then coordinates acceptance through the repository. Resource operation claims, heartbeats, completion, cancellation, retry eligibility, and lifecycle transitions are represented by domain behavior and persisted in short worker transactions. The action atomically saves the resource, operation, reservation, idempotency record, and required outbox message.
 
 ## Resource request sequence
 
@@ -74,7 +72,7 @@ sequenceDiagram
         H->>E: Apply capacity policy
         H->>R: accept_database_request
         R->>DB: Persist resource and operation
-        R->>DB: Persist reservation and activity
+        R->>DB: Persist reservation and operation state
         R->>DB: Persist idempotency record
         R->>O: Enqueue resource operation
         O->>DB: Insert outbox message

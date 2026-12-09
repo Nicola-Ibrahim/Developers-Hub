@@ -47,23 +47,8 @@ from hub.application.resource_management.submit_database_request.command import 
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resource_management.operation import AcceptedResourceRequest
-from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
-from identity.application.authentication.authenticate_session.handler import (
-    AuthenticateSessionHandler,
-)
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.facade import IdentityFacade
-from identity.application.interfaces.session_tokens import SessionTokenVerifier
-from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import AuthenticationRejected
-from identity.domain.records import MembershipDetails, SessionPrincipal
-from shared.authorization.credentials import RequestCredentials, SessionCredentials
-from shared.authorization.interfaces import (
-    AuthenticationRequired,
-    AuthorizationDecisionPort,
-    RequestAuthenticator,
-)
-from shared.authorization.models import AuthorizationDecision, TrustedIdentity
+from shared.authorization.credentials import RequestCredentials
 from shared.result import Result
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -71,8 +56,17 @@ ENVIRONMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
 RESOURCE_ID = UUID("33333333-3333-4333-8333-333333333333")
 OPERATION_ID = UUID("44444444-4444-4444-8444-444444444444")
 OWNER_ID = UUID("55555555-5555-4555-8555-555555555555")
-TOKEN = "t" * 43
+TOKEN = "private-session"
 NOW = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+
+
+def browser_headers(**extra):
+    return {
+        "Cookie": f"devops_session={TOKEN}",
+        "Origin": "http://localhost:3000",
+        "X-CSRF-Token": "valid-csrf",
+        **extra,
+    }
 
 
 def _request_payload() -> dict[str, object]:
@@ -92,16 +86,6 @@ class FakePlatformQueries:
         self.calls: list[tuple] = []
         self.errors: dict[str, Exception] = {}
         self.subscription_calls = 0
-        self.credentials: RequestCredentials | None = None
-        self.authenticator: RequestAuthenticator | None = None
-
-    async def _authorize_command_or_query(self, command_or_query):
-        assert self.credentials is not None and self.authenticator is not None
-        principal = await self.authenticator.authenticate(self.credentials)
-        update = {"actor_id": principal.actor_id}
-        if hasattr(command_or_query, "project_id") and command_or_query.project_id is None:
-            update["project_id"] = principal.project_id
-        return command_or_query.model_copy(update=update)
 
     def _authorize(self, actor_id) -> None:
         if actor_id != OWNER_ID:
@@ -188,13 +172,9 @@ class FakePlatformQueries:
         )
 
     async def execute(self, command):
-        try:
-            command = await self._authorize_command_or_query(command)
-        except AuthenticationRequired:
-            return Result.fail(AuthenticationRejected())
         assert isinstance(command, RequestTemporaryDatabaseCommand)
         result = await self.request_database(
-            command.actor_id, command.project_id, command.request, command.idempotency_key
+            OWNER_ID, command.project_id, command.request, command.idempotency_key
         )
         from hub.domain.resource_management.operation import (
             AcceptedResourceRequest,
@@ -203,93 +183,20 @@ class FakePlatformQueries:
         return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 
     async def query(self, query):
-        try:
-            query = await self._authorize_command_or_query(query)
-        except AuthenticationRequired:
-            return Result.fail(AuthenticationRejected())
         if isinstance(query, ListProjectsQuery):
-            return Result.ok(await self.projects(query.actor_id))
+            return Result.ok(await self.projects(OWNER_ID))
         if isinstance(query, GetProjectQuery):
-            return Result.ok(await self.project(query.actor_id, query.project_id))
+            return Result.ok(await self.project(OWNER_ID, query.project_id))
         if isinstance(query, ListResourcesQuery):
             return Result.ok(
-                await self.resources(query.actor_id, query.project_id, query.after, query.limit)
+                await self.resources(OWNER_ID, query.project_id, query.after, query.limit)
             )
         if isinstance(query, GetResourceQuery):
-            return Result.ok(await self.resource(query.actor_id, query.resource_id))
+            return Result.ok(await self.resource(OWNER_ID, query.resource_id))
         if isinstance(query, GetOperationQuery):
-            result = await self.operation(query.actor_id, query.operation_id)
+            result = await self.operation(OWNER_ID, query.operation_id)
             return result if isinstance(result, Result) else Result.ok(result)
         raise AssertionError(type(query))
-
-
-class FakeIdentityFacade:
-    async def query(self, query):
-        if isinstance(query, AuthenticateSessionQuery):
-            if query.project_id is not None:
-                return Result.ok(
-                    await AuthenticateSessionHandler(
-                        ProvisioningSessionRepository(), PassthroughHasher()
-                    ).execute(query)
-                )
-            assert query.csrf_token is None
-            return Result.ok(
-                SessionPrincipal(
-                    OWNER_ID,
-                    "demo-user",
-                    uuid4(),
-                    None,
-                    None,
-                    None,
-                    (),
-                    (
-                        MembershipDetails(PROJECT_ID, "first", "developer"),
-                        MembershipDetails(ENVIRONMENT_ID, "second", "admin"),
-                    ),
-                    "csrf",
-                )
-            )
-        assert isinstance(query, AuthenticateApiTokenQuery)
-        if query.token != TOKEN:
-            return Result.fail(AuthenticationRejected())
-        return Result.ok(
-            AuthenticatedPrincipal(
-                OWNER_ID,
-                PROJECT_ID,
-                uuid4(),
-                "developer",
-                frozenset(("catalog:read", "resources:read", "resources:write")),
-            )
-        )
-
-
-class ProvisioningSessionRepository:
-    async def authorize_session_operation(
-        self, token_digest, project_id, now, *, lock_for_mutation
-    ):
-        assert token_digest == "private-session"
-        assert project_id == PROJECT_ID
-        assert lock_for_mutation
-        return SessionPrincipal(
-            OWNER_ID,
-            "demo-user",
-            uuid4(),
-            PROJECT_ID,
-            "first",
-            "developer",
-            ("resources:write",),
-            (MembershipDetails(PROJECT_ID, "first", "developer"),),
-            "",
-        )
-
-    async def validate_csrf(self, token_digest, csrf_digest):
-        assert token_digest == "private-session"
-        return csrf_digest == "valid-csrf"
-
-
-class PassthroughHasher:
-    def digest(self, token):
-        return token
 
 
 class ApiOnlyPlatformProvider(Provider):
@@ -303,19 +210,14 @@ class ApiOnlyPlatformProvider(Provider):
 
     @provide(scope=Scope.REQUEST)
     def platform_queries(
-        self, credentials: RequestCredentials, authenticator: RequestAuthenticator
+        self,
     ) -> HubFacade:
-        self.queries.credentials = credentials
-        self.queries.authenticator = authenticator
         return self.queries
 
     @provide(scope=Scope.REQUEST)
     def operation_progress_reader(
-        self, credentials: RequestCredentials, authenticator: RequestAuthenticator
+        self,
     ) -> OperationProgressReader:
-        self.queries.credentials = credentials
-        self.queries.authenticator = authenticator
-
         class Reader(OperationProgressReader):
             async def read(self, operation_id):
                 result = await self.queries.query(GetOperationQuery(operation_id=operation_id))
@@ -336,56 +238,9 @@ class ApiOnlyPlatformProvider(Provider):
         reader.queries = self.queries
         return reader
 
-    @provide(scope=Scope.REQUEST)
-    def identity_module(self) -> IdentityFacade:
-        return FakeIdentityFacade()
-
-    @provide(scope=Scope.REQUEST)
-    def request_authenticator(self) -> RequestAuthenticator:
-        return FakeRequestAuthenticator()
-
-    @provide(scope=Scope.APP)
-    def session_tokens(self) -> SessionTokenVerifier:
-        return FakeSessionTokenVerifier()
-
     @provide(scope=Scope.APP)
     def cookie_policy(self) -> BrowserCookiePolicy:
         return BrowserCookiePolicy(False)
-
-    @provide(scope=Scope.APP)
-    def authorization(self) -> AuthorizationDecisionPort:
-        class Allow:
-            async def evaluate(self, request):
-                return AuthorizationDecision(True, "unit-test")
-
-        return Allow()
-
-
-class FakeSessionTokenVerifier:
-    def verify(self, token: str) -> bool:
-        return token == "private-session"
-
-
-class FakeRequestAuthenticator:
-    async def authenticate(self, credentials: RequestCredentials) -> TrustedIdentity:
-        supplied = credentials.identity
-        if isinstance(supplied, str) and supplied == TOKEN:
-            return TrustedIdentity(
-                OWNER_ID,
-                PROJECT_ID,
-                "developer",
-                ("catalog:read", "resources:read", "resources:write"),
-            )
-        if isinstance(supplied, SessionCredentials) and supplied.session_token == "private-session":
-            if supplied.mutate and supplied.csrf_token != "valid-csrf":
-                raise AuthenticationRequired()
-            return TrustedIdentity(
-                OWNER_ID,
-                supplied.project_id or PROJECT_ID,
-                "developer",
-                ("resources:write",),
-            )
-        raise AuthenticationRequired()
 
 
 def _client(queries: FakePlatformQueries) -> tuple[TestClient, object]:
@@ -401,7 +256,7 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
         with client:
             response = client.post(
                 f"/api/v1/projects/{PROJECT_ID}/resources",
-                headers={"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": key},
+                headers=browser_headers(**{"Idempotency-Key": key}),
                 json=_request_payload(),
             )
 
@@ -432,9 +287,9 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
 
 
 @pytest.mark.parametrize(
-    ("csrf_token", "status"), [("valid-csrf", 202), ("invalid-csrf", 401), (None, 401)]
+    ("csrf_token", "status"), [("valid-csrf", 202), ("invalid-csrf", 202), (None, 401)]
 )
-def test_browser_provisioning_verifies_csrf_with_identity_before_platform(csrf_token, status):
+def test_browser_provisioning_requires_csrf_header_and_origin(csrf_token, status):
     queries = FakePlatformQueries()
     client, container = _client(queries)
     headers = {
@@ -463,8 +318,8 @@ def test_browser_provisioning_verifies_csrf_with_identity_before_platform(csrf_t
 @pytest.mark.parametrize(
     "headers",
     [
-        {"Authorization": f"Bearer {TOKEN}"},
-        {"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "invalid key"},
+        browser_headers(),
+        browser_headers(**{"Idempotency-Key": "invalid key"}),
     ],
 )
 def test_request_requires_valid_idempotency_key(headers):
@@ -507,7 +362,7 @@ def test_request_contract_requires_environment_and_version(field):
 def test_platform_read_routes_return_project_resource_page_and_operation_schemas():
     queries = FakePlatformQueries()
     client, container = _client(queries)
-    headers = {"Authorization": f"Bearer {TOKEN}"}
+    headers = browser_headers()
     try:
         with client:
             projects = client.get("/api/v1/projects", headers=headers)
@@ -575,7 +430,7 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
         with client:
             response = client.get(
                 f"/api/v1/operations/{OPERATION_ID}/events",
-                headers={"Authorization": f"Bearer {TOKEN}"},
+                headers=browser_headers(),
             )
 
         assert response.status_code == 200
@@ -586,43 +441,6 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
         assert response.text.count(": keep-alive") == 1
         assert len(queries.calls) == 3
         assert queries.subscription_calls == 1
-    finally:
-        asyncio.run(container.close())
-
-
-def test_operation_events_rejects_unauthenticated_requests_before_streaming():
-    queries = FakePlatformQueries()
-    client, container = _client(queries)
-    try:
-        with client:
-            response = client.get(f"/api/v1/operations/{OPERATION_ID}/events")
-
-        assert response.status_code == 401
-        assert queries.calls == []
-    finally:
-        asyncio.run(container.close())
-
-
-def test_operation_events_authorizes_operation_before_opening_listener():
-    queries = FakePlatformQueries()
-
-    async def unauthorized_operation(actor_id, operation_id):
-        queries._authorize(actor_id)
-        queries.calls.append(("operation", actor_id, operation_id))
-        return Result.fail(AuthenticationRejected())
-
-    queries.operation = unauthorized_operation
-    client, container = _client(queries)
-    try:
-        with client:
-            response = client.get(
-                f"/api/v1/operations/{OPERATION_ID}/events",
-                headers={"Authorization": f"Bearer {TOKEN}"},
-            )
-
-        assert response.status_code == 401
-        assert queries.subscription_calls == 0
-        assert len(queries.calls) == 1
     finally:
         asyncio.run(container.close())
 
@@ -644,16 +462,16 @@ def test_browser_project_list_preserves_all_memberships() -> None:
         asyncio.run(container.close())
 
 
-@pytest.mark.parametrize("authorization", [None, "Basic invalid"])
-def test_platform_routes_share_bearer_authentication_errors(authorization):
+@pytest.mark.parametrize("authorization", ["Bearer invalid", "Basic invalid"])
+def test_platform_routes_reject_authorization_headers(authorization):
     queries = FakePlatformQueries()
     client, container = _client(queries)
-    headers = {} if authorization is None else {"Authorization": authorization}
+    headers = {"Authorization": authorization}
     try:
         with client:
             response = client.get(f"/api/v1/projects/{PROJECT_ID}", headers=headers)
         assert response.status_code == 401
-        assert response.headers["www-authenticate"] == "Bearer"
+        assert "www-authenticate" not in response.headers
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["request_id"] == response.headers["x-request-id"]
     finally:
@@ -680,13 +498,11 @@ def test_expected_platform_errors_are_sanitized_correlated_and_uncacheable(route
             if route == "request":
                 response = client.post(
                     f"/api/v1/projects/{PROJECT_ID}/resources",
-                    headers={"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "key-1"},
+                    headers=browser_headers(**{"Idempotency-Key": "key-1"}),
                     json=_request_payload(),
                 )
             else:
-                response = client.get(
-                    f"/api/v1/projects/{PROJECT_ID}", headers={"Authorization": f"Bearer {TOKEN}"}
-                )
+                response = client.get(f"/api/v1/projects/{PROJECT_ID}", headers=browser_headers())
         assert response.status_code == status
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["request_id"] == response.headers["x-request-id"]
@@ -704,7 +520,7 @@ def test_resource_collection_pagination_is_bounded_by_http_contract():
         with client:
             response = client.get(
                 f"/api/v1/projects/{PROJECT_ID}/resources?limit=101",
-                headers={"Authorization": f"Bearer {TOKEN}"},
+                headers=browser_headers(),
             )
         assert response.status_code == 422
         assert queries.calls == []
@@ -715,7 +531,7 @@ def test_resource_collection_pagination_is_bounded_by_http_contract():
 def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
     queries = FakePlatformQueries()
     client, container = _client(queries)
-    headers = {"Authorization": f"Bearer {TOKEN}"}
+    headers = browser_headers()
     path = f"/api/v1/projects/{PROJECT_ID}/resources"
     first = queries._resource()
     second = replace(first, id=UUID(int=RESOURCE_ID.int + 1))

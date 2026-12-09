@@ -1,17 +1,14 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
-from uuid import uuid4
 
 import pytest
 from dishka import Provider, Scope, provide
-from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
-    async_sessionmaker,
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
@@ -19,16 +16,13 @@ from sqlalchemy.pool import NullPool
 from api.app import create_app
 from api.composition import make_api_container
 from backend_settings import BackendSettings
-from identity.application.interfaces.facade import IdentityFacade
-from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
-from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from identity.domain.records import ApiTokenStatus
-from identity.infra.persistence.repositories.api_tokens import SQLAlchemyApiTokenRepository
+from identity.contracts import IdentityFacade
+from identity.domain.interfaces.session_repository import SessionRepository
+from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
-TOKEN = "synthetic-token-secret-that-is-never-logged"
 
 
 class FakeSession:
@@ -67,34 +61,6 @@ class FakeSession:
         self.events.append("close")
         if self.fail_close:
             raise self.fail_close
-
-
-class FakeApiTokenRepository:
-    def __init__(self, credential: ApiTokenAuthenticationDetails | None = None) -> None:
-        self.credential = credential
-
-    async def find_token_credential(self, digest: str) -> ApiTokenAuthenticationDetails | None:
-        return self.credential
-
-    async def find_api_token(self, token_id) -> ApiTokenStatus | None:
-        return None
-
-    async def revoke_api_token(self, token_id, revoked_at) -> None:
-        return None
-
-
-class CapturedResponses:
-    def __init__(self, app) -> None:
-        self.app = app
-        self.statuses: list[int] = []
-
-    async def __call__(self, scope, receive, send) -> None:
-        async def capture(message):
-            if message["type"] == "http.response.start":
-                self.statuses.append(message["status"])
-            await send(message)
-
-        await self.app(scope, receive, capture)
 
 
 def settings() -> tuple[BackendSettings, DatabaseSettings]:
@@ -307,8 +273,8 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
             assert callable(module.query)
             async with scope(scope=Scope.ACTION) as action:
                 unit = await action.get(SqlAlchemyUnitOfWork)
-                repository = await action.get(ApiTokenRepository)
-                assert isinstance(repository, SQLAlchemyApiTokenRepository)
+                repository = await action.get(SessionRepository)
+                assert isinstance(repository, SQLAlchemySessionRepository)
                 assert repository._session is unit.session
                 await unit.session.close()
                 return unit.session
@@ -325,52 +291,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
         await engine.dispose()
 
     asyncio.run(run())
-    assert len(sessions) == (2 if scope_kind == "same" else 2)
-    assert all(session.events == ["close"] for session in sessions)
-
-
-def test_http_commit_failure_returns_503_without_success_response_start(monkeypatch, caplog):
-    now = datetime.now(UTC)
-    repository = FakeApiTokenRepository(
-        ApiTokenAuthenticationDetails(
-            uuid4(),
-            uuid4(),
-            uuid4(),
-            "developer",
-            ("catalog:read",),
-            True,
-            now + timedelta(hours=1),
-            None,
-        )
-    )
-    session = FakeSession(fail_commit=SQLAlchemyError("database detail"))
-
-    class Overrides(Provider):
-        @provide(scope=Scope.APP, provides=async_sessionmaker[AsyncSession], override=True)
-        def sessions(self) -> async_sessionmaker[AsyncSession]:
-            return cast(async_sessionmaker[AsyncSession], lambda: session)
-
-        @provide(scope=Scope.ACTION, provides=ApiTokenRepository, override=True)
-        def api_tokens(self) -> ApiTokenRepository:
-            return cast(ApiTokenRepository, repository)
-
-    engine: AsyncEngine = create_async_engine(
-        "postgresql+psycopg://localhost:1/devops_hub_test", poolclass=NullPool
-    )
-    container = make_api_container(*settings(), engine=engine, overrides=(Overrides(),))
-    capture = CapturedResponses(configured_app(container=container))
-    try:
-        with TestClient(capture) as client:
-            response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {TOKEN}"})
-        assert response.status_code == 503, [
-            getattr(record, "exception_type", None) for record in caplog.records
-        ]
-        assert capture.statuses == [503]
-        assert "database detail" not in response.text
-        assert session.events == ["begin", "commit", "rollback", "close"]
-    finally:
-        asyncio.run(container.close())
-        asyncio.run(engine.dispose())
+    assert len(sessions) == 2
 
 
 @pytest.mark.parametrize("ownership", ["host", "caller_engine", "caller_container"])
@@ -394,6 +315,7 @@ def test_http_lifespan_disposes_only_host_owned_database(monkeypatch, ownership)
         container = None
         if ownership == "caller_container":
             container = make_api_container(*settings())
+            await container.get(AsyncEngine)
             app = configured_app(container=container)
         elif ownership == "caller_engine":
             app = configured_app(engine=engine)
@@ -403,7 +325,7 @@ def test_http_lifespan_disposes_only_host_owned_database(monkeypatch, ownership)
         # finalizes async generators and cannot model a still-running caller owner.
         async with app.router.lifespan_context(app):
             async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
-                assert (await client.get("/api/v1/me")).status_code == 401
+                assert (await client.get("/api/v1/me/profile")).status_code == 401
         if ownership == "host":
             assert len(disposed) == 1 and disposed[0] is not engine
         else:

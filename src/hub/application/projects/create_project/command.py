@@ -7,6 +7,7 @@ from shared.mediator import Command
 
 
 class CreateProjectCommand(BaseModel, Command[ProjectDetails]):
+    authorization_mode: ClassVar[str] = "internal"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "projects.create"
 

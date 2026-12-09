@@ -2,83 +2,65 @@
 
 [Architecture index](../README.md)
 
-Identity and Hub are logical bounded contexts within the same API application, not independently deployed microservices. Both use the shared control-plane database.
+Identity and Hub are logical bounded contexts in one API application and share the control-plane database.
 
 ## Context map
 
 ```mermaid
----
-config:
-  theme: dark
----
 flowchart TB
-    API["FastAPI Endpoints"]
-    subgraph I["Identity Bounded Context"]
-        IM["IdentityFacade"]
-        Auth["IdentityRequestAuthenticator"]
-        Accounts["Accounts"]
-        Authentication["Authentication"]
-        Sessions["Sessions"]
-        Tokens["API Tokens"]
+    API["FastAPI endpoints"]
+    subgraph Identity["Identity bounded context"]
+        IF["IdentityFacade"]
+        Accounts["Accounts and credentials"]
+        Auth["Login and browser sessions"]
         Profile["Profile"]
-        Auth --> IM
-        IM --> Accounts
-        IM --> Authentication
-        IM --> Sessions
-        IM --> Tokens
-        IM --> Profile
+        IF --> Accounts
+        IF --> Auth
+        IF --> Profile
     end
-    subgraph B["Hub Bounded Context"]
-        HM["HubFacade"]
+    subgraph Hub["Hub bounded context"]
+        HF["HubFacade"]
         Projects["Projects"]
-        Integrations["Integrations"]
-        Delivery["Delivery"]
-        Resources["Resource Management"]
-        HM --> Projects
-        HM --> Integrations
-        HM --> Delivery
-        HM --> Resources
+        Integrations["Provider and repository integrations"]
+        Delivery["External delivery status"]
+        Resources["Resource management"]
+        HF --> Projects
+        HF --> Integrations
+        HF --> Delivery
+        HF --> Resources
     end
-    API --> IM
-    API --> HM
-    HM -->|Authenticate through shared port| Auth
-    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
-    class IM,HM boundary
+    API --> IF
+    API --> HF
+    HF -->|"IdentityFacade contract: validate browser session"| IF
+    HF -->|"trusted facts and stable action"| OPA["OPA policy decision point"]
 ```
 
-The Hub depends on the shared `RequestAuthenticator` contract; Identity supplies its implementation.
+Hub uses Identity's public `IdentityFacade` contract to authenticate browser requests. Identity returns only the authenticated user and session identifiers. Hub reads project membership, repository access, ownership, and resource state from trusted database records inside the ACTION scope, then asks OPA before dispatching a protected operation.
 
 | Area | Responsibility |
 | --- | --- |
 | Accounts | User lifecycle and credentials |
-| Authentication | Credential verification |
-| Sessions | Browser session lifecycle |
-| API tokens | Issuance, verification and revocation |
-| Profile | User profile and security activity |
+| Authentication | Password verification and browser session creation |
+| Sessions | Browser session lifecycle and CSRF validation |
+| Profile | User profile |
 | Projects | Project metadata, environments and membership |
 | Integrations | Provider connectors, repositories and repository access |
 | Delivery | Provider-backed workflow and deployment operations |
 | Resource management | Temporary resources, quotas, leases and operations |
 
+There is no personal API token subsystem. Browser authentication uses a signed session cookie backed by a server-side session row. GitHub connector credentials and resource connection secrets are integration data, not user bearer tokens.
+
 ## Layer responsibilities
 
 ```mermaid
----
-config:
-  theme: dark
----
 flowchart TD
-    API["Presentation<br/>FastAPI"] -->|Invoke module contract| Module["Infrastructure Module"]
-    Module -->|Dispatch| App["Application Handlers"]
-    App -->|Use business behavior| Domain["Domain Models and Policies"]
-    App -->|Depend on| Ports["Repository / Provider Contracts"]
-    Module -->|Resolve adapters| Adapters["Infrastructure Adapters"]
-    Adapters -.->|Implement| Ports
-    Adapters -->|Map and reconstruct| Domain
-    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
-    class Module,Domain boundary
+    API["Presentation: FastAPI"] --> Facade["Module / Facade: authentication, OPA, transaction boundary"]
+    Facade --> Mediator["Mediator"] --> Handler["Application handler"]
+    Handler --> Domain["Domain behavior and invariants"]
+    Handler --> Ports["Repository and provider contracts"]
+    Adapters["Infrastructure adapters"] -.->|"implement"| Ports
+    Adapters --> DB[("PostgreSQL")]
+    Facade --> OPA["OPA"]
 ```
-
-Arrows indicate invocation or dependencies as labeled. Domain models are independent of transport, persistence and dependency injection frameworks. Some persistence adapters still coordinate domain policies and multi-record writes; see [transactions](transactions.md).
 
 Sources: [Identity](../../src/identity/) · [Hub](../../src/hub/) · [Shared authorization](../../src/shared/authorization/)

@@ -7,7 +7,7 @@ test_default_deny if {
 test_unknown_operation_denied_for_privileged_subject if {
 	verified := {
 		"action": "hub.unregistered.ManageEverything",
-		"subject": {"id": "user", "project_id": "project", "role": "admin", "scopes": ["resources:write"]},
+		"subject": {"id": "user", "type": "user", "project_role": "admin"},
 		"resource": {"kind": "resources", "project_id": "project", "owner_id": "user"},
 	}
 	result := decision with input as verified
@@ -20,8 +20,9 @@ test_policy_revision if {
 
 test_target_not_found_reason if {
 	result := decision with input as {
-		"subject": {"id": "u1", "role": "developer", "project_id": "p1", "scopes": ["resources:read"]},
+		"subject": {"id": "u1", "type": "user", "project_role": "developer"},
 		"action": "resources.get",
+		"requested_project_id": "p1",
 		"resource": {"kind": "resources", "project_id": "p1", "exists": false},
 	}
 	result.allow == false
@@ -30,8 +31,9 @@ test_target_not_found_reason if {
 
 test_owner_denial_reason if {
 	result := decision with input as {
-		"subject": {"id": "u1", "role": "developer", "project_id": "p1", "scopes": ["resources:write"]},
+		"subject": {"id": "u1", "type": "user", "project_role": "developer"},
 		"action": "resources.lease.renew",
+		"requested_project_id": "p1",
 		"resource": {"kind": "resources", "project_id": "p1", "owner_id": "u2", "exists": true},
 	}
 	result.allow == false

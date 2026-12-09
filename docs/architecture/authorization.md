@@ -2,132 +2,59 @@
 
 [Architecture index](../README.md)
 
-The Module is the Policy Enforcement Point (PEP). OPA is the Policy Decision Point (PDP). FastAPI extracts credentials and translates application failures into HTTP responses.
+HTTP accepts browser session cookies only. Identity validates the JWT signature and expiry, then validates the server-side session, account status, credential version, expiration, and CSRF token when a request changes state. The browser cookie is HttpOnly, Secure in production, and SameSite Lax. Personal API tokens and bearer-token API authentication are removed.
 
-## Authorization architecture
-
-```mermaid
----
-config:
-  theme: dark
----
-flowchart TD
-    API["FastAPI Endpoint"] --> M["HubFacade — PEP"]
-    M --> A["RequestAuthenticator"] --> I["IdentityFacade"]
-    I -->|Verify credentials| DB[("PostgreSQL")]
-    I -.->|Trusted identity via authenticator| M
-    subgraph Action["Hub ACTION transaction"]
-        F["Resolve target and trusted facts"]
-        Check{"Local prerequisites satisfied?"}
-        Evaluate["Module requests policy decision"]
-        Decision{"Module enforces decision"}
-        D["Mediator"] --> H["Handler"]
-        Failure["Raise expected failure"]
-        F --> Check
-        Check -->|Yes| Evaluate
-        Check -->|No| Failure
-        Evaluate --> Decision
-        Decision -->|Allow| D
-        Decision -->|Deny or unavailable| Failure
-    end
-    OPA["OPA — PDP"]
-    Policy["Rego Policies"] -.->|Defines policy| OPA
-    M --> F
-    F -->|Membership, ownership and roles| DB
-    Evaluate <-->|AuthorizationRequest / decision| OPA
-    H -->|Successful callback| Commit["Commit"]
-    Failure --> Rollback["Rollback"]
-    Commit --> OK["Result.ok"]
-    Rollback --> Error["Result.fail"]
-    classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
-    classDef failure fill:#33232a,stroke:#f87171,color:#f1f5f9
-    class M,OPA boundary
-    class Failure,Rollback,Error failure
-```
-
-The diagram shows an ordinary authenticated project operation. Missing or invalid authentication fails before the Hub transaction. Missing targets, membership and incompatible project restrictions may be rejected before OPA is called.
-
-## Authorization sequence
+## Request authorization flow
 
 ```mermaid
----
-config:
-  theme: dark
----
 sequenceDiagram
     participant API as FastAPI
-    participant M as HubFacade
-    participant A as RequestAuthenticator
+    participant H as HubFacade
     participant I as IdentityFacade
-    participant U as UnitOfWork
     participant DB as PostgreSQL
+    participant F as Hub facts reader
     participant O as OPA
-    participant D as Mediator
-    API->>M: Command or query
-    M->>A: Authenticate request credentials
-    A->>I: Authenticate token or browser session
-    I->>DB: Verify credentials in Identity action
-    alt Authentication rejected
-        I-->>A: Failed Result
-        A-->>M: AuthenticationRequired
-        M-->>API: Result.fail
-        API->>API: Map to HTTP 401
-    else Authenticated
-        I-->>A: Principal
-        A-->>M: TrustedIdentity
-        M->>U: Run action callback
-        U->>DB: Begin transaction
-        U->>M: Execute callback
-        M->>DB: Resolve target, membership and ownership
-        Note over M,DB: Repository role loaded for delivery when applicable
-        alt Prerequisites rejected
-            M-->>U: Raise expected failure
-            U->>DB: Rollback
-            U-->>M: Re-raise
-            M-->>API: Result.fail
-        else Prerequisites satisfied
-            M->>O: Evaluate stable business action
-            alt Allowed and operation succeeds
-                O-->>M: Allow
-                M->>D: Dispatch authorized message
-                D-->>M: Value
-                M-->>U: Callback result
-                U->>DB: Commit
-                U-->>M: Committed value
-                M-->>API: Result.ok
-            else Denied or evaluation fails
-                O-->>M: Denial or evaluation error
-                M-->>U: Raise authorization failure
-                U->>DB: Rollback
-                U-->>M: Re-raise
-                M-->>API: Result.fail
-                API->>API: HTTP 403, concealed 404 or 503
-            end
-        end
+    participant M as Mediator
+    participant U as Unit of Work
+    API->>H: Typed command or query + browser credentials
+    H->>I: Authenticate session and CSRF when required
+    I->>DB: Verify JWT-backed database session
+    I-->>H: AuthenticatedPrincipal(user_id, session_id)
+    H->>U: Open ACTION transaction
+    H->>F: Read current membership, repository, ownership and target facts
+    F->>DB: Scoped reads and required locks
+    H->>O: Evaluate declared business action and trusted facts
+    alt Allowed
+        O-->>H: Allow
+        H->>M: Dispatch authorized message
+        M-->>H: Result value
+        H->>U: Commit
+        H-->>API: Result.ok
+    else Denied or OPA unavailable
+        O-->>H: Deny or error
+        H->>U: Roll back
+        H-->>API: Result.fail
     end
 ```
 
-Trusted actor and project identifiers are supplied to dispatch by the Module. API-token project restrictions and browser credentials (including applicable CSRF checks) are enforced. Internal project-registration and first-admin commands use a separate system authorization path.
+OPA is the single application permission decision point. The Module boundary is the enforcement point. Authorization facts come from PostgreSQL through the Hub persistence adapter in the same ACTION session as repositories. The request includes only authenticated user identity, the message's stable action, and the facts required for that operation. It never includes credentials or complete command payloads. Missing membership and permission are explicit facts; OPA denies by default. OPA failures and malformed decisions fail closed.
 
-## Project and repository roles
+## Trusted authorization facts
 
 ```mermaid
----
-config:
-  theme: dark
----
-flowchart TD
-    User["User"] --> Membership["Project Membership"]
-    Membership --> Project["Project"]
-    Membership --> PR["Role: admin or developer"]
-    Project -->|Contains| Repository["Connected Repository"]
-    User --> Access["Repository Access"]
-    Access --> Repository
-    Access --> RR["Role: editor or viewer"]
+flowchart LR
+    Cookie["HttpOnly session cookie"] --> Identity["IdentityFacade"]
+    Identity -->|User and session IDs| Hub["HubFacade"]
+    Hub --> Facts["ACTION-scoped PostgreSQL facts reader"]
+    Facts -->|Membership / project role| DB[("PostgreSQL")]
+    Facts -->|Repository role / target / owner| DB
+    Hub -->|Subject + action + resource| OPA["OPA / Rego"]
+    OPA -->|Allow or deny| Hub
+    Hub -->|Allowed operation| Mediator
 ```
 
-Project administrators can manage connected repositories for their project. Developers need an explicit repository role: `viewer` for reads and `editor` for writes. These roles govern access through Developers-Hub, not GitHub account permissions. Project membership and repository access are distinct relationships. The Module resolves the current repository role under a shared lock before policy evaluation; repository reads remain project scoped.
+Project roles are `admin` and `developer`. Repository roles are `editor` and `viewer`. Project administrators can manage connected repositories. Developers need an explicit repository role for repository-level delivery access; repository viewers can read, and editors can read and write. Resource operations are constrained by project membership, current ownership, and administrator role. Database queries remain project scoped even after an OPA allow.
 
-The current code uses several expected authorization error types, including `CatalogForbidden` and `PlatformRequestError`. Consolidating these into a consistent, transport-independent error hierarchy is a design goal. OPA unavailability must fail closed.
+Identity self-service actions use the authenticated user as the subject and resource owner. Public authentication operations are limited to login, session authentication, and password setup completion. Internal account and project bootstrap operations use explicit trusted Facade entry points; browser dispatch rejects internal messages. OPA authorizes those internal actions using the fixed system identity.
 
-Sources: [HubFacade](../../src/hub/infra/facade.py) · [Identity request authenticator](../../src/identity/infra/request_authenticator.py) · [Policy files](../../infrastructure/policies/) · [OPA documentation](https://www.openpolicyagent.org/docs/)
+Sources: [HubFacade](../../src/hub/infra/facade.py) · [IdentityFacade contract](../../src/identity/contracts.py) · [Facts reader](../../src/hub/infra/persistence/authorization_facts.py) · [Policies](../../infrastructure/policies/)

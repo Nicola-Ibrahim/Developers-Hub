@@ -13,9 +13,7 @@ from identity.domain.records import AccountProfile, SessionPrincipal
 
 def test_profile_read_and_write_are_scoped_to_authenticated_user():
     user_id = uuid4()
-    principal = SessionPrincipal(
-        user_id, "immutable-name", uuid4(), None, None, None, (), (), "csrf"
-    )
+    principal = SessionPrincipal(user_id, "immutable-name", uuid4(), None, None, None, (), "csrf")
 
     class Sessions:
         async def authenticate_session(self, **_kwargs):

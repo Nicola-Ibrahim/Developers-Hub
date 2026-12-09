@@ -3,10 +3,6 @@ package devops.integrations
 default allow := false
 default target_not_found := false
 
-read_actions := {
-	"integrations.provider.list",
-}
-
 admin_actions := {
 	"integrations.provider.connect",
 	"integrations.provider.disconnect",
@@ -19,60 +15,40 @@ admin_actions := {
 }
 
 allow if {
-	input.action in read_actions
-	input.subject.role in {"developer", "admin"}
-	"connections:read" in input.subject.scopes
-	project_matches
-}
-
-allow if {
-	input.action == "integrations.repositories.list"
-	input.subject.role in {"developer", "admin"}
-	"connections:read" in input.subject.scopes
+	input.action in {"integrations.provider.list", "integrations.repositories.list"}
+	input.subject.project_role in {"developer", "admin"}
 	project_matches
 }
 
 allow if {
 	input.action == "integrations.repositories.get"
-	input.subject.role == "admin"
-	"connections:read" in input.subject.scopes
+	input.subject.project_role == "admin"
 	project_matches
 	input.resource.exists == true
 }
 
 allow if {
 	input.action == "integrations.repositories.get"
-	input.subject.role == "developer"
+	input.subject.project_role == "developer"
 	input.resource.repository_role in {"editor", "viewer"}
-	"connections:read" in input.subject.scopes
 	project_matches
 	input.resource.exists == true
-}
-
-allow if {
-	input.action == "integrations.repository_access.list"
-	input.subject.role == "admin"
-	"connections:read" in input.subject.scopes
-	project_matches
 }
 
 allow if {
 	input.action in admin_actions
-	input.subject.role == "admin"
-	"resources:write" in input.subject.scopes
+	input.subject.project_role == "admin"
 	project_matches
 }
 
 project_matches if {
 	is_string(input.resource.project_id)
-	input.resource.project_id != ""
-	input.subject.project_id == input.resource.project_id
+	input.requested_project_id == null or input.requested_project_id == input.resource.project_id
 }
 
 target_not_found if {
 	input.action == "integrations.repositories.get"
-	input.subject.role in {"developer", "admin"}
-	"connections:read" in input.subject.scopes
+	input.subject.project_role in {"developer", "admin"}
 	project_matches
 	input.resource.exists == false
 }

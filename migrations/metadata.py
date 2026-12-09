@@ -8,7 +8,6 @@ from hub.infra.persistence.models import (
     project_access as _project_access_models,
 )
 from hub.infra.persistence.models import resources as _platform_models
-from identity.infra.persistence.models import api_token as _identity_tokens
 from identity.infra.persistence.models import session as _identity_sessions
 from identity.infra.persistence.models import user as _identity_users
 from shared.infra.persistence.base import Base
@@ -19,7 +18,6 @@ def registered_metadata() -> MetaData:
     """Import every mapping owner and return their shared metadata."""
     # Keep explicit references so imports remain intentional and discoverable.
     _ = (
-        _identity_tokens,
         _identity_sessions,
         _identity_users,
         _platform_models,

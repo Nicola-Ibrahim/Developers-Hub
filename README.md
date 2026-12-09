@@ -8,7 +8,7 @@ A project-centric internal developer platform (IDP) built as a DDD-inspired Pyth
 
 | Area | Capabilities |
 | --- | --- |
-| Identity | Accounts, authentication, browser sessions and API tokens |
+| Identity | Accounts, password authentication, JWT-backed browser sessions and CSRF protection |
 | Projects | Project metadata, environments and membership |
 | Integrations | GitHub connectors, connected repositories and repository-level access |
 | Delivery | GitHub Actions workflows, runs, logs and deployment monitoring |
@@ -66,7 +66,7 @@ flowchart TB
     class API,Worker,Scheduler boundary
 ```
 
-The API contains the Identity and Hub bounded contexts. Workers and the scheduler run as separate processes.
+The API contains the Identity and Hub bounded contexts. Hub authenticates browser sessions through IdentityFacade, resolves current authorization facts inside an ACTION scope, asks OPA, then dispatches through the Mediator. Workers and the scheduler run as separate processes.
 
 ### Application architecture — Component view
 
@@ -84,8 +84,7 @@ flowchart TB
     subgraph Request["REQUEST Scope"]
         IM["IdentityFacade"]
         HM["HubFacade"]
-        Auth["RequestAuthenticator"]
-        HM --> Auth --> IM
+        HM -->|Browser session authentication contract| IM
         subgraph Action["ACTION Scope — Per Operation"]
             UOW["SqlAlchemyUnitOfWork"]
             M["Mediator"]

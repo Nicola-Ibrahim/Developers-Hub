@@ -8,61 +8,6 @@ from identity.domain.aggregates.login_throttle import LoginThrottle
 
 
 @dataclass(frozen=True)
-class ApiTokenStatus:
-    token_id: UUID
-    user_id: UUID
-    project_id: UUID
-    revoked_at: datetime | None
-
-
-@dataclass(frozen=True)
-class PersonalApiToken:
-    token_id: UUID
-    name: str
-    project_id: UUID
-    scopes: tuple[str, ...]
-    expires_at: datetime
-    revoked_at: datetime | None
-    created_at: datetime
-
-    def can_rotate(self, *, now: datetime, allowed_scopes: tuple[str, ...]) -> bool:
-        return (
-            self.revoked_at is None
-            and self.expires_at > now
-            and set(self.scopes) <= set(allowed_scopes)
-        )
-
-    def rotate(
-        self,
-        *,
-        token_id: UUID,
-        now: datetime,
-        allowed_scopes: tuple[str, ...],
-    ) -> tuple["PersonalApiToken", "PersonalApiToken"] | None:
-        if not self.can_rotate(now=now, allowed_scopes=allowed_scopes):
-            return None
-        revoked = PersonalApiToken(
-            self.token_id,
-            self.name,
-            self.project_id,
-            self.scopes,
-            self.expires_at,
-            now,
-            self.created_at,
-        )
-        replacement = PersonalApiToken(
-            token_id,
-            self.name,
-            self.project_id,
-            self.scopes,
-            self.expires_at,
-            None,
-            now,
-        )
-        return revoked, replacement
-
-
-@dataclass(frozen=True)
 class PasswordSetup:
     user_id: UUID
     expires_at: datetime
@@ -126,7 +71,6 @@ class SessionPrincipal:
     project_id: UUID | None
     project_name: str | None
     role: str | None
-    scopes: tuple[str, ...]
     memberships: tuple[MembershipDetails, ...]
     csrf_token: str = field(repr=False)
 

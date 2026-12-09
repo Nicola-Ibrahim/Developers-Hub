@@ -14,4 +14,4 @@ class SessionCredentials:
 
 @dataclass
 class RequestCredentials:
-    identity: str | SessionCredentials | None = field(default=None, repr=False)
+    identity: SessionCredentials | None = field(default=None, repr=False)

@@ -9,6 +9,7 @@ from shared.mediator import Command
 
 
 class BootstrapProjectAdminCommand(BaseModel, Command[ProjectMembership]):
+    authorization_mode: ClassVar[str] = "internal"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "projects.admin.bootstrap"
 

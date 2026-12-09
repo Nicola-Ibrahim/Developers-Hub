@@ -30,10 +30,10 @@ from api.identity.sessions.schemas import (
 from api.settings.config import BrowserCookiePolicy
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.facade import IdentityFacade
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
+from identity.contracts import IdentityFacade
 
 router = APIRouter()
 

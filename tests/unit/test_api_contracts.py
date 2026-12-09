@@ -22,13 +22,11 @@ from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
 from hub.application.resource_management.catalog.query import ListCatalogQuery
-from identity.application.api_tokens.authenticate_api_token.handler import (
-    AuthenticateApiTokenHandler,
-)
-from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
-from identity.application.interfaces.facade import IdentityFacade
+from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
-from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
+from identity.application.profile.read_profile.query import ProfileQuery
+from identity.contracts import IdentityFacade
+from identity.domain.records import AccountProfile, SessionPrincipal
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe
 from shared.authorization.credentials import RequestCredentials
@@ -71,7 +69,9 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
     with TestClient(configured_app()) as client:
         assert client.get("/health/live").json() == {"status": "alive"}
         spec = client.get("/openapi.json").json()
-        assert spec["paths"]["/api/v1/me"]["get"]["security"] == [{"HTTPBearer": []}]
+        assert "/api/v1/me" not in spec["paths"]
+        assert "/api/v1/me/tokens" not in spec["paths"]
+        assert "HTTPBearer" not in spec["components"].get("securitySchemes", {})
         assert spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"]
         assert (
             spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"][
@@ -184,9 +184,11 @@ def test_database_settings_require_database_url_from_environment(monkeypatch):
 @pytest.mark.parametrize("header", [None, "Bearer short", "Basic not-a-token"])
 def test_missing_or_malformed_identity_fails_before_database_access(header):
     with TestClient(configured_app()) as client:
-        response = client.get("/api/v1/me", headers={"Authorization": header} if header else {})
+        response = client.get(
+            "/api/v1/me/profile", headers={"Authorization": header} if header else {}
+        )
         assert response.status_code == 401
-        assert response.headers["www-authenticate"] == "Bearer"
+        assert "www-authenticate" not in response.headers
         assert response.json()["request_id"] == response.headers["x-request-id"]
         assert response.headers["cache-control"] == "no-store"
 
@@ -197,8 +199,14 @@ def test_database_errors_do_not_echo_credentials_or_internals():
         database_url="postgresql+psycopg://private_user:private_password@localhost:1/private_db",
         database_connect_timeout=1,
     )
+    from identity.infra.security.jwt import JwtSessionTokens
+
+    now = datetime.now(UTC)
+    session = JwtSessionTokens(backend_settings.token_pepper.get_secret_value()).issue(
+        "account", now, now + timedelta(minutes=5)
+    )
     with TestClient(create_app(backend_settings, database_settings=database_settings)) as client:
-        response = client.get("/api/v1/me", headers={"Authorization": "Bearer " + "a" * 43})
+        response = client.get("/api/v1/me/profile", headers={"Cookie": f"devops_session={session}"})
         assert response.status_code == 503
         assert "private_" not in response.text
         assert "SELECT" not in response.text
@@ -320,26 +328,8 @@ def test_config_and_token_fingerprints_do_not_expose_secrets():
         assert "sqlite:///secret" not in str(error.value)
 
 
-def test_http_transport_works_with_fake_application_ports():
-    now = datetime.now(UTC)
-    user, project, token_id = uuid4(), uuid4(), uuid4()
-
-    class Reader:
-        async def find_token_credential(self, digest):
-            return ApiTokenAuthenticationDetails(
-                token_id,
-                user,
-                project,
-                "developer",
-                ("catalog:read",),
-                True,
-                now + timedelta(hours=1),
-                None,
-            )
-
-    class Hasher:
-        def digest(self, token):
-            return "synthetic-digest"
+def test_http_transport_works_with_fake_browser_application_ports():
+    project = uuid4()
 
     class Ready:
         async def inspect(self):
@@ -347,12 +337,12 @@ def test_http_transport_works_with_fake_application_ports():
 
     class FakeIdentityQuery:
         async def query(self, query):
-            assert isinstance(query, AuthenticateApiTokenQuery)
-            return Result.ok(
-                await AuthenticateApiTokenHandler(Reader(), Hasher()).execute(
-                    AuthenticateApiTokenQuery(token=query.token)
+            if isinstance(query, AuthenticateSessionQuery):
+                return Result.ok(
+                    SessionPrincipal(uuid4(), "alice", uuid4(), project, "p", "admin", (), "csrf")
                 )
-            )
+            assert isinstance(query, ProfileQuery)
+            return Result.ok(AccountProfile(query.actor_id, "alice", None))
 
     class FakeHubFacade:
         async def query(self, query):
@@ -392,10 +382,10 @@ def test_http_transport_works_with_fake_application_ports():
 
     container = make_async_container(FakeCapabilities(), FastapiProvider())
     with TestClient(create_app(container=container)) as client:
-        headers = {"Authorization": "Bearer " + "x" * 43}
-        me = client.get("/api/v1/me", headers=headers)
+        client.cookies.set("devops_session", "browser-session")
+        headers = {"X-CSRF-Token": "csrf", "Origin": "http://localhost:3000"}
+        me = client.get("/api/v1/me/profile")
         assert me.status_code == 200
-        assert me.json()["project_id"] == str(project)
         assert me.headers["cache-control"] == "no-store"
         catalog = client.get(f"/api/v1/projects/{project}/catalog", headers=headers)
         assert catalog.json()["project_id"] == str(project)

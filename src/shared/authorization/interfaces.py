@@ -1,10 +1,8 @@
 """Application boundary for policy evaluation."""
 
 from abc import ABC, abstractmethod
-from typing import Protocol
 
-from shared.authorization.credentials import RequestCredentials
-from shared.authorization.models import AuthorizationDecision, AuthorizationRequest, TrustedIdentity
+from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
 
 
 class AuthorizationDenied(Exception):
@@ -23,10 +21,6 @@ class AuthorizationUnavailable(Exception):
 
 class AuthenticationRequired(Exception):
     """Request credentials do not identify an active principal."""
-
-
-class RequestAuthenticator(Protocol):
-    async def authenticate(self, credentials: RequestCredentials) -> TrustedIdentity: ...
 
 
 class AuthorizationDecisionPort(ABC):

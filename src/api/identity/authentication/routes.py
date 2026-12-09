@@ -25,11 +25,11 @@ from api.identity.sessions.mapping import _principal
 from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.interfaces.facade import IdentityFacade
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
 from identity.application.sessions.select_active_project.command import (
     SelectActiveProjectCommand,
 )
+from identity.contracts import IdentityFacade
 
 standalone_router = APIRouter()
 router = APIRouter()

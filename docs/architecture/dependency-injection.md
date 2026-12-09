@@ -4,7 +4,7 @@
 
 Dishka manages dependency lifetimes. A scope defines the lifetime of an instance; a transaction defines atomicity. Developers-Hub primarily uses APP, REQUEST and ACTION.
 
-API and worker composition are separate roots. The API root registers Identity, Hub, OPA, HTTP, and cross-context access adapters. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. API tests compose the API graph; worker tests compose the worker graph.
+API and worker composition are separate roots. The API root registers Identity, Hub, OPA and HTTP dependencies. Hub receives the public IdentityFacade contract for browser-session authentication. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. API tests compose the API graph; worker tests compose the worker graph.
 
 `IdentityModule` and `HubModule` are Dishka providers assembled by the API
 composition root. During composition, `HandlerDiscovery` scans each bounded
@@ -43,9 +43,13 @@ flowchart TB
         OPA["OPA Client"]
         subgraph REQUEST["Scope.REQUEST — HTTP Request"]
             Credentials["RequestCredentials"]
-            HM["HubFacade"] --> Auth["RequestAuthenticator"] --> IM["IdentityFacade"]
-            Credentials -.-> IM
+            HM["HubFacade"] -->|"IdentityFacade contract"| IM["IdentityFacade"]
             Credentials -.-> HM
+            subgraph A0["ACTION — Browser session validation"]
+                IAuth["Identity session validation"] --> IS["Identity repository / AsyncSession"]
+                IU["UnitOfWork"] --> IS
+            end
+            IM --> IAuth
             subgraph A1["ACTION 1 — Authentication"]
                 M1["Mediator"] --> H1["Authentication Handler"] --> R1["Identity Repository"] --> S1["AsyncSession A"]
                 U1["UnitOfWork"] --> S1
@@ -110,7 +114,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     Note over API,DB: REQUEST scope opened
     API->>M: Command
-    M->>I: Authenticate via RequestAuthenticator
+            M->>I: Authenticate browser cookie via IdentityFacade contract
     rect rgba(59,130,246,0.10)
         I->>C: Open ACTION 1 and resolve dependencies
         C-->>I: UnitOfWork with session A
@@ -118,12 +122,13 @@ sequenceDiagram
         I->>DB: Complete transaction
         I->>C: Close ACTION 1
     end
-    I-->>M: Trusted identity via authenticator
+    I-->>M: Authenticated user and session identifiers
     rect rgba(34,197,94,0.10)
         M->>C: Open ACTION 2 and resolve dependencies
         C-->>M: UnitOfWork with session B
         M->>DB: Begin transaction via UnitOfWork
-        M->>M: Authorize and dispatch via Mediator
+            M->>DB: Read trusted membership and target facts
+            M->>M: Ask OPA, then dispatch via Mediator
         M->>DB: Complete transaction via UnitOfWork
         M->>C: Close ACTION 2
     end
@@ -134,7 +139,7 @@ sequenceDiagram
 | Scope | Dependencies |
 | --- | --- |
 | APP | Settings, engine, session factory, OPA client and security services |
-| REQUEST | API credentials, IdentityFacade, HubFacade and request authenticator; Taskiq worker handler |
+| REQUEST | API credentials, IdentityFacade, HubFacade; Taskiq worker handler |
 | ACTION | Ordinary handlers, repositories, AsyncSession and transaction manager |
 
 Longer-lived dependencies must not capture shorter-lived instances. Facades open child ACTION scopes and resolve operation dependencies from the active container.

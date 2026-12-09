@@ -3,15 +3,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from handler_registries import IDENTITY_HANDLERS
 from starlette.requests import Request
 
 from api.core.errors import APIError
 from api.identity.authentication.credentials import (
-    BrowserCredentials,
     browser_credentials,
     require_browser_origin,
-    require_valid_browser_session,
 )
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.accounts.change_password.handler import (
@@ -23,7 +20,6 @@ from identity.application.authentication.login.handler import (
     LoginHandler,
 )
 from identity.application.authentication.login.result import LoginRejected
-from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.shared.principal import principal_for_project
 from identity.domain.aggregates.login_throttle import LoginThrottle
 from identity.domain.errors import IdentityValidationError
@@ -32,70 +28,35 @@ from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
-from identity.infra.facade import IdentityFacade
-from identity.infra.security.jwt import JwtSessionTokens
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from identity.infra.security.passwords import Argon2idPasswordHasher
-from shared.authorization.credentials import RequestCredentials
 
 
 def test_browser_mutation_checks_origin_before_locking_and_rejects_invalid_csrf():
-    calls = []
-    user_id = uuid4()
-    hasher = PepperedTokenHasher("test-session-pepper" * 2)
-    principal = principal_for_project(
-        user_id=user_id,
-        user_name="alice",
-        session_id=uuid4(),
-        memberships=(),
-        project_id=None,
-        csrf_token="",
+    mutation = request(
+        headers=(("Origin", "https://other.test"), ("X-CSRF-Token", "csrf")),
+        cookies=b"devops_session=session",
+        method="POST",
     )
-
-    class Repository:
-        async def authorize_session_operation(self, token, project, at, *, lock_for_mutation):
-            calls.append((token, project, lock_for_mutation))
-            return principal
-
-        async def validate_csrf(self, token, csrf):
-            calls.append((token, csrf))
-            return False
-
-    async def authorize(origin):
-        mutation = request(
-            headers=(("Origin", origin), ("X-CSRF-Token", "csrf")),
-            cookies=b"devops_session=session",
-        )
-        require_browser_origin(mutation, ("https://hub.test",))
-
-        class Container:
-            async def get(self, _dependency):
-                return hasher
-
-        module = IdentityFacade(
-            Container(), RequestCredentials(browser_credentials(mutation)), IDENTITY_HANDLERS
-        )
-        check = await module._precondition(LogoutCommand(session_token="session"))
-        return await check(Repository(), None)
-
     with pytest.raises(APIError) as origin_denied:
-        asyncio.run(authorize("https://other.test"))
+        require_browser_origin(mutation, ("https://hub.test",))
     assert origin_denied.value.status == 401
-    assert calls == []
+    valid_request = request(
+        headers=(("Origin", "https://hub.test"), ("X-CSRF-Token", "csrf")),
+        cookies=b"devops_session=session",
+        method="POST",
+    )
+    credentials = browser_credentials(valid_request)
+    assert credentials.session_token == "session"
+    assert credentials.csrf_token == "csrf"
+    assert credentials.mutate
 
-    with pytest.raises(SessionAuthenticationRejected):
-        asyncio.run(authorize("https://hub.test/"))
-    assert calls == [
-        (hasher.digest("session"), None, True),
-        (hasher.digest("session"), hasher.digest("csrf")),
-    ]
 
-
-def request(headers=(), cookies=b""):
+def request(headers=(), cookies=b"", method="GET"):
     raw = [(key.lower().encode(), value.encode()) for key, value in headers]
     if cookies:
         raw.append((b"cookie", cookies))
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": raw})
+    return Request({"type": "http", "method": method, "path": "/", "headers": raw})
 
 
 def test_username_and_password_values_are_normalized_and_bounded():
@@ -145,39 +106,20 @@ def test_browser_principal_has_only_live_selected_project_authority():
     )
     assert selected.project_id == project_id
     assert selected.role == "developer"
-    assert selected.scopes
     assert "csrf" not in repr(selected)
     assert projectless.project_id is None
     assert projectless.role is None
-    assert projectless.scopes == ()
 
 
-def test_browser_transport_parses_project_header_and_rejects_cookie_bearer_ambiguity():
+def test_browser_transport_parses_project_header_and_rejects_authorization_header():
     parsed = browser_credentials(request(headers=[("X-Project-ID", str(uuid4()))]))
     assert parsed.session_token is None and parsed.project_id is not None
     with pytest.raises(APIError) as error:
         browser_credentials(
             request(headers=[("Authorization", "Bearer token")], cookies=b"devops_session=session")
         )
-    assert error.value.status == 400
-    assert error.value.code == "ambiguous_credentials"
-
-
-@pytest.mark.parametrize("token", ["malformed.cookie.value", "a.b.c"])
-def test_browser_cookie_guard_rejects_malformed_jwt(token):
-    verifier = JwtSessionTokens("test-signing-material-" * 3)
-    with pytest.raises(APIError) as error:
-        require_valid_browser_session(BrowserCredentials(token, None), verifier)
     assert error.value.status == 401
-
-
-def test_browser_cookie_guard_rejects_expired_jwt():
-    verifier = JwtSessionTokens("test-signing-material-" * 3)
-    now = datetime.now(UTC)
-    token = verifier.issue("account", now - timedelta(minutes=2), now - timedelta(minutes=1))
-    with pytest.raises(APIError) as error:
-        require_valid_browser_session(BrowserCredentials(token, None), verifier)
-    assert error.value.status == 401
+    assert error.value.code == "authentication_required"
 
 
 def test_password_adapter_keeps_legacy_scrypt_verification_and_requests_rehash():

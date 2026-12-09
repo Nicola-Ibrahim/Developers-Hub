@@ -13,9 +13,9 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
-from identity.application.interfaces.facade import IdentityFacade
 from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
+from identity.contracts import IdentityFacade
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import InternalUserRow

@@ -2,181 +2,97 @@
 
 [Architecture index](../README.md)
 
-Modules return typed `Result` values, own ordinary action transactions, enforce authorization and dispatch through the Mediator. Handlers orchestrate use cases. The following sequences show ordinary Hub operations; administrative and multi-phase Identity paths differ.
+Facades own application execution boundaries and return `Result`. The Mediator selects a registered command or query handler. Handlers orchestrate use cases; domain objects enforce business behavior; repositories persist or retrieve state. Query handlers can read projections directly.
 
-## Command execution
+## Protected Hub command
 
 ```mermaid
----
-config:
-  theme: dark
----
 sequenceDiagram
     participant API as FastAPI
-    participant M as HubFacade
+    participant H as HubFacade
     participant I as IdentityFacade
-    participant U as UnitOfWork
+    participant U as Unit of Work
+    participant F as Authorization facts reader
     participant O as OPA
-    participant D as Mediator
-    participant H as Handler
-    participant E as Domain
-    participant R as Repository
+    participant M as Mediator
+    participant Handler
+    participant Domain
+    participant Repo as Repository
     participant DB as PostgreSQL
-    API->>M: Execute command
-    M->>I: Authenticate via RequestAuthenticator
-    I->>DB: Verify credentials in Identity action
-    I-->>M: Trusted identity via authenticator
-    rect rgba(59,130,246,0.10)
-        Note over M,DB: Independent Hub ACTION transaction
-        M->>U: Run action callback
-        U->>DB: Begin transaction
-        U->>M: Execute callback
-        M->>DB: Resolve trusted authorization facts
-        M->>O: Evaluate policy
-        O-->>M: Allow
-        M->>D: Dispatch authorized command
-        D->>H: Execute
-        opt Existing aggregate needed
-            H->>R: Load aggregate
-            R->>DB: Read state
-            R-->>H: Domain state
-        end
-        H->>E: Construct or invoke domain behavior
-        E-->>H: Validated state
-        H->>R: Persist changes
-        R->>DB: SQL / Flush
-        H-->>D: Value
-        D-->>M: Value
-        M-->>U: Callback result
-        U->>DB: Commit
-        U-->>M: Committed value
-    end
-    M-->>API: Result.ok(value)
+    API->>H: Typed command and browser credentials
+    H->>I: Authenticate browser session
+    I->>DB: Verify JWT and database session, validate CSRF
+    I-->>H: Minimal authenticated principal
+    H->>U: Open ACTION transaction
+    H->>F: Resolve current membership, ownership and repository access
+    F->>DB: Read trusted facts using ACTION session
+    H->>O: Evaluate stable message action
+    O-->>H: Allow
+    H->>M: Dispatch authorized command
+    M->>Handler: Execute command
+    Handler->>Repo: Load or construct domain state
+    Repo->>DB: Query / persist
+    Handler->>Domain: Apply business behavior
+    Domain-->>Handler: Validated state
+    Handler->>Repo: Save state and required outbox records
+    Handler-->>M: Typed result
+    M-->>H: Typed result
+    H->>U: Commit
+    H-->>API: Result.ok(value)
 ```
 
-This is a representative successful domain-driven database command, not a requirement that every command load an aggregate. Delivery commands may invoke GitHub directly.
+An authorization denial returns `Result.fail` without handler execution. OPA failure also denies. ACTION-scoped repositories and the facts reader share one SQLAlchemy session. The Unit of Work commits or rolls back. Facades do not pass transaction adapters to handlers.
 
-## Query execution
+## Protected query
 
 ```mermaid
----
-config:
-  theme: dark
----
 sequenceDiagram
     participant API as FastAPI
-    participant M as HubFacade
+    participant H as HubFacade
     participant I as IdentityFacade
-    participant U as UnitOfWork
+    participant F as Facts reader
     participant O as OPA
-    participant D as Mediator
-    participant H as Query Handler
-    participant R as Read Repository
+    participant M as Mediator
+    participant Handler
+    participant Repo as Read repository
     participant DB as PostgreSQL
-    API->>M: Execute query
-    M->>I: Authenticate via RequestAuthenticator
-    I-->>M: Trusted identity via authenticator
-    M->>U: Run action callback
-    U->>DB: Begin transaction
-    U->>M: Execute callback
-    M->>DB: Resolve authorization facts
-    M->>O: Evaluate policy
-    O-->>M: Allow
-    M->>D: Dispatch query
-    D->>H: Execute
-    H->>R: Retrieve projection
-    R->>DB: Select data
-    DB-->>R: Rows
-    R-->>H: Read model
-    H-->>D: Value
-    D-->>M: Value
-    M-->>U: Callback result
-    U->>DB: Commit
-    U-->>M: Value
-    M-->>API: Result.ok(value)
+    API->>H: Typed query and browser credentials
+    H->>I: Authenticate browser session
+    I-->>H: Minimal authenticated principal
+    H->>F: Resolve current trusted facts
+    F->>DB: Scoped authorization reads
+    H->>O: Evaluate stable message action
+    O-->>H: Allow
+    H->>M: Dispatch query
+    M->>Handler: Execute query
+    Handler->>Repo: Retrieve projection
+    Repo->>DB: Scoped SELECT
+    DB-->>Repo: Rows
+    Repo-->>Handler: Read model
+    Handler-->>H: Typed result
+    H-->>API: Result.ok(value)
 ```
 
-Queries can retrieve projections without loading aggregates. Delivery queries may read from GitHub instead of PostgreSQL. Session authentication refreshes idle expiry as part of session state management.
+## Login and password changes
 
-## Domain-driven example — Lease renewal
+Login and password changes use short transaction phases because password verification and hashing are expensive. Login persists throttling and lockout state before returning a rejected outcome. Before persistence, Identity re-reads and locks the account state and compares credential versions. Password changes revalidate the session and account version before saving credentials. External provider calls and worker execution never hold an application transaction open.
+
+## Durable resource operations
 
 ```mermaid
----
-config:
-  theme: dark
----
-flowchart TD
-    M["HubFacade"] -->|Authorized dispatch| H["RenewDatabaseLeaseHandler"]
-    H --> L["Load lifecycle for update<br/>ResourceRepository"]
-    L --> B["Read database time"]
-    B --> E["ResourceLifecycle.renew"]
-    E --> V{"Valid renewal?"}
-    V -->|Yes| P["Repository.save_renewal"]
-    P --> C["Commit via UnitOfWork"]
-    V -->|No| X["Handler translates DomainError<br/>to PlatformRequestError"]
-    X --> RB["Rollback via UnitOfWork"]
-    C --> OK["Result.ok"]
-    RB --> F["Result.fail"]
-    classDef success fill:#17342e,stroke:#4ade80,color:#f1f5f9
-    classDef failure fill:#33232a,stroke:#f87171,color:#f1f5f9
-    class C,OK success
-    class X,RB,F failure
+flowchart LR
+    Request["Resource command"] --> Handler["Application handler"]
+    Handler --> Domain["Resource lifecycle and admission"]
+    Handler --> DB["Resource + reservation + operation"]
+    Handler --> Outbox["Transactional outbox"]
+    DB -->|same transaction| UOW["ACTION Unit of Work commit"]
+    Outbox --> UOW
+    UOW --> Relay["Taskiq outbox relay"]
+    Relay --> Worker["Resource worker"]
+    Worker --> Provider["Infrastructure provider"]
+    Worker -->|short independent transactions| DB
 ```
 
-The handler currently translates revision and lease errors. Direct propagation of domain exceptions is a design goal, not yet universal.
+State and required outbox records are atomic. Workers claim, execute external effects without an open database transaction, then persist progress and recovery state in short transactions.
 
-## Exception propagation
-
-```mermaid
----
-config:
-  theme: dark
----
-sequenceDiagram
-    participant API as API
-    participant M as Module
-    participant U as UnitOfWork
-    participant D as Mediator
-    participant H as Handler
-    participant E as Domain
-    participant DB as PostgreSQL
-    API->>M: Execute authorized operation
-    M->>U: Run transaction callback
-    U->>DB: Begin transaction
-    U->>M: Execute callback
-    M->>D: Dispatch
-    D->>H: Execute
-    H->>E: Invoke business behavior
-    alt Successful operation
-        E-->>H: Validated state
-        H->>DB: Persist via repository
-        H-->>D: Value
-        D-->>M: Value
-        M-->>U: Callback result
-        U->>DB: Commit
-        U-->>M: Value
-        M-->>API: Result.ok(value)
-    else Expected business failure
-        E-->>H: Domain exception
-        Note over H: Some handlers translate errors
-        H-->>D: Exception
-        D-->>M: Exception
-        M-->>U: Callback fails
-        U->>DB: Rollback
-        U-->>M: Re-raise
-        M-->>API: Result.fail(error)
-        API->>API: Map to HTTP response
-    else Unexpected exception
-        H-->>D: Exception
-        D-->>M: Exception
-        M-->>U: Callback fails
-        U->>DB: Rollback
-        U-->>M: Re-raise
-        M-->>API: Propagate exception
-        API->>API: Server error handling
-    end
-```
-
-Expected failures are converted to `Result.fail` after transaction rollback. Some adapters sanitize infrastructure errors. Handlers should not independently commit or construct generic Result wrappers.
-
-Sources: [HubFacade](../../src/hub/infra/facade.py) · [IdentityFacade](../../src/identity/infra/facade.py) · [Mediator](../../src/shared/mediator/) · [Result](../../src/shared/result.py)
+Sources: [HubFacade](../../src/hub/infra/facade.py) · [IdentityFacade](../../src/identity/infra/facade.py) · [Mediator](../../src/shared/mediator/) · [Unit of Work](../../src/shared/db/unit_of_work.py)

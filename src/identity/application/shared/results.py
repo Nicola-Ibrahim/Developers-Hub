@@ -3,8 +3,6 @@
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from identity.domain.records import PersonalApiToken
-
 
 @dataclass(frozen=True, slots=True)
 class UserCreated:
@@ -37,34 +35,6 @@ class PasswordSetupCompleted:
 @dataclass(frozen=True, slots=True)
 class PasswordChanged:
     user_id: UUID
-
-
-@dataclass(frozen=True, slots=True)
-class ApiTokenRevocation:
-    token_id: UUID
-    revoked: bool
-
-
-@dataclass(frozen=True, slots=True)
-class PersonalTokenRevocation:
-    token_id: UUID
-    revoked: bool
-
-
-@dataclass(frozen=True, slots=True)
-class PersonalTokenIssued:
-    token: PersonalApiToken
-    secret: str = field(repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class PersonalTokenRotation:
-    token: PersonalApiToken | None
-    secret: str | None = field(default=None, repr=False)
-
-    @property
-    def rotated(self) -> bool:
-        return self.token is not None and self.secret is not None
 
 
 @dataclass(frozen=True, slots=True)

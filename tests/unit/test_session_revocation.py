@@ -11,8 +11,6 @@ from api.composition import (
     IdentityPlatformIntegrationProvider,
 )
 from backend_settings import BackendSettings
-from identity.application.api_tokens.create_personal_token.handler import CreatePersonalTokenHandler
-from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
 )
@@ -185,7 +183,7 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
             RootProvider(),
             IdentityModule(IDENTITY_HANDLERS),
             IdentityPlatformIntegrationProvider(),
-            context={PersonalTokenPolicy: PersonalTokenPolicy(("catalog:read",))},
+            context={},
         )
         try:
             for handler_type in (
@@ -196,7 +194,6 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
                 ListSessionsHandler,
                 RotateCsrfHandler,
                 SelectActiveProjectHandler,
-                CreatePersonalTokenHandler,
             ):
                 async with container(scope=Scope.ACTION) as action:
                     handler = await action.get(handler_type)
@@ -208,13 +205,11 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
                         RevokeSessionHandler,
                     ):
                         assert handler.sessions._session is session
-                    elif handler_type is CreatePersonalTokenHandler:
-                        assert handler.tokens._session is session
                     else:
                         assert handler.repository._session is session
                     assert unit.session is session
-            assert len(created_sessions) == 8
-            assert len({id(session) for session in created_sessions}) == 8
+            assert len(created_sessions) == 7
+            assert len({id(session) for session in created_sessions}) == 7
         finally:
             await container.close()
 

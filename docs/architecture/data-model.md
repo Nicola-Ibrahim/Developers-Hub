@@ -16,8 +16,6 @@ erDiagram
     projects ||--o{ memberships : contains
     teams o|--o{ projects : owns
     users ||--o{ browser_sessions : opens
-    users ||--o{ api_tokens : owns
-    projects ||--o{ api_tokens : scopes
     projects o|--o{ browser_sessions : selected_by
     users {
         uuid id PK
@@ -36,11 +34,6 @@ erDiagram
     browser_sessions {
         uuid id PK
         uuid user_id FK
-    }
-    api_tokens {
-        uuid id PK
-        uuid user_id FK
-        uuid project_id FK
     }
 ```
 
@@ -115,7 +108,7 @@ erDiagram
     }
 ```
 
-Quota budgets and additional security, activity and recovery tables are omitted for clarity. This is not a complete schema dump.
+Quota budgets, resource secrets, idempotency records, and worker recovery state are omitted for clarity. Persistent audit and activity history, and personal API tokens, are not part of the current schema.
 
 ## Outbox reference
 

@@ -103,6 +103,15 @@ def context_name(module):
 def violation(module, target):
     if target in PROJECT_ACCESS_IMPORTS.get(module, ()):
         return False
+    if module in {"hub.module", "hub.infra.facade"} and (
+        target == "identity.contracts" or target.startswith("identity.contracts.")
+    ):
+        return False
+    if module == "identity.contracts" and target.split(".")[:2] in (
+        ["shared", "mediator"],
+        ["shared", "result"],
+    ):
+        return False
     if module == "api.composition" and context_name(target) is not None:
         return False
     if module == "worker.composition" and target.split(".")[0] in {"api", "identity"}:
@@ -415,9 +424,8 @@ class DenyIO(importlib.abc.MetaPathFinder):
             raise AssertionError('Forbidden dependency: '+fullname)
 sys.meta_path.insert(0,DenyIO())
 if sys.argv[2]=='identity':
-    import identity.application.api_tokens.authenticate_api_token.handler
-    import identity.application.api_tokens.create_personal_token.handler
-    import identity.application.api_tokens.revoke_api_token.handler
+    import identity.application.authentication.login.handler
+    import identity.application.sessions.revoke_session.handler
 else:
     import hub.application.resource_management.catalog.handler
     import hub.domain
@@ -452,6 +460,7 @@ def test_initial_migration_is_explicit_snapshot():
         "8d72ac019e40_platform_integrations.py",
         "3c719e4a6b22_external_delivery.py",
         "71e63b29f0c4_remove_persistent_activity.py",
+        "2a9c6e14b7d3_remove_personal_api_tokens.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]
@@ -482,3 +491,10 @@ def test_initial_migration_is_explicit_snapshot():
     assert '"deployments"' not in delivery
     assert "project_registrations" in delivery
     assert "application_delivery_steps" in delivery
+
+    token_removal = migration_paths["2a9c6e14b7d3_remove_personal_api_tokens.py"]
+    assert re.search(r"revision: str = ['\"]2a9c6e14b7d3['\"]", token_removal)
+    assert re.search(
+        r"down_revision: str \| Sequence\[str\] \| None = ['\"]71e63b29f0c4['\"]", token_removal
+    )
+    assert 'op.drop_table("api_tokens")' in token_removal

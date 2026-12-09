@@ -12,7 +12,6 @@ from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
 from hub import application as hub_application
 from hub.application.interfaces.projects import ProjectMembershipRepository
-from hub.authorization import ALL_SCOPES
 from hub.infra.credentials_provider import ResourceCredentialProvider
 from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRules,
@@ -20,7 +19,6 @@ from hub.infra.persistence.repositories.project_access import (
 )
 from hub.module import HubModule
 from identity import application as identity_application
-from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.infra.persistence.models.user import InternalUserRow
 from identity.module import IdentityModule
@@ -70,7 +68,6 @@ def make_api_container(
         BackendSettings: backend_settings,
         DatabaseSettings: database_settings,
         ExternalDatabase: ExternalDatabase(engine),
-        PersonalTokenPolicy: PersonalTokenPolicy(tuple(ALL_SCOPES)),
         APISettings: api_settings or get_api_settings(),
     }
     identity_registry = HandlerDiscovery.discover(identity_application)

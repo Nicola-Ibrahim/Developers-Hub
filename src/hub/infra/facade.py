@@ -1,220 +1,176 @@
-"""Hub Module: resolve trusted facts, ask OPA, then dispatch inside one action UoW."""
+"""Hub request boundary: Identity authentication, OPA, ACTION transaction, Mediator."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
-from typing import TypeVar, cast
+from typing import TypeVar
 from uuid import UUID
 
 from dishka import AsyncContainer, Scope
-from pydantic import BaseModel
 
 from hub.application.interfaces.facade import HubFacade as HubFacadeContract
-from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
-from hub.application.projects.create_project.command import CreateProjectCommand
-from hub.application.projects.list_projects.query import ListProjectsQuery
-from hub.application.projects.result import ProjectDetails
-from hub.application.shared.errors import (
-    CatalogForbidden,
-    PlatformRequestError,
-    ledger_unavailable,
-    resource_not_found,
-)
-from hub.authorization import authorization_facts
+from hub.application.shared.errors import CatalogForbidden, PlatformRequestError, ledger_unavailable
 from hub.domain.errors import DomainError
-from hub.infra.persistence.authorization import (
-    repository_role_for_operation,
-    target_project_id,
-    trusted_ownership_facts,
-)
-from hub.infra.persistence.resource_request_authority import project_roles_for_operation
-from shared.authorization.credentials import RequestCredentials
+from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
+from identity.contracts import IdentityAuthenticationRejected, IdentityServiceUnavailable
+from identity.contracts import IdentityFacade as IdentityFacadeContract
+from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
 from shared.authorization.interfaces import (
     AuthenticationRequired,
     AuthorizationDecisionPort,
     AuthorizationDenied,
     AuthorizationUnavailable,
-    RequestAuthenticator,
 )
-from shared.authorization.models import AuthorizationRequest, TrustedIdentity
+from shared.authorization.models import AuthorizationRequest
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 from shared.mediator import Command, HandlerRegistry, Mediator, Query, UnsupportedCommandOrQuery
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
 ActionResultT = TypeVar("ActionResultT")
+_SYSTEM_SUBJECT = UUID(int=0)
 _EXPECTED_ERRORS = (
     CatalogForbidden,
     PlatformRequestError,
     DomainError,
+    AuthenticationRequired,
     AuthorizationDenied,
     AuthorizationUnavailable,
-    AuthenticationRequired,
+    IdentityServiceUnavailable,
 )
-_SYSTEM_SUBJECT = UUID(int=0)
 
 
 class HubFacade(HubFacadeContract):
     def __init__(
         self,
         container: AsyncContainer,
-        authorizer: AuthorizationDecisionPort,
+        identity: IdentityFacadeContract,
+        credentials: RequestCredentials,
         registry: HandlerRegistry,
     ) -> None:
         self._container = container
-        self._authorizer = authorizer
+        self._identity = identity
+        self._credentials = credentials
         self._registry = registry
 
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
-        try:
-            return Result.ok(await self._run(command))
-        except _EXPECTED_ERRORS as error:
-            return Result.fail(error)
+        return await self._execute(command)
 
     async def query(self, query: Query[ResultT]) -> Result[ResultT]:
+        return await self._execute(query)
+
+    async def execute_internal(self, command: Command[ResultT]) -> Result[ResultT]:
+        """Trusted administrative entry point for bootstrap and host operations."""
         try:
-            return Result.ok(await self._run(query))
+            self._assert_registered(command)
+            if getattr(type(command), "authorization_mode", None) != "internal":
+                raise AuthorizationDenied()
+            async with self._container(scope=Scope.ACTION) as action:
+                authorizer = await action.get(AuthorizationDecisionPort)
+                unit = await action.get(SqlAlchemyUnitOfWork)
+                mediator = Mediator(self._registry, action.get)
+
+                async def run() -> ResultT:
+                    await require_authorized(
+                        authorizer,
+                        command,
+                        AuthorizationRequest(_SYSTEM_SUBJECT, "", "system"),
+                        CatalogForbidden(),
+                    )
+                    return await mediator.execute(command)
+
+                return Result.ok(await self._run_uow(unit, run))
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
-    async def _run(self, command_or_query: Command[ResultT] | Query[ResultT]) -> ResultT:
-        if isinstance(command_or_query, Command):
-            kind = "command"
-            registered = type(command_or_query) in self._registry.commands
-        elif isinstance(command_or_query, Query):
-            kind = "query"
-            registered = type(command_or_query) in self._registry.queries
+    async def _execute(self, operation: Command[ResultT] | Query[ResultT]) -> Result[ResultT]:
+        try:
+            self._assert_registered(operation)
+            if getattr(type(operation), "authorization_mode", "protected") != "protected":
+                raise AuthorizationDenied()
+            credentials = self._credentials.identity
+            if not isinstance(credentials, SessionCredentials):
+                raise AuthenticationRequired()
+            if credentials.session_token is None:
+                raise AuthenticationRequired()
+            identity_result = await self._identity.authenticate(
+                credentials.session_token,
+                project_id=credentials.project_id,
+                csrf_token=credentials.csrf_token,
+                mutate=credentials.mutate,
+            )
+            if identity_result.is_fail:
+                identity_error = identity_result.failure.error
+                if isinstance(identity_error, IdentityAuthenticationRejected):
+                    raise AuthenticationRequired() from identity_error
+                if isinstance(identity_error, IdentityServiceUnavailable):
+                    raise identity_error
+                raise AuthenticationRequired() from identity_error
+            principal = identity_result.value
+            async with self._container(scope=Scope.ACTION) as action:
+                facts_reader = await action.get(AuthorizationFactsReader)
+                authorizer = await action.get(AuthorizationDecisionPort)
+                unit = await action.get(SqlAlchemyUnitOfWork)
+                mediator = Mediator(self._registry, action.get)
+
+                async def run() -> ResultT:
+                    facts = await facts_reader.read(
+                        subject_id=principal.user_id, operation=operation
+                    )
+                    await require_authorized(
+                        authorizer,
+                        operation,
+                        facts,
+                        lambda reason: self._denied(reason),
+                    )
+                    updates = {"actor_id": principal.user_id}
+                    if facts.project_id is not None and hasattr(operation, "project_id"):
+                        updates["project_id"] = facts.project_id
+                    authorized_operation = (
+                        operation.model_copy(update=updates)
+                        if hasattr(operation, "model_copy")
+                        else operation
+                    )
+                    return await mediator.dispatch(authorized_operation)
+
+                try:
+                    return Result.ok(await unit.run(run, lambda result: result))
+                except DatabaseUnavailable as error:
+                    raise ledger_unavailable() from error
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    @staticmethod
+    def _denied(reason: str | None) -> Exception:
+        if reason == "not_found":
+            return PlatformRequestError("not_found", "Resource or project not found", 404)
+        return CatalogForbidden()
+
+    def _assert_registered(self, operation: object) -> None:
+        if isinstance(operation, Command):
+            registered = type(operation) in self._registry.commands
+        elif isinstance(operation, Query):
+            registered = type(operation) in self._registry.queries
         else:
             raise UnsupportedCommandOrQuery("Unsupported command or query")
         if not registered:
-            raise UnsupportedCommandOrQuery(f"Unsupported {kind}")
-        if not isinstance(command_or_query, BaseModel):
-            raise TypeError("Hub commands and queries must be validated models")
-
-        if isinstance(command_or_query, CreateProjectCommand | BootstrapProjectAdminCommand):
-            facts = AuthorizationRequest(
-                _SYSTEM_SUBJECT, command_or_query.authorization_action, "projects", role="system"
-            )
-            await require_authorized(self._authorizer, command_or_query, facts, CatalogForbidden())
-            return await self._run_action(
-                lambda container, _unit: self._dispatch(command_or_query, container)
-            )
-
-        credentials = await self._container.get(RequestCredentials)
-        authenticator = await self._container.get(RequestAuthenticator)
-        principal: TrustedIdentity = await authenticator.authenticate(credentials)
-        actor_id, principal_project, principal_role, scopes = (
-            principal.actor_id,
-            principal.project_id,
-            principal.role,
-            principal.scopes,
-        )
-        if isinstance(command_or_query, ListProjectsQuery):
-            command_or_query = command_or_query.model_copy(update={"actor_id": actor_id})
-            return cast(
-                ResultT,
-                await self._run_action(
-                    lambda container, unit: self._authorize_project_list(
-                        command_or_query, actor_id, principal_role, scopes, container, unit
-                    )
-                ),
-            )
-
-        project_id = getattr(command_or_query, "project_id", None) or principal_project
-
-        async def authorize_target(
-            container: AsyncContainer, unit: SqlAlchemyUnitOfWork
-        ) -> ResultT:
-            resolved_project = project_id
-            if resolved_project is None:
-                resolved_project = await target_project_id(unit.session, command_or_query)
-            if resolved_project is None:
-                raise resource_not_found()
-            roles = await project_roles_for_operation(
-                unit.session,
-                actor_id,
-                (resolved_project,),
-                membership_target_id=getattr(command_or_query, "user_id", None),
-            )
-            role = roles.get(resolved_project)
-            if role is None:
-                if project_id is None:
-                    raise resource_not_found()
-                raise CatalogForbidden()
-            if principal_project is not None and principal_project != resolved_project:
-                raise resource_not_found()
-            authorized_message = command_or_query.model_copy(
-                update={"actor_id": actor_id, "project_id": resolved_project}
-            )
-            facts = authorization_facts(
-                authorized_message,
-                actor_id=actor_id,
-                project_id=resolved_project,
-                role=role,
-                scopes=scopes,
-            )
-            facts = await trusted_ownership_facts(
-                unit.session, authorized_message, resolved_project, facts
-            )
-            repository_id = getattr(authorized_message, "repository_id", None)
-            if facts.resource_kind in {"delivery", "integrations"} and isinstance(
-                repository_id, UUID
-            ):
-                repository_exists, repository_role = await repository_role_for_operation(
-                    unit.session,
-                    project_id=resolved_project,
-                    repository_id=repository_id,
-                    user_id=actor_id,
-                )
-                facts = replace(
-                    facts,
-                    repository_role=repository_role,
-                    target_exists=repository_exists,
-                )
-
-            def denied(reason: str | None) -> Exception:
-                if reason == "not_found":
-                    return resource_not_found()
-                if reason == "ownership":
-                    return PlatformRequestError("forbidden", "This action is not permitted", 403)
-                return CatalogForbidden()
-
-            await require_authorized(self._authorizer, authorized_message, facts, denied)
-            return await self._dispatch(authorized_message, container)
-
-        return await self._run_action(authorize_target)
-
-    async def _authorize_project_list(
-        self,
-        query: ListProjectsQuery,
-        actor_id: UUID,
-        role: str | None,
-        scopes: tuple[str, ...],
-        container: AsyncContainer,
-        _unit: SqlAlchemyUnitOfWork,
-    ) -> tuple[ProjectDetails, ...]:
-        facts = authorization_facts(
-            query, actor_id=actor_id, project_id=None, role=role, scopes=scopes
-        )
-        await require_authorized(self._authorizer, query, facts, CatalogForbidden())
-        mediator = Mediator(self._registry, container.get)
-        return await mediator.query(query)
+            raise UnsupportedCommandOrQuery("Unsupported command or query")
 
     async def _run_action(
-        self,
-        action: Callable[[AsyncContainer, SqlAlchemyUnitOfWork], Awaitable[ActionResultT]],
+        self, dispatch: Callable[[Mediator], Awaitable[ActionResultT]]
     ) -> ActionResultT:
-        async with self._container(scope=Scope.ACTION) as container:
-            unit = await container.get(SqlAlchemyUnitOfWork)
+        async with self._container(scope=Scope.ACTION) as action:
+            unit = await action.get(SqlAlchemyUnitOfWork)
+            mediator = Mediator(self._registry, action.get)
             try:
-                return await unit.run(lambda: action(container, unit), lambda result: result)
+                return await unit.run(lambda: dispatch(mediator), lambda result: result)
             except DatabaseUnavailable as error:
                 raise ledger_unavailable() from error
 
-    async def _dispatch(
-        self,
-        command_or_query: Command[ResultT] | Query[ResultT],
-        container: AsyncContainer,
-    ) -> ResultT:
-        mediator = Mediator(self._registry, container.get)
-        return await mediator.dispatch(command_or_query)
+    @staticmethod
+    async def _run_uow(
+        unit: SqlAlchemyUnitOfWork, action: Callable[[], Awaitable[ActionResultT]]
+    ) -> ActionResultT:
+        try:
+            return await unit.run(action, lambda result: result)
+        except DatabaseUnavailable as error:
+            raise ledger_unavailable() from error

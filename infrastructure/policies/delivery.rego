@@ -11,7 +11,6 @@ read_actions := {
 	"delivery.deployments.list",
 	"delivery.deployments.get",
 }
-
 write_actions := {
 	"delivery.workflows.trigger",
 	"delivery.workflow_runs.retry",
@@ -20,56 +19,42 @@ write_actions := {
 
 allow if {
 	input.action in read_actions
-	input.subject.role == "admin"
-	"connections:read" in input.subject.scopes
+	input.subject.project_role == "admin"
 	project_matches
-	input.resource.exists == true
+	input.resource.exists != false
 }
 
 allow if {
 	input.action in read_actions
-	input.subject.role == "developer"
+	input.subject.project_role == "developer"
 	input.resource.repository_role in {"editor", "viewer"}
-	"connections:read" in input.subject.scopes
 	project_matches
-	input.resource.exists == true
+	input.resource.exists != false
 }
 
 allow if {
 	input.action in write_actions
-	input.subject.role == "admin"
-	"resources:write" in input.subject.scopes
+	input.subject.project_role == "admin"
 	project_matches
-	input.resource.exists == true
+	input.resource.exists != false
 }
 
 allow if {
 	input.action in write_actions
-	input.subject.role == "developer"
+	input.subject.project_role == "developer"
 	input.resource.repository_role == "editor"
-	"resources:write" in input.subject.scopes
 	project_matches
-	input.resource.exists == true
+	input.resource.exists != false
 }
 
 project_matches if {
 	is_string(input.resource.project_id)
-	input.resource.project_id != ""
-	input.subject.project_id == input.resource.project_id
+	input.requested_project_id == null or input.requested_project_id == input.resource.project_id
 }
 
 target_not_found if {
-	input.action in read_actions
-	input.subject.role in {"developer", "admin"}
-	"connections:read" in input.subject.scopes
-	project_matches
-	input.resource.exists == false
-}
-
-target_not_found if {
-	input.action in write_actions
-	input.subject.role in {"developer", "admin"}
-	"resources:write" in input.subject.scopes
+	input.action in read_actions | write_actions
+	input.subject.project_role in {"developer", "admin"}
 	project_matches
 	input.resource.exists == false
 }

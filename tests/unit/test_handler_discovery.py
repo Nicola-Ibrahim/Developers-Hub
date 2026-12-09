@@ -31,7 +31,7 @@ def test_context_discovery_builds_independent_read_only_registries() -> None:
         (
             "class SaveCommand(Command[None]): pass",
             "",
-            "No handler for required",
+            "authorization action",
         ),
         (
             "class SaveCommand(Command[None]): pass",

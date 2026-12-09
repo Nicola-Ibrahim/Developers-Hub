@@ -101,13 +101,19 @@ def test_project_credentials_validate_path_and_preserve_credentials():
     with TestClient(app) as client:
         requested = uuid4()
         path = f"/projects/{requested}/items"
-        token = {"Authorization": "Bearer token"}
+        token = {"Cookie": "devops_session=session"}
         response = client.get(path, headers=token)
         assert response.status_code == 200
-        assert response.json() == {"project_id": str(requested), "credentials": "token"}
+        assert response.json()["project_id"] == str(requested)
+        assert response.json()["credentials"]["session_token"] == "session"
         assert client.get("/items/101", headers=token).json() == {
             "item_id": 101,
-            "credentials": "token",
+            "credentials": {
+                "session_token": "session",
+                "project_id": None,
+                "csrf_token": None,
+                "mutate": False,
+            },
         }
         conflict = client.get(path, headers={"X-Project-ID": str(uuid4())})
         assert conflict.status_code == 400

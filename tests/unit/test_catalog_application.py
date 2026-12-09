@@ -11,7 +11,6 @@ from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
 from hub.application.resource_management.catalog.query import ListCatalogQuery
-from hub.authorization import ALL_SCOPES
 
 
 class ReadCatalogTests(unittest.TestCase):
@@ -31,12 +30,6 @@ class ReadCatalogTests(unittest.TestCase):
         self.assertEqual(
             result.message,
             "No verified provisioning provider is enabled; requests are disabled",
-        )
-
-    def test_permission_vocabulary_is_preserved(self) -> None:
-        self.assertEqual(
-            ALL_SCOPES,
-            ("catalog:read", "resources:read", "resources:write", "connections:read"),
         )
 
     def test_preserves_project_context(self) -> None:

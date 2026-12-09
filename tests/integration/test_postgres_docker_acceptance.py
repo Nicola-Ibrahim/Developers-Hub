@@ -11,11 +11,11 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
+from test_browser_identity_postgres import ORIGIN, PASSWORD, seed_user
 from test_foundation_postgres import (
     PEPPER,
     async_engine_for,
     client_for,
-    issue,
 )
 
 from backend_settings import BackendSettings
@@ -62,8 +62,8 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
         ),
         DatabaseSettings(database_url=postgres_engine.url.render_as_string(hide_password=False)),
     )
-    _, token = issue(postgres_engine)
-    _, foreign_token = issue(postgres_engine, user="foreign", project="foreign")
+    _, project_id, user_name = seed_user(postgres_engine)
+    _, foreign_project_id, foreign_name = seed_user(postgres_engine, role="developer")
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -88,8 +88,34 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
     )
     job = None
     try:
-        with client_for(postgres_engine, config) as client:
-            headers = {"Authorization": "Bearer " + token, "Idempotency-Key": "acceptance"}
+        with (
+            client_for(postgres_engine, config) as client,
+            client_for(postgres_engine, config) as foreign_client,
+        ):
+            login = client.post(
+                "/api/v1/auth/login",
+                headers={"Origin": ORIGIN},
+                json={"user_name": user_name, "password": PASSWORD, "project_id": str(project_id)},
+            )
+            foreign_login = foreign_client.post(
+                "/api/v1/auth/login",
+                headers={"Origin": ORIGIN},
+                json={
+                    "user_name": foreign_name,
+                    "password": PASSWORD,
+                    "project_id": str(foreign_project_id),
+                },
+            )
+            assert login.status_code == foreign_login.status_code == 200
+            headers = {
+                "Origin": ORIGIN,
+                "X-CSRF-Token": login.json()["csrf_token"],
+                "Idempotency-Key": "acceptance",
+            }
+            foreign_headers = {
+                "Origin": ORIGIN,
+                "X-CSRF-Token": foreign_login.json()["csrf_token"],
+            }
             project = client.get("/api/v1/projects", headers=headers).json()[0]
             body = {
                 "environment_id": project["environments"][0]["id"],
@@ -159,25 +185,25 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
             assert connection.status_code == 200
             assert "no-store" in connection.headers["cache-control"]
             assert (
-                client.post(
-                    f"/api/v1/resources/{resource_id}/connection",
-                    headers={"Authorization": "Bearer " + foreign_token},
+                foreign_client.post(
+                    f"/api/v1/resources/{resource_id}/connection", headers=foreign_headers
                 ).status_code
                 == 404
             )
-            foreign_headers = {"Authorization": "Bearer " + foreign_token}
             assert (
-                client.get(f"/api/v1/resources/{resource_id}", headers=foreign_headers).status_code
-                == 404
-            )
-            assert (
-                client.delete(
+                foreign_client.get(
                     f"/api/v1/resources/{resource_id}", headers=foreign_headers
                 ).status_code
                 == 404
             )
             assert (
-                client.post(
+                foreign_client.delete(
+                    f"/api/v1/resources/{resource_id}", headers=foreign_headers
+                ).status_code
+                == 404
+            )
+            assert (
+                foreign_client.post(
                     f"/api/v1/resources/{resource_id}/renew",
                     headers=foreign_headers,
                     json={

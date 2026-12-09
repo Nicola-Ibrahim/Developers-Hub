@@ -190,72 +190,6 @@
         }
       }
     },
-    "/api/v1/me": {
-      "get": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "Me",
-        "operationId": "me_api_v1_me_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PrincipalView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/auth/project": {
       "post": {
         "tags": [
@@ -1065,427 +999,6 @@
         }
       }
     },
-    "/api/v1/me/tokens": {
-      "get": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "List Tokens",
-        "operationId": "list_tokens_api_v1_me_tokens_get",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
-            }
-          },
-          {
-            "name": "revoked",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Revoked"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalTokenPageResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "Create Token",
-        "operationId": "create_token_api_v1_me_tokens_post",
-        "parameters": [
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreatePersonalTokenRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalTokenSecretResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        }
-      }
-    },
-    "/api/v1/me/tokens/{token_id}/rotate": {
-      "post": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "Rotate Token",
-        "operationId": "rotate_token_api_v1_me_tokens__token_id__rotate_post",
-        "parameters": [
-          {
-            "name": "token_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Token Id"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalTokenSecretResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        }
-      }
-    },
-    "/api/v1/me/tokens/{token_id}": {
-      "delete": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "Revoke Token",
-        "operationId": "revoke_token_api_v1_me_tokens__token_id__delete",
-        "parameters": [
-          {
-            "name": "token_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Token Id"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}": {
       "put": {
         "tags": [
@@ -1493,11 +1006,6 @@
         ],
         "summary": "Update Project",
         "operationId": "update_project_api_v1_projects__project_id__put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1609,11 +1117,6 @@
         ],
         "summary": "Project",
         "operationId": "project_api_v1_projects__project_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1772,12 +1275,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/projects/{project_id}/members": {
@@ -1787,11 +1285,6 @@
         ],
         "summary": "List Project Members",
         "operationId": "list_project_members_api_v1_projects__project_id__members_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -1889,11 +1382,6 @@
         ],
         "summary": "Set Project Member",
         "operationId": "set_project_member_api_v1_projects__project_id__members__user_id__put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2008,11 +1496,6 @@
         ],
         "summary": "Remove Project Member",
         "operationId": "remove_project_member_api_v1_projects__project_id__members__user_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2119,11 +1602,6 @@
         ],
         "summary": "Connect Github",
         "operationId": "connect_github_api_v1_projects__project_id__connectors_github_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2217,11 +1695,6 @@
         ],
         "summary": "List Connectors",
         "operationId": "list_connectors_api_v1_projects__project_id__connectors_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2269,11 +1742,6 @@
         ],
         "summary": "Disconnect Github",
         "operationId": "disconnect_github_api_v1_projects__project_id__connectors__connector_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2360,11 +1828,6 @@
         ],
         "summary": "Available Repositories",
         "operationId": "available_repositories_api_v1_projects__project_id__connectors__connector_id__repositories_available_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2422,11 +1885,6 @@
         ],
         "summary": "Connect Repository",
         "operationId": "connect_repository_api_v1_projects__project_id__repositories_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2528,11 +1986,6 @@
         ],
         "summary": "List Repositories",
         "operationId": "list_repositories_api_v1_projects__project_id__repositories_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2580,11 +2033,6 @@
         ],
         "summary": "Get Repository",
         "operationId": "get_repository_api_v1_projects__project_id__repositories__repository_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2636,11 +2084,6 @@
         ],
         "summary": "Disconnect Repository",
         "operationId": "disconnect_repository_api_v1_projects__project_id__repositories__repository_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2727,11 +2170,6 @@
         ],
         "summary": "Grant Repository Access",
         "operationId": "grant_repository_access_api_v1_projects__project_id__repositories__repository_id__members__user_id__put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2846,11 +2284,6 @@
         ],
         "summary": "Revoke Repository Access",
         "operationId": "revoke_repository_access_api_v1_projects__project_id__repositories__repository_id__members__user_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -2947,11 +2380,6 @@
         ],
         "summary": "List Repository Members",
         "operationId": "list_repository_members_api_v1_projects__project_id__repositories__repository_id__members_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3009,11 +2437,6 @@
         ],
         "summary": "List Workflows",
         "operationId": "list_workflows_api_v1_projects__project_id__repositories__repository_id__workflows_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3111,11 +2534,6 @@
         ],
         "summary": "List Workflow Runs",
         "operationId": "list_workflow_runs_api_v1_projects__project_id__repositories__repository_id__workflow_runs_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3231,11 +2649,6 @@
         ],
         "summary": "Get Workflow Run",
         "operationId": "get_workflow_run_api_v1_projects__project_id__repositories__repository_id__workflow_runs__run_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3338,11 +2751,6 @@
         ],
         "summary": "Get Workflow Logs",
         "operationId": "get_workflow_logs_api_v1_projects__project_id__repositories__repository_id__workflow_runs__run_id__logs_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3459,11 +2867,6 @@
         ],
         "summary": "Trigger Workflow",
         "operationId": "trigger_workflow_api_v1_projects__project_id__repositories__repository_id__workflows__workflow_id__dispatch_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3576,11 +2979,6 @@
         ],
         "summary": "Retry Workflow",
         "operationId": "retry_workflow_api_v1_projects__project_id__repositories__repository_id__workflow_runs__run_id__retry_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3683,11 +3081,6 @@
         ],
         "summary": "Cancel Workflow",
         "operationId": "cancel_workflow_api_v1_projects__project_id__repositories__repository_id__workflow_runs__run_id__cancel_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3790,11 +3183,6 @@
         ],
         "summary": "List Deployments",
         "operationId": "list_deployments_api_v1_projects__project_id__repositories__repository_id__deployments_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3892,11 +3280,6 @@
         ],
         "summary": "Get Deployment",
         "operationId": "get_deployment_api_v1_projects__project_id__repositories__repository_id__deployments__deployment_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3999,11 +3382,6 @@
         ],
         "summary": "Catalog",
         "operationId": "catalog_api_v1_projects__project_id__catalog_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -4097,11 +3475,6 @@
         ],
         "summary": "Request Database",
         "operationId": "request_database_api_v1_projects__project_id__resources_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -4232,11 +3605,6 @@
         ],
         "summary": "Resources",
         "operationId": "resources_api_v1_projects__project_id__resources_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "project_id",
@@ -4384,11 +3752,6 @@
         ],
         "summary": "Resource",
         "operationId": "resource_api_v1_resources__resource_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "resource_id",
@@ -4490,11 +3853,6 @@
         ],
         "summary": "Delete Resource",
         "operationId": "delete_resource_api_v1_resources__resource_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "resource_id",
@@ -4605,11 +3963,6 @@
         ],
         "summary": "Renew",
         "operationId": "renew_api_v1_resources__resource_id__renew_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "resource_id",
@@ -4723,11 +4076,6 @@
         ],
         "summary": "Connection",
         "operationId": "connection_api_v1_resources__resource_id__connection_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "resource_id",
@@ -4831,11 +4179,6 @@
         ],
         "summary": "Operation",
         "operationId": "operation_api_v1_operations__operation_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "operation_id",
@@ -4940,11 +4283,6 @@
         "summary": "Stream committed operation status snapshots",
         "description": "Streams the latest committed operation snapshot and subsequent changes. Last-Event-ID suppresses a duplicate snapshot on reconnect. No event history is stored, so reconnecting can skip intermediate states. Access is checked on every poll.",
         "operationId": "operation_events_api_v1_operations__operation_id__events_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "operation_id",
@@ -5292,13 +4630,6 @@
             ],
             "title": "Role"
           },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          },
           "memberships": {
             "items": {
               "$ref": "#/components/schemas/BrowserMembershipResponse"
@@ -5315,7 +4646,6 @@
           "project_id",
           "project_name",
           "role",
-          "scopes",
           "memberships"
         ],
         "title": "BrowserPrincipalIdentityResponse"
@@ -5370,13 +4700,6 @@
             ],
             "title": "Role"
           },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          },
           "csrf_token": {
             "type": "string",
             "title": "Csrf Token"
@@ -5397,7 +4720,6 @@
           "project_id",
           "project_name",
           "role",
-          "scopes",
           "csrf_token",
           "memberships"
         ],
@@ -5590,37 +4912,6 @@
           "connected_at"
         ],
         "title": "ConnectorView"
-      },
-      "CreatePersonalTokenRequest": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          },
-          "hours": {
-            "type": "integer",
-            "maximum": 720.0,
-            "minimum": 1.0,
-            "title": "Hours"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "name",
-          "scopes",
-          "hours"
-        ],
-        "title": "CreatePersonalTokenRequest"
       },
       "DeploymentView": {
         "properties": {
@@ -5929,143 +5220,6 @@
         ],
         "title": "OperationView"
       },
-      "PersonalTokenPageResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PersonalTokenResponse"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "title": "PersonalTokenPageResponse"
-      },
-      "PersonalTokenResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Expires At"
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoked At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "project_id",
-          "scopes",
-          "expires_at",
-          "revoked_at"
-        ],
-        "title": "PersonalTokenResponse"
-      },
-      "PersonalTokenSecretResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Expires At"
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoked At"
-          },
-          "secret": {
-            "type": "string",
-            "title": "Secret"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "project_id",
-          "scopes",
-          "expires_at",
-          "revoked_at",
-          "secret"
-        ],
-        "title": "PersonalTokenSecretResponse"
-      },
       "PostgresOptionView": {
         "properties": {
           "template_id": {
@@ -6115,44 +5269,6 @@
           "unavailable_reason"
         ],
         "title": "PostgresOptionView"
-      },
-      "PrincipalView": {
-        "properties": {
-          "user_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "User Id"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "developer",
-              "admin"
-            ],
-            "title": "Role"
-          },
-          "scopes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Scopes"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "user_id",
-          "project_id",
-          "role",
-          "scopes"
-        ],
-        "title": "PrincipalView"
       },
       "ProfileResponse": {
         "properties": {
@@ -6989,12 +6105,6 @@
           "html_url"
         ],
         "title": "WorkflowView"
-      }
-    },
-    "securitySchemes": {
-      "HTTPBearer": {
-        "type": "http",
-        "scheme": "bearer"
       }
     }
   }

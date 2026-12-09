@@ -14,41 +14,9 @@ def authorization_action_for(command_or_query: object) -> str:
     configured = getattr(request_type, "authorization_action", None)
     if isinstance(configured, str) and configured:
         return configured
-    actions = {
-        "GetProjectQuery": "projects.get",
-        "ListProjectsQuery": "projects.list",
-        "ListProjectMembersQuery": "projects.members.list",
-        "ManageProjectMembershipCommand": "projects.members.manage",
-        "UpdateProjectCommand": "projects.update",
-        "CreateProjectCommand": "projects.create",
-        "ListCatalogQuery": "resources.catalog.list",
-        "ListResourcesQuery": "resources.list",
-        "GetResourceQuery": "resources.get",
-        "GetOperationQuery": "resources.operations.get",
-        "GetDatabaseConnectionQuery": "resources.database.connection.get",
-        "RequestTemporaryDatabaseCommand": "resources.database.request",
-        "DeleteDatabaseCommand": "resources.database.delete",
-        "RenewDatabaseCommand": "resources.lease.renew",
-        "ListSessionsQuery": "identity.sessions.list",
-        "ProfileQuery": "identity.profile.get",
-        "RotateCsrfCommand": "identity.csrf.rotate",
-        "LogoutCommand": "identity.sessions.logout",
-        "RevokeAllSessionsCommand": "identity.sessions.revoke_all",
-        "RevokeSessionCommand": "identity.sessions.revoke",
-        "ChangePasswordCommand": "identity.password.change",
-        "UpdateProfileCommand": "identity.profile.update",
-        "ListPersonalTokensQuery": "identity.tokens.list",
-        "CreatePersonalTokenCommand": "identity.tokens.create",
-        "RotatePersonalTokenCommand": "identity.tokens.rotate",
-        "RevokePersonalTokenCommand": "identity.tokens.revoke",
-        "SelectActiveProjectCommand": "identity.projects.select_active",
-    }
-    try:
-        return actions[request_type.__name__]
-    except KeyError:
-        raise ValueError(
-            f"No stable authorization action is configured for {request_type.__name__}"
-        ) from None
+    raise ValueError(
+        f"No stable authorization action is configured for {request_type.__qualname__}"
+    )
 
 
 async def require_authorized(

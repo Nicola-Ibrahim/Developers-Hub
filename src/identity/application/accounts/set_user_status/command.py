@@ -8,6 +8,7 @@ from shared.mediator import Command
 
 
 class SetUserStatusCommand(BaseModel, Command[UserStatusChanged]):
+    authorization_mode: ClassVar[str] = "internal"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
     authorization_action: ClassVar[str] = "identity.users.status.change"
 

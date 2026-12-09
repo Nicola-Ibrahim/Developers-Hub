@@ -5,7 +5,6 @@ from uuid import UUID
 from fastapi import Request
 
 from api.core.errors import APIError
-from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from shared.authorization.credentials import SessionCredentials
 
 BrowserCredentials = SessionCredentials
@@ -16,13 +15,10 @@ CSRF_HEADER = "X-CSRF-Token"
 
 
 def browser_credentials(request: Request) -> BrowserCredentials:
-    """Extract the browser session without accepting ambiguous bearer+cookie identity."""
+    """Extract only the browser session credential and requested project context."""
     cookie = request.cookies.get(SESSION_COOKIE)
-    authorization = request.headers.get("authorization")
-    if cookie and authorization:
-        raise APIError(
-            400, "ambiguous_credentials", "Send either a browser session or bearer token"
-        )
+    if request.headers.get("authorization") is not None:
+        raise APIError(401, "authentication_required", "Browser session is required")
     raw_project = request.headers.get(PROJECT_HEADER)
     try:
         project_id = UUID(raw_project) if raw_project else None
@@ -62,10 +58,3 @@ def require_browser_origin(request: Request, allowed_origins: tuple[str, ...]) -
             "authentication_rejected",
             "Credentials or browser session are invalid",
         )
-
-
-def require_valid_browser_session(
-    credentials: BrowserCredentials, verifier: SessionTokenVerifier
-) -> None:
-    if credentials.session_token is not None and not verifier.verify(credentials.session_token):
-        raise APIError(401, "authentication_required", "Browser session is invalid")

@@ -33,14 +33,14 @@ class OpaAuthorizationClient(AuthorizationDecisionPort):
             "input": {
                 "subject": {
                     "id": str(request.subject_id),
-                    "role": request.role,
-                    "scopes": list(request.scopes),
-                    "project_id": str(request.subject_project_id)
-                    if request.subject_project_id
-                    else None,
+                    "type": "system" if request.resource_kind == "system" else "user",
+                    "project_role": request.role,
                 },
                 "action": request.action,
                 "resource": resource,
+                "requested_project_id": (
+                    str(request.requested_project_id) if request.requested_project_id else None
+                ),
             }
         }
         try:

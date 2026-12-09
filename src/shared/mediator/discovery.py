@@ -42,6 +42,19 @@ class HandlerDiscovery:
                     raise RegistrationError(f"{value.__qualname__} has an invalid handler kind")
 
         registry = HandlerRegistry(commands=commands, queries=queries)
+        for message in messages:
+            mode = getattr(message, "authorization_mode", None)
+            if mode not in {"protected", "public", "internal"}:
+                raise RegistrationError(
+                    f"{message.__qualname__} must declare a valid authorization mode"
+                )
+            action = getattr(message, "authorization_action", None)
+            if mode in {"protected", "internal"} and (
+                not isinstance(action, str) or not action.strip()
+            ):
+                raise RegistrationError(
+                    f"{message.__qualname__} must declare an authorization action"
+                )
         registry.require_messages_registered(messages)
         return registry
 

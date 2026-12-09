@@ -1,6 +1,6 @@
 class AuthenticationRejected(Exception):
     code = "unauthenticated"
-    message = "A valid bearer token is required"
+    message = "A valid browser session is required"
 
     def __init__(self) -> None:
         super().__init__(self.message)

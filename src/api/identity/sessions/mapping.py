@@ -16,7 +16,6 @@ def _principal(principal: SessionPrincipal) -> BrowserPrincipalResponse:
         project_id=principal.project_id,
         project_name=principal.project_name,
         role=principal.role,
-        scopes=list(principal.scopes),
         csrf_token=principal.csrf_token,
         memberships=[
             BrowserMembershipResponse(
@@ -35,7 +34,6 @@ def _principal_identity(principal: SessionPrincipal) -> BrowserPrincipalIdentity
         project_id=principal.project_id,
         project_name=principal.project_name,
         role=principal.role,
-        scopes=list(principal.scopes),
         memberships=[
             BrowserMembershipResponse(
                 project_id=member.project_id, project_name=member.project_name, role=member.role

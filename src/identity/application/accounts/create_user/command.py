@@ -8,6 +8,7 @@ from shared.mediator import Command
 
 
 class CreateUserCommand(BaseModel, Command[UserCreated]):
+    authorization_mode: ClassVar[str] = "internal"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
     authorization_action: ClassVar[str] = "identity.users.create"
 

@@ -1,27 +1,13 @@
 import asyncio
-from uuid import uuid4
 
-import pytest
-from dishka import Provider, Scope, provide
-from fastapi.testclient import TestClient
-from sqlalchemy.exc import SQLAlchemyError
-from test_operation_lifecycle import CapturedResponses, FakeSession
+from dishka import Scope
 
-from api.app import create_app
 from api.composition import make_api_container
 from backend_settings import BackendSettings
-from hub.application.resource_management.list_resources.handler import (
-    ReadResourcesHandler,
-)
+from hub.application.resource_management.list_resources.handler import ReadResourcesHandler
 from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from hub.application.resource_management.submit_database_request.result import (
-    AcceptedDatabaseRequest,
-)
-from hub.application.shared.errors import PlatformRequestError
-from shared.authorization.interfaces import AuthorizationDecisionPort, RequestAuthenticator
-from shared.authorization.models import AuthorizationDecision, TrustedIdentity
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -53,129 +39,3 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
             await container.close()
 
     asyncio.run(run())
-
-
-@pytest.mark.parametrize(
-    "outcome", ["accepted", "commit_failure", "request_conflict", "membership_revoked"]
-)
-def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypatch):
-    user, project, resource_id, operation_id = (uuid4() for _ in range(4))
-    events = []
-    session = FakeSession(
-        fail_commit=SQLAlchemyError("private database detail")
-        if outcome == "commit_failure"
-        else None
-    )
-    captured = []
-
-    class Authenticator:
-        async def authenticate(self, credentials):
-            assert credentials.identity == "synthetic-raw-bearer-token-for-operation"
-            assert session.events == []
-            events.append("authenticate")
-            return TrustedIdentity(user, project, "admin", ("resources:write",))
-
-    async def current_roles(active_session, actor_id, project_ids, *, membership_target_id):
-        assert active_session is session
-        assert session.events == ["begin"]
-        assert (actor_id, project_ids, membership_target_id) == (user, (project,), None)
-        events.append("membership")
-        return {} if outcome == "membership_revoked" else {project: "developer"}
-
-    monkeypatch.setattr("hub.infra.facade.project_roles_for_operation", current_roles)
-
-    class Requester:
-        async def execute(self, command_or_query):
-            command, key = command_or_query.request, command_or_query.idempotency_key
-            assert events == ["authenticate", "membership", "authorize"]
-            assert command_or_query.project_id == command.project_id == project
-            assert command_or_query.actor_id == user
-            assert key == "test-request"
-            captured.append(command)
-            if outcome == "request_conflict":
-                raise PlatformRequestError("idempotency_conflict", "Request conflicts", 409)
-            return AcceptedDatabaseRequest(resource_id, operation_id)
-
-    requester = Requester()
-    unit = SqlAlchemyUnitOfWork(session)
-
-    class Override(Provider):
-        @provide(scope=Scope.REQUEST, override=True)
-        def request_authenticator(self) -> RequestAuthenticator:
-            return Authenticator()
-
-    class ActionOverride(Provider):
-        @provide(scope=Scope.ACTION, override=True)
-        def unit(self) -> SqlAlchemyUnitOfWork:
-            return unit
-
-        @provide(scope=Scope.ACTION, override=True)
-        def request_handler(self) -> RequestTemporaryDatabaseHandler:
-            return requester
-
-    class AuthorizationOverride(Provider):
-        @provide(scope=Scope.APP, override=True)
-        def authorization(self) -> AuthorizationDecisionPort:
-            class Allow:
-                async def evaluate(self, request):
-                    assert request.role == "developer"
-                    assert request.scopes == ("resources:write",)
-                    events.append("authorize")
-                    return AuthorizationDecision(True, "unit-test")
-
-            return Allow()
-
-    backend_settings = BackendSettings(token_pepper="p" * 40)
-    database_settings = DatabaseSettings(
-        database_url="postgresql+psycopg://localhost:1/devops_hub_test"
-    )
-    container = make_api_container(
-        backend_settings,
-        database_settings,
-        overrides=(
-            Override(),
-            ActionOverride(),
-            AuthorizationOverride(),
-        ),
-    )
-    capture = CapturedResponses(create_app(container=container))
-    try:
-        with TestClient(capture) as client:
-            response = client.post(
-                f"/api/v1/projects/{project}/resources",
-                headers={
-                    "Authorization": "Bearer synthetic-raw-bearer-token-for-operation",
-                    "Idempotency-Key": "test-request",
-                },
-                json={
-                    "environment_id": str(uuid4()),
-                    "version": "16",
-                    "display_name": "test-db",
-                    "template_id": "postgres",
-                    "target_id": "local",
-                    "size_id": "small",
-                    "ttl_seconds": 3600,
-                },
-            )
-        expected = {
-            "accepted": 202,
-            "commit_failure": 503,
-            "request_conflict": 409,
-            "membership_revoked": 403,
-        }[outcome]
-        assert response.status_code == expected
-        assert capture.statuses == [expected]
-        if outcome == "membership_revoked":
-            assert events == ["authenticate", "membership"]
-            assert not captured
-        else:
-            assert len(captured) == 1
-        assert "private database" not in response.text
-        assert session.events[-1] == "close"
-        if outcome == "accepted":
-            assert session.events == ["begin", "commit", "close"]
-            assert response.json()["operation_id"] == str(operation_id)
-        else:
-            assert "rollback" in session.events
-    finally:
-        asyncio.run(container.close())

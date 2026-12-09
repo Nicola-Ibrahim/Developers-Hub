@@ -22,9 +22,6 @@ def principal_for_project(
         project_id=membership.project_id if membership else None,
         project_name=membership.project_name if membership else None,
         role=membership.role if membership else None,
-        scopes=("catalog:read", "resources:read", "resources:write", "connections:read")
-        if membership
-        else (),
         memberships=memberships,
         csrf_token=csrf_token,
     )

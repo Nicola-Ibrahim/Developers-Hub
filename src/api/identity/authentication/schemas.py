@@ -30,7 +30,6 @@ class BrowserPrincipalResponse(BaseModel):
     project_id: UUID | None
     project_name: str | None
     role: str | None
-    scopes: list[str]
     csrf_token: str = Field(repr=False)
     memberships: list[BrowserMembershipResponse]
 
@@ -42,7 +41,6 @@ class BrowserPrincipalIdentityResponse(BaseModel):
     project_id: UUID | None
     project_name: str | None
     role: str | None
-    scopes: list[str]
     memberships: list[BrowserMembershipResponse]
 
 

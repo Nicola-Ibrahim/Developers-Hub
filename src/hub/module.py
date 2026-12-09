@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from dishka import AsyncContainer, Provider, Scope, provide
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend_settings import BackendSettings
 from hub.application.interfaces.facade import HubFacade as HubFacadeContract
@@ -20,13 +21,18 @@ from hub.domain.resource_management.project_quota_policy import ProjectQuotaPoli
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
 from hub.infra.operation_progress import CurrentOperationProgressReader
+from hub.infra.persistence.authorization_facts import (
+    AuthorizationFactsReader,
+    SQLAlchemyAuthorizationFactsReader,
+)
 from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
-from shared.authorization.interfaces import AuthorizationDecisionPort
+from identity.contracts import IdentityFacade as IdentityFacadeContract
+from shared.authorization.credentials import RequestCredentials
 from shared.infra.dispatch import register_handlers
 from shared.mediator import HandlerRegistry
 
@@ -35,8 +41,17 @@ class HubModule(Provider):
     """Register Hub handlers, provider clients, and scoped repositories."""
 
     @provide(scope=Scope.REQUEST, provides=HubFacadeContract)
-    def facade(self, container: AsyncContainer, authorizer: AuthorizationDecisionPort) -> HubFacade:
-        return HubFacade(container, authorizer, self._registry)
+    def facade(
+        self,
+        container: AsyncContainer,
+        identity: IdentityFacadeContract,
+        credentials: RequestCredentials,
+    ) -> HubFacade:
+        return HubFacade(container, identity, credentials, self._registry)
+
+    @provide(scope=Scope.ACTION, provides=AuthorizationFactsReader)
+    def authorization_facts_reader(self, session: AsyncSession) -> AuthorizationFactsReader:
+        return SQLAlchemyAuthorizationFactsReader(session)
 
     operation_progress_reader = provide(
         CurrentOperationProgressReader,

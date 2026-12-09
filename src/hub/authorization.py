@@ -4,8 +4,6 @@ from uuid import UUID
 
 from shared.authorization.models import AuthorizationRequest
 
-ALL_SCOPES = ("catalog:read", "resources:read", "resources:write", "connections:read")
-
 
 def authorization_facts(
     command_or_query: object,
@@ -13,7 +11,6 @@ def authorization_facts(
     actor_id: UUID,
     project_id: UUID | None,
     role: str | None,
-    scopes: tuple[str, ...],
     owner_id: UUID | None = None,
     target_exists: bool | None = None,
     repository_role: str | None = None,
@@ -47,7 +44,6 @@ def authorization_facts(
         project_id=project_id,
         subject_project_id=project_id,
         role=role,
-        scopes=scopes,
         owner_id=owner_id,
         target_exists=target_exists,
         repository_role=repository_role,

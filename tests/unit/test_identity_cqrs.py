@@ -100,7 +100,7 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
 
 def test_session_refresh_is_explicitly_a_command(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
-    principal = SessionPrincipal(user_id, "dev", session_id, None, None, None, (), (), "")
+    principal = SessionPrincipal(user_id, "dev", session_id, None, None, None, (), "")
 
     class Repository:
         async def authenticate_session(self, **values):
