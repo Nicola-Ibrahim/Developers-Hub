@@ -19,6 +19,7 @@ class DatabaseConnection:
 
 class GetDatabaseConnectionQuery(BaseModel, Query[DatabaseConnection]):
     authorization_action: ClassVar[str] = "resources.database.connection.get"
+    authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

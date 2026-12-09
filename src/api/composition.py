@@ -20,7 +20,6 @@ from hub.infra.persistence.repositories.project_access import (
 from hub.module import HubModule
 from identity import application as identity_application
 from identity.domain.interfaces.project_access import IdentityProjectAccess
-from identity.infra.persistence.models.user import InternalUserRow
 from identity.module import IdentityModule
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
@@ -51,7 +50,6 @@ class IdentityPlatformIntegrationProvider(Provider):
         return SQLAlchemyProjectMembershipRepository(
             session=session,
             rules=rules,
-            user_row=InternalUserRow,
         )
 
 

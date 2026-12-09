@@ -31,7 +31,6 @@ class ResourceWorkerHandler:
                 return
 
     async def process(self, operation_id: UUID | None = None) -> bool:
-        await self.queue.sweep()
         job = await self.queue.claim(operation_id)
         if job is None:
             return False

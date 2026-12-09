@@ -24,7 +24,7 @@ async def require_authorized(
     command_or_query: object,
     facts: AuthorizationRequest,
     denied: Exception | Callable[[str | None], Exception],
-) -> None:
+) -> AuthorizationDecision:
     decision = await authorizer.evaluate(
         replace(facts, action=authorization_action_for(command_or_query))
     )
@@ -32,3 +32,4 @@ async def require_authorized(
         raise AuthorizationUnavailable("Invalid authorization decision")
     if not decision.allowed:
         raise denied if isinstance(denied, Exception) else denied(decision.reason)
+    return decision

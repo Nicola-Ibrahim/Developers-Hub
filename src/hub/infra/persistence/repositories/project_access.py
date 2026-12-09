@@ -1,6 +1,5 @@
 """Project membership persistence and scoped member projections."""
 
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, func, select, update
@@ -126,11 +125,9 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         self,
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
-        user_row: type[Any],
     ) -> None:
         self._session = session
         self._rules = rules
-        self._user = user_row
 
     async def membership_state(
         self, *, user_id: UUID, project_id: UUID
@@ -138,7 +135,7 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         if not await self.lock_project_membership_admin_scope(project_id):
             return False, None, 0
         target = await self._session.scalar(
-            select(self._user).where(self._user.id == user_id).with_for_update(read=True)
+            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update(read=True)
         )
         if target is None or not target.active:
             return False, None, 0
@@ -184,14 +181,14 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         rows = (
             await self._session.execute(
                 select(
-                    self._user.id,
-                    self._user.name,
+                    InternalUserRow.id,
+                    InternalUserRow.name,
                     ProjectMembershipRow.role,
-                    self._user.active,
+                    InternalUserRow.active,
                 )
-                .join(self._user, self._user.id == ProjectMembershipRow.user_id)
+                .join(InternalUserRow, InternalUserRow.id == ProjectMembershipRow.user_id)
                 .where(ProjectMembershipRow.project_id == project_id)
-                .order_by(self._user.name)
+                .order_by(InternalUserRow.name)
             )
         ).all()
         return tuple((user_id, name, role, active) for user_id, name, role, active in rows)

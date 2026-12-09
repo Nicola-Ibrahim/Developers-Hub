@@ -92,6 +92,7 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     repository = AsyncMock()
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now
+    repository.load_deletion_operation.return_value = None
     repository.save_deletion.return_value = AcceptedResourceRequest(
         lifecycle.resource.id, operation_id
     )
@@ -106,7 +107,10 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     assert result.resource_id == lifecycle.resource.id
     assert result.operation_id == operation_id
     deleting = repository.save_deletion.await_args.args[0]
+    operation = repository.save_deletion.await_args.args[1]
     assert deleting.resource.desired_state.value == "deleted"
     assert deleting.resource.status.value == "deleting"
     assert deleting.resource.revision == lifecycle.resource.revision + 1
-    repository.save_deletion.assert_awaited_once_with(deleting, now=now)
+    assert operation.action == "delete"
+    assert operation.resource_revision == deleting.resource.generation
+    repository.save_deletion.assert_awaited_once_with(deleting, operation, reason="requested")

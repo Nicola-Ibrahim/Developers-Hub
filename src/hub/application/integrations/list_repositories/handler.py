@@ -11,6 +11,9 @@ class ListRepositoriesHandler:
     async def execute(self, query: ListRepositoriesQuery) -> tuple[RepositoryDetails, ...]:
         assert query.project_id is not None
         assert query.actor_id is not None
+        assert query.visibility is not None
         return await self.repository.list_repositories(
-            project_id=query.project_id, user_id=query.actor_id
+            project_id=query.project_id,
+            user_id=query.actor_id,
+            visibility=query.visibility,
         )

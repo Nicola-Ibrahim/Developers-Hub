@@ -10,6 +10,7 @@ from shared.mediator import Command
 class RetryWorkflowCommand(BaseModel, Command[WorkflowRunRetried]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.workflow_runs.retry"
+    authorization_resource: ClassVar[str] = "workflow"
     actor_id: UUID | None = None
     project_id: UUID | None = None
     repository_id: UUID

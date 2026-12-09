@@ -10,8 +10,8 @@ from hub.application.interfaces.delivery import (
     WorkflowRunDetails,
 )
 from hub.application.interfaces.integrations import (
-    ConnectorCredential,
     IntegrationRepository,
+    RepositoryProviderAccess,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.delivery.deployment import Deployment
@@ -23,11 +23,17 @@ async def connector_for(
     integrations: IntegrationRepository,
     project_id: UUID,
     repository_id: UUID,
-) -> tuple[str, ConnectorCredential]:
+) -> RepositoryProviderAccess:
     repository, credential = await integrations.repository_for_project(
         project_id=project_id, repository_id=repository_id
     )
-    return repository.slug, credential
+    return RepositoryProviderAccess(repository.slug, credential)
+
+
+def require_repository_provider_access(value: object) -> RepositoryProviderAccess:
+    if not isinstance(value, RepositoryProviderAccess):
+        raise TypeError("External delivery operation has invalid prepared access.")
+    return value
 
 
 def workflow(value: dict[str, object]) -> WorkflowDetails:

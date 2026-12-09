@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -77,6 +78,41 @@ def test_deletion_operation_retries_and_completion_clears_uncertainty():
     assert not completed.provider_outcome_uncertain
 
 
+def test_deletion_resolution_defers_until_absence_and_uncertainty_are_cleared():
+    now = datetime.now(UTC)
+    claimed = operation("delete", now).claim(token=uuid4(), now=now, duration=timedelta(seconds=30))
+
+    incomplete = claimed.resolve_deletion(
+        now=now, provider_absent=False, outstanding_provider_operation=False
+    )
+    assert not incomplete.confirmed
+    assert incomplete.error_code == "cleanup_incomplete"
+    assert incomplete.operation.status == "pending"
+
+    next_claim = incomplete.operation.claim(
+        token=uuid4(), now=incomplete.operation.next_attempt_at, duration=timedelta(seconds=30)
+    )
+    uncertain = next_claim.resolve_deletion(
+        now=next_claim.next_attempt_at,
+        provider_absent=True,
+        outstanding_provider_operation=True,
+    )
+    assert not uncertain.confirmed
+    assert uncertain.error_code == "provider_outcome_unknown"
+
+    final_claim = uncertain.operation.claim(
+        token=uuid4(), now=uncertain.operation.next_attempt_at, duration=timedelta(seconds=30)
+    )
+    confirmed = final_claim.resolve_deletion(
+        now=final_claim.next_attempt_at,
+        provider_absent=True,
+        outstanding_provider_operation=False,
+    )
+    assert confirmed.confirmed
+    assert confirmed.operation.status == "succeeded"
+    assert not confirmed.operation.provider_outcome_uncertain
+
+
 def test_failed_operation_requeue_clears_claim_and_completion_state():
     now = datetime.now(UTC)
     failed = (
@@ -145,3 +181,44 @@ def test_lifecycle_centralizes_worker_generation_expiry_and_reconcile_decisions(
         lifecycle.operation_cancellation_reason(operation_revision=3, now=now + timedelta(hours=2))
         == "expired"
     )
+
+
+def test_lifecycle_decides_failure_state_and_provision_cleanup_intent():
+    now = datetime.now(UTC)
+    resource_id, project_id, user_id = uuid4(), uuid4(), uuid4()
+    lifecycle = ResourceLifecycle(
+        Resource(
+            id=resource_id,
+            project_id=project_id,
+            environment_id=uuid4(),
+            owner_id=user_id,
+            installation_id=uuid4(),
+            name=ResourceName("test-db"),
+            specification=ResourceSpec("postgres", "16", "local", "small"),
+            lease=ResourceLease(now, now + timedelta(hours=1), 7200),
+            desired_state=DesiredState.RUNNING,
+            status=ResourceStatus.READY,
+            revision=1,
+            generation=3,
+            created_at=now,
+        )
+    )
+    failed_provision = replace(
+        operation("provision", now),
+        resource_id=resource_id,
+        resource_revision=3,
+        status="failed",
+    )
+
+    resolution = lifecycle.operation_failed(failed_provision, error_code="provider_failure")
+
+    assert resolution.lifecycle.resource.status is ResourceStatus.FAILED
+    assert resolution.lifecycle.resource.failure_code == "provider_failure"
+    assert resolution.request_deletion
+
+    retrying_provision = replace(failed_provision, status="pending")
+    retry_resolution = lifecycle.operation_failed(
+        retrying_provision, error_code="provider_unavailable"
+    )
+    assert retry_resolution.lifecycle == lifecycle
+    assert not retry_resolution.request_deletion

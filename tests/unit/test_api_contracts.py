@@ -330,6 +330,7 @@ def test_config_and_token_fingerprints_do_not_expose_secrets():
 
 def test_http_transport_works_with_fake_browser_application_ports():
     project = uuid4()
+    user_id = uuid4()
 
     class Ready:
         async def inspect(self):
@@ -339,10 +340,10 @@ def test_http_transport_works_with_fake_browser_application_ports():
         async def query(self, query):
             if isinstance(query, AuthenticateSessionQuery):
                 return Result.ok(
-                    SessionPrincipal(uuid4(), "alice", uuid4(), project, "p", "admin", (), "csrf")
+                    SessionPrincipal(user_id, "alice", uuid4(), project, "p", "admin", (), "csrf")
                 )
             assert isinstance(query, ProfileQuery)
-            return Result.ok(AccountProfile(query.actor_id, "alice", None))
+            return Result.ok(AccountProfile(user_id, "alice", None))
 
     class FakeHubFacade:
         async def query(self, query):

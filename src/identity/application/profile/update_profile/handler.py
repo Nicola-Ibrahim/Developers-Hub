@@ -12,6 +12,7 @@ class UpdateProfileHandler:
         self.users = users
 
     async def execute(self, command: UpdateProfileCommand) -> AccountProfile:
+        assert command.actor_id is not None
         display_name = (
             DisplayName(command.display_name).value if command.display_name is not None else None
         )

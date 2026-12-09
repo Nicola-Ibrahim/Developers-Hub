@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from hub.domain.integrations.connected_repository import ConnectedRepository
@@ -14,6 +15,12 @@ from hub.domain.integrations.repository_access import RepositoryAccess
 class ConnectorCredential:
     connector: Connector
     access_token: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryProviderAccess:
+    slug: str
+    credential: ConnectorCredential
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,13 +90,20 @@ class IntegrationRepository(ABC):
 
     @abstractmethod
     async def list_repositories(
-        self, *, project_id: UUID, user_id: UUID
+        self,
+        *,
+        project_id: UUID,
+        user_id: UUID,
+        visibility: Literal["all", "assigned"],
     ) -> tuple[RepositoryDetails, ...]: ...
 
     @abstractmethod
     async def grant_repository_access(
         self, *, project_id: UUID, access: RepositoryAccess
     ) -> None: ...
+
+    @abstractmethod
+    async def project_member_exists(self, *, project_id: UUID, user_id: UUID) -> bool: ...
 
     @abstractmethod
     async def revoke_repository_access(

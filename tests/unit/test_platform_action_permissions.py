@@ -37,6 +37,6 @@ def test_project_listing_has_no_synthetic_membership_facts() -> None:
         project_id=None,
         role=None,
     )
-    assert facts.resource_kind == "projects"
+    assert facts.resource_kind == "project"
     assert facts.project_id is None
     assert facts.subject_id == actor_id

@@ -11,6 +11,7 @@ from shared.mediator import Command
 
 class DeleteDatabaseCommand(BaseModel, Command[AcceptedDatabaseRequest]):
     authorization_action: ClassVar[str] = "resources.database.delete"
+    authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

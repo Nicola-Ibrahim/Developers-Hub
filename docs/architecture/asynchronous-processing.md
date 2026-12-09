@@ -165,11 +165,14 @@ sequenceDiagram
     participant B as Redis
     participant W as ResourceWorkerHandler
     participant Q as ProvisioningQueue
+    participant S as ExpirationSweep task
     participant G as EffectGuard
     participant DB as PostgreSQL
     participant P as Docker Provider
+    S->>Q: Find expired resources and persist deletion intents
+    Q->>DB: Short sweep transaction
     B->>W: Resource operation ID via Taskiq task
-    W->>Q: Sweep and claim operation
+    W->>Q: Claim operation
     Q->>DB: Short persistence transactions
     Q-->>W: Job or no eligible operation
     alt Job claimed
@@ -177,7 +180,7 @@ sequenceDiagram
             W->>G: Acquire resource effect guard
             G->>DB: Acquire advisory lock
             alt Guard acquired and job valid
-                W->>Q: Revalidate claimed operation
+                W->>Q: Revalidate claim token and generation
                 Q->>DB: Short transaction
                 W->>P: Provision, inspect or delete
                 P-->>W: Provider outcome
@@ -205,6 +208,8 @@ sequenceDiagram
 ```
 
 If a claimed operation becomes invalid, the worker skips the provider effect. The guard holds a PostgreSQL connection for its advisory lock, but does not keep a long-running state-update transaction open. Recovery tasks handle interrupted operations. Claims, generation checks and verified provider cleanup protect state transitions.
+
+Expiration sweeping is a separate scheduled Taskiq operation. It is not run before individual resource operations. The persistence adapter owns the short transactions and locking required for claims and state updates; `ResourceLifecycle` and `ResourceOperation` own allowed lifecycle changes, deletion plans, retry timing, and reconciliation eligibility.
 
 ## Resource lifecycle
 

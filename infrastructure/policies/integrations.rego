@@ -6,6 +6,18 @@ default allow := false
 
 default target_not_found := false
 
+default repository_visibility := null
+
+repository_visibility := "all" if {
+	input.action == "integrations.repositories.list"
+	input.subject.project_role == "admin"
+}
+
+repository_visibility := "assigned" if {
+	input.action == "integrations.repositories.list"
+	input.subject.project_role == "developer"
+}
+
 project_admin_actions := {"integrations.provider.connect"}
 
 connector_admin_actions := {

@@ -9,15 +9,12 @@ from fastapi import Depends, Request
 from api.core.errors import APIError
 from api.core.security.request_identity import (
     RequestIdentity,
-    authenticated_identity,
     browser_request_identity,
     request_identity,
 )
 from api.identity.authentication.credentials import PROJECT_HEADER, BrowserCredentials
-from identity.domain.records import SessionPrincipal
 
 BrowserIdentity = Annotated[BrowserCredentials, Depends(browser_request_identity)]
-IdentityPrincipal = Annotated[SessionPrincipal, Depends(authenticated_identity)]
 Credentials = Annotated[RequestIdentity, Depends(request_identity)]
 
 

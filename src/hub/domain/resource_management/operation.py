@@ -12,6 +12,13 @@ OperationStatus = Literal["pending", "running", "succeeded", "failed", "cancelle
 
 
 @dataclass(frozen=True, slots=True)
+class DeletionResolution:
+    operation: "ResourceOperation"
+    confirmed: bool
+    error_code: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ResourceOperation:
     id: UUID
     resource_id: UUID
@@ -168,6 +175,26 @@ class ResourceOperation:
             next_attempt_at=now + delay,
             error_code=error_code,
             completed_at=None,
+        )
+
+    def resolve_deletion(
+        self,
+        *,
+        now: datetime,
+        provider_absent: bool,
+        outstanding_provider_operation: bool,
+    ) -> DeletionResolution:
+        if self.action != "delete" or self.status != "running":
+            raise TransitionViolation("Only a running deletion can resolve provider cleanup.")
+        if provider_absent and not outstanding_provider_operation:
+            return DeletionResolution(self.complete(now), True, None)
+        error_code = (
+            "provider_outcome_unknown" if outstanding_provider_operation else "cleanup_incomplete"
+        )
+        return DeletionResolution(
+            self.defer(now=now, delay=timedelta(seconds=15), error_code=error_code),
+            False,
+            error_code,
         )
 
     def cancel(

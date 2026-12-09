@@ -274,9 +274,9 @@ def test_source_import_contracts():
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
-    assert not (
-        SRC / "platform.py"
-    ).exists(), "src/platform.py would shadow Python's platform module"
+    assert not (SRC / "platform.py").exists(), (
+        "src/platform.py would shadow Python's platform module"
+    )
     import platform
 
     assert SRC not in Path(platform.__file__).resolve().parents

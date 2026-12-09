@@ -8,33 +8,22 @@ from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.application.profile.update_profile.handler import UpdateProfileHandler
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import AccountProfile, SessionPrincipal
+from identity.domain.records import AccountProfile
 
 
 def test_profile_read_and_write_are_scoped_to_authenticated_user():
     user_id = uuid4()
-    principal = SessionPrincipal(user_id, "immutable-name", uuid4(), None, None, None, (), "csrf")
-
-    class Sessions:
-        async def authenticate_session(self, **_kwargs):
-            return principal, None
-
-        async def authorize_session_operation(self, *_args, **_kwargs):
-            return principal
-
-        async def validate_csrf(self, *_args):
-            return True
 
     class Users:
         owner_ids = []
 
         async def load_profile(self, owner_id):
             self.owner_ids.append(owner_id)
-            return AccountProfile(owner_id, principal.user_name, None)
+            return AccountProfile(owner_id, "immutable-name", None)
 
         async def update_profile(self, *, user_id, display_name):
             self.owner_ids.append(user_id)
-            return AccountProfile(user_id, principal.user_name, display_name)
+            return AccountProfile(user_id, "immutable-name", display_name)
 
     users = Users()
     handler = UpdateProfileHandler(users)

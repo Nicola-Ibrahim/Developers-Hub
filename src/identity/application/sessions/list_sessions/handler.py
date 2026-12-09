@@ -12,6 +12,8 @@ class ListSessionsHandler:
         self.repository = repository
 
     async def execute(self, query: ListSessionsQuery) -> tuple[SessionDetails, ...]:
+        assert query.actor_id is not None
+        assert query.current_session_id is not None
         sessions = await self.repository.list_sessions(
             query.actor_id,
             query.current_session_id,

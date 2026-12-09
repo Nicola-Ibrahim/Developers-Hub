@@ -6,6 +6,8 @@ from uuid import uuid4
 from dishka import Scope
 from handler_registries import HUB_HANDLERS
 
+from hub.application.delivery.list_workflows.query import ListWorkflowsQuery
+from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
 from hub.application.projects.get_project.handler import ReadProjectHandler
 from hub.application.projects.get_project.query import GetProjectQuery
 from hub.infra.facade import HubFacade
@@ -15,6 +17,7 @@ from shared.authorization.credentials import RequestCredentials, SessionCredenti
 from shared.authorization.interfaces import AuthenticationRequired, AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
+from shared.mediator import HandlerRegistry
 from shared.result import Result
 
 
@@ -29,9 +32,11 @@ class _Identity:
 
 
 class _Container:
-    def __init__(self, reader, authorizer, handler):
+    def __init__(self, reader, authorizer, handler, handler_type=ReadProjectHandler):
         self.reader, self.authorizer, self.handler = reader, authorizer, handler
+        self.handler_type = handler_type
         self.entered = False
+        self.action_open = False
         self.commits = 0
         self.in_transaction = False
 
@@ -41,9 +46,11 @@ class _Container:
 
     async def __aenter__(self):
         self.entered = True
+        self.action_open = True
         return self
 
     async def __aexit__(self, *_args):
+        self.action_open = False
         return False
 
     async def get(self, dependency):
@@ -55,17 +62,17 @@ class _Container:
             container = self
 
             class Unit:
-                async def run(self, action, materialize):
+                async def run(self, action):
                     container.in_transaction = True
                     try:
                         result = await action()
                         container.commits += 1
-                        return materialize(result)
+                        return result
                     finally:
                         container.in_transaction = False
 
             return Unit()
-        if dependency is ReadProjectHandler:
+        if dependency is self.handler_type:
             return self.handler
         raise AssertionError(f"unexpected dependency: {dependency}")
 
@@ -178,3 +185,102 @@ def test_authorized_query_dispatches_with_trusted_actor_inside_action():
     assert authorizer.requests[0].action == "projects.get"
     assert authorizer.requests[0].role == "admin"
     assert container.commits == 1
+
+
+def test_external_provider_execution_happens_after_action_session_closes():
+    user_id, project_id = uuid4(), uuid4()
+    identity = _Identity(Result.ok(AuthenticatedPrincipal(user_id, uuid4())))
+    reader = _Reader(user_id, project_id)
+    authorizer = _Authorizer(True)
+    container = None
+
+    class Handler:
+        external_provider_operation = True
+
+        async def execute(self, query):
+            prepared = await self.prepare_external(query)
+            return await self.execute_external(query, prepared)
+
+        async def prepare_external(self, query):
+            assert container.action_open
+            assert container.in_transaction
+            return "connector-credential"
+
+        async def execute_external(self, query, prepared):
+            assert prepared == "connector-credential"
+            assert not container.action_open
+            assert not container.in_transaction
+            return "provider-result"
+
+    registry = HandlerRegistry(queries=((ListWorkflowsQuery, Handler),), commands=())
+    container = _Container(reader, authorizer, Handler(), Handler)
+    reader.container = authorizer.container = container
+    facade = HubFacade(
+        container,
+        identity,
+        RequestCredentials(SessionCredentials("browser-jwt")),
+        registry,
+    )
+
+    result = asyncio.run(
+        facade.query(ListWorkflowsQuery(project_id=project_id, repository_id=uuid4()))
+    )
+
+    assert result.is_ok and result.value == "provider-result"
+    assert container.commits == 1
+
+
+def test_provider_result_is_persisted_in_a_new_authorized_action():
+    user_id, project_id = uuid4(), uuid4()
+    identity = _Identity(Result.ok(AuthenticatedPrincipal(user_id, uuid4())))
+    reader = _Reader(user_id, project_id)
+    authorizer = _Authorizer(True)
+    container = None
+
+    class Handler:
+        external_provider_operation = True
+        persists_provider_result = True
+
+        async def execute(self, command):
+            raise AssertionError("Facade must execute external phases")
+
+        async def prepare_external(self, command):
+            assert container.action_open and container.in_transaction
+            return "connector-credential"
+
+        async def execute_external(self, command, prepared):
+            assert prepared == "connector-credential"
+            assert not container.action_open and not container.in_transaction
+            return "validated-provider-repository"
+
+        async def persist_external(self, command, provider_result):
+            assert container.action_open and container.in_transaction
+            assert command.actor_id == user_id
+            assert provider_result == "validated-provider-repository"
+            return "repository-view"
+
+    registry = HandlerRegistry(commands=((ConnectRepositoryCommand, Handler),), queries=())
+    container = _Container(reader, authorizer, Handler(), Handler)
+    reader.container = authorizer.container = container
+    facade = HubFacade(
+        container,
+        identity,
+        RequestCredentials(
+            SessionCredentials("browser-jwt", project_id=project_id, csrf_token="csrf", mutate=True)
+        ),
+        registry,
+    )
+
+    result = asyncio.run(
+        facade.execute(
+            ConnectRepositoryCommand(
+                project_id=project_id,
+                connector_id=uuid4(),
+                provider_repository_id="123",
+            )
+        )
+    )
+
+    assert result.is_ok and result.value == "repository-view"
+    assert container.commits == 2
+    assert len(identity.credentials) == 3

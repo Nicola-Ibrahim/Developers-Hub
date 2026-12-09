@@ -1,6 +1,6 @@
 package devops.authorization
 
-decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": reason} if {
+decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": reason, "visibility": data.devops.integrations.repository_visibility} if {
 	results := [
 		data.devops.identity.allow,
 		data.devops.projects.allow,

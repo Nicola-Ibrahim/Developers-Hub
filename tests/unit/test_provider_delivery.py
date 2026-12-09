@@ -48,15 +48,15 @@ def test_delivery_resolves_repository_inside_authorized_project_scope():
             }
             return repository, credential
 
-    slug, resolved = asyncio.run(
+    access = asyncio.run(
         connector_for(
             Integrations(),
             project_id,
             repository_id,
         )
     )
-    assert slug == "octo/repo"
-    assert resolved.access_token == "token"
+    assert access.slug == "octo/repo"
+    assert access.credential.access_token == "token"
 
 
 def test_external_provider_records_map_to_distinct_delivery_contracts():

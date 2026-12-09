@@ -64,6 +64,8 @@ class ChangePasswordHandler:
         self.passwords = passwords
 
     async def execute(self, command: ChangePasswordCommand) -> PasswordChanged:
+        assert command.actor_id is not None
+        assert command.actor_name is not None
         account = await self.load_account(command)
         if account is None or account.user_id != command.actor_id:
             raise SessionAuthenticationRejected()
@@ -71,11 +73,13 @@ class ChangePasswordHandler:
         return await self.persist_password_change(command, prepared)
 
     async def load_account(self, command: ChangePasswordCommand) -> AccountCredentials | None:
+        assert command.actor_name is not None
         return await self.users.find_login_account(command.actor_name)
 
     async def prepare_password_change(
         self, command: ChangePasswordCommand, account: AccountCredentials | None
     ) -> PreparedPasswordChange:
+        assert command.actor_id is not None
         if account is None or account.user_id != command.actor_id:
             raise SessionAuthenticationRejected()
         return await verify_password_change(self.passwords, account, command)
@@ -83,6 +87,7 @@ class ChangePasswordHandler:
     async def persist_password_change(
         self, command: ChangePasswordCommand, prepared: PreparedPasswordChange
     ) -> PasswordChanged:
+        assert command.actor_id is not None
         now = datetime.now(UTC)
         if not await self.users.change_password(
             account=prepared.user,

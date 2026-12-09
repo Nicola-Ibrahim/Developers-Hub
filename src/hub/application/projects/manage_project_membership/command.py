@@ -10,6 +10,7 @@ from shared.mediator import Command
 
 class ManageProjectMembershipCommand(BaseModel, Command[ProjectMembershipChanged]):
     authorization_action: ClassVar[str] = "projects.members.manage"
+    authorization_resource: ClassVar[str] = "project_membership"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

@@ -6,7 +6,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Query, Response
 
-from api.core.dependencies import BrowserIdentity, IdentityPrincipal
+from api.core.dependencies import BrowserIdentity
 from api.core.errors import error_responses, raise_application_error
 from api.core.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -70,13 +70,19 @@ async def rotate_browser_csrf(
     response: Response,
     module: FromDishka[IdentityFacade],
 ) -> BrowserSessionResponse:
-    command = RotateCsrfCommand(session_token=require_cookie_session(credentials))
+    command = RotateCsrfCommand()
     result = await module.execute(command)
-    view = result.on_match(
-        lambda principal: BrowserSessionResponse(
-            csrf_token=principal.csrf_token, principal=_principal(principal)
-        ),
-        raise_application_error,
+    rotated = result.on_match(lambda value: value, raise_application_error)
+    principal_result = await module.query(
+        AuthenticateSessionQuery(
+            session_token=require_cookie_session(credentials),
+            project_id=credentials.project_id,
+        )
+    )
+    principal = principal_result.on_match(lambda value: value, raise_application_error)
+    view = BrowserSessionResponse(
+        csrf_token=rotated.csrf_token,
+        principal=_principal(principal),
     )
     response.headers["Cache-Control"] = "no-store"
     return view
@@ -85,7 +91,7 @@ async def rotate_browser_csrf(
 @router.get("/me/sessions", tags=["identity"], responses=error_responses(400, 401, 403, 422, 503))
 @inject
 async def sessions(
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     response: Response,
     module: FromDishka[IdentityFacade],
     limit: PageLimit = DEFAULT_PAGE_SIZE,
@@ -94,8 +100,6 @@ async def sessions(
 ) -> SessionPageResponse:
     response.headers["Cache-Control"] = "no-store"
     query = ListSessionsQuery(
-        actor_id=actor.user_id,
-        current_session_id=actor.session_id,
         limit=limit + 1,
         before=decode_cursor(cursor, parse_cursor_timestamp, UUID),
         current=current,
@@ -130,13 +134,12 @@ async def sessions(
 @inject
 async def revoke_session(
     session_id: UUID,
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     module: FromDishka[IdentityFacade],
 ) -> Response:
     command = RevokeSessionCommand(
-        actor_id=actor.user_id,
         session_id=session_id,
     )
     result = await module.execute(command)
@@ -155,15 +158,13 @@ async def revoke_session(
 @inject
 async def change_password(
     body: ChangePasswordRequest,
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
     module: FromDishka[IdentityFacade],
 ) -> Response:
     command = ChangePasswordCommand(
-        actor_id=actor.user_id,
-        actor_name=actor.user_name,
         current_password=body.current_password,
         new_password=body.new_password,
     )

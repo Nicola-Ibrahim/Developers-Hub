@@ -11,6 +11,7 @@ class ReadProfileHandler:
         self.users = users
 
     async def execute(self, query: ProfileQuery) -> AccountProfile:
+        assert query.actor_id is not None
         profile = await self.users.load_profile(query.actor_id)
         if profile is None:
             raise SessionAuthenticationRejected()

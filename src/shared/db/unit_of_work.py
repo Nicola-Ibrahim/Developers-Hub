@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shared.application.interfaces.unit_of_work import UnitOfWork
 
 T = TypeVar("T")
-R = TypeVar("R")
 
 
 class DatabaseUnavailable(Exception):
@@ -23,14 +22,13 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.committed = False
         self._used = False
 
-    async def run(self, action: Callable[[], Awaitable[T]], materialize: Callable[[T], R]) -> R:
+    async def run(self, action: Callable[[], Awaitable[T]]) -> T:
         if self._used:
             raise RuntimeError("A unit of work executes one operation; enter a new scope.")
         self._used = True
-        primary: BaseException | None = None
         try:
             await self.session.begin()
-            value = materialize(await action())
+            value = await action()
             await self.session.commit()
             self.committed = True
             return value
@@ -43,15 +41,3 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
             if primary is not error:
                 raise primary from error
             raise
-        finally:
-            try:
-                await asyncio.wait_for(self.session.close(), timeout=3)
-            except BaseException as error:
-                if primary is not None:
-                    primary.add_note(
-                        "Database session cleanup failed; the original failure was preserved."
-                    )
-                elif isinstance(error, SQLAlchemyError):
-                    raise DatabaseUnavailable() from error
-                else:
-                    raise

@@ -5,7 +5,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Response
 
-from api.core.dependencies import IdentityPrincipal
+from api.core.dependencies import BrowserIdentity
 from api.core.errors import error_responses, raise_application_error
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
@@ -29,12 +29,12 @@ router = APIRouter()
 )
 @inject
 async def get_profile(
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     response: Response,
     module: FromDishka[IdentityFacade],
 ) -> ProfileResponse:
     response.headers["Cache-Control"] = "no-store"
-    query = ProfileQuery(actor_id=actor.user_id)
+    query = ProfileQuery()
     result = await module.query(query)
 
     return result.on_match(
@@ -54,13 +54,12 @@ async def get_profile(
 @inject
 async def patch_profile(
     body: UpdateProfileRequest,
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     module: FromDishka[IdentityFacade],
 ) -> ProfileResponse:
     command = UpdateProfileCommand(
-        actor_id=actor.user_id,
         display_name=body.display_name,
     )
     result = await module.execute(command)

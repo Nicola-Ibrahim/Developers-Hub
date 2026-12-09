@@ -35,6 +35,7 @@ from identity.application.accounts.start_password_setup.command import StartPass
 from identity.application.accounts.start_password_setup.handler import StartPasswordSetupHandler
 from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
+    authenticate_session,
 )
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
@@ -76,7 +77,6 @@ def _project_access_repository(session):
     return SQLAlchemyProjectMembershipRepository(
         session=session,
         rules=rules,
-        user_row=InternalUserRow,
     )
 
 
@@ -165,7 +165,7 @@ class IdentityFixture:
                 lambda _users, repository, _access: RotateCsrfHandler(repository, hasher, tokens)
             ),
             LogoutCommand: self._action_handler(
-                lambda _users, repository, _access: LogoutHandler(repository, hasher)
+                lambda _users, repository, _access: LogoutHandler(repository)
             ),
         }
 
@@ -178,9 +178,7 @@ class IdentityFixture:
                 users, repository = _identity_repositories(session)
                 project_access = SQLAlchemyProjectAccessRules(session)
                 handler = build_handler(users, repository, project_access)
-                outcome = await SqlAlchemyUnitOfWork(session).run(
-                    lambda: handler.execute(command), lambda result: result
-                )
+                outcome = await SqlAlchemyUnitOfWork(session).run(lambda: handler.execute(command))
                 if isinstance(outcome, LoginRejected):
                     raise SessionAuthenticationRejected()
                 return outcome
@@ -352,8 +350,18 @@ def test_browser_session_survives_service_restart_and_revokes_on_password_reset(
         assert principal.session_id == login.principal.session_id
         assert principal.project_id == project_id
 
-        await restarted.execute(RotateCsrfCommand(session_token=login.session_token))
-        await restarted.execute(LogoutCommand(session_token=login.session_token))
+        await restarted.execute(
+            RotateCsrfCommand(
+                actor_id=user_id,
+                authenticated_session_id=login.principal.session_id,
+            )
+        )
+        await restarted.execute(
+            LogoutCommand(
+                actor_id=user_id,
+                authenticated_session_id=login.principal.session_id,
+            )
+        )
         with pytest.raises(SessionAuthenticationRejected):
             await restarted.execute(AuthenticateSessionQuery(session_token=login.session_token))
 
@@ -646,15 +654,18 @@ def test_membership_update_and_session_authorization_share_lock_order(postgres_e
 
     async def exercise():
         login = await perform_login(service, user_name, PASSWORD, project_id)
-        digest = service.digest(login.session_token)
 
         async def authorize():
             async with sessions() as session, session.begin():
                 _users, repository = _identity_repositories(session)
-                principal = await repository.authorize_session_operation(
-                    digest, project_id, datetime.now(UTC)
+                principal = await authenticate_session(
+                    repository,
+                    PepperedTokenHasher(PEPPER),
+                    login.session_token,
+                    project_id,
+                    lock_for_mutation=True,
                 )
-                assert principal is not None
+                assert principal.user_id == user_id
 
         async def update_membership(role: str):
             await service.set_membership(second_admin_id, user_id, project_id, role)
@@ -706,8 +717,12 @@ def test_revocation_during_authority_lock_wait_is_revalidated(
                     paused_lookup,
                 )
                 if operation == "authorize":
-                    return await repository.authorize_session_operation(
-                        digest, project_id, datetime.now(UTC)
+                    return await authenticate_session(
+                        repository,
+                        PepperedTokenHasher(PEPPER),
+                        login.session_token,
+                        project_id,
+                        lock_for_mutation=True,
                     )
                 return await repository.select_project(
                     token_digest=digest, project_id=project_id, now=datetime.now(UTC)
@@ -717,7 +732,12 @@ def test_revocation_during_authority_lock_wait_is_revalidated(
         await asyncio.wait_for(discovered.wait(), timeout=5)
         try:
             await asyncio.wait_for(
-                service.execute(LogoutCommand(session_token=login.session_token)),
+                service.execute(
+                    LogoutCommand(
+                        actor_id=login.principal.user_id,
+                        authenticated_session_id=login.principal.session_id,
+                    )
+                ),
                 timeout=5,
             )
         finally:

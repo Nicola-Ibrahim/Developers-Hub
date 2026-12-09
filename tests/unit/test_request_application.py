@@ -161,13 +161,13 @@ class FakePlatformLedgerRepository:
             NOW,
         )
 
-    async def accept_database_request(self, *, project_id, actor_id, lifecycle, key, request_hash):
+    async def accept_database_request(self, *, actor_id, lifecycle, operation, key, request_hash):
         self.calls.append(
             (
                 "accept_database_request",
-                project_id,
                 actor_id,
                 lifecycle,
+                operation,
                 key,
                 request_hash,
             )
@@ -295,11 +295,14 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, repository.accepted)
         accepted = next(call for call in repository.calls if call[0] == "accept_database_request")
-        lifecycle = accepted[3]
+        lifecycle = accepted[2]
+        operation = accepted[3]
         self.assertEqual(lifecycle.resource.specification.max_lifetime_seconds, 7200)
         self.assertEqual(lifecycle.resource.specification.cpu_millis, 250)
         self.assertEqual(lifecycle.resource.lease.expires_at, NOW + timedelta(seconds=3600))
         self.assertEqual(lifecycle.resource.installation_id, INSTALLATION_ID)
+        self.assertEqual(operation.action, "provision")
+        self.assertEqual(operation.resource_id, lifecycle.resource.id)
 
     async def test_unsupported_version_is_422_without_acceptance(self) -> None:
         option = PostgresOption(requestable=True, unavailable_reason=None)

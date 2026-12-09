@@ -10,6 +10,7 @@ from shared.mediator import Command
 class RevokeRepositoryAccessCommand(BaseModel, Command[RepositoryAccessRevoked]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.repository_access.revoke"
+    authorization_resource: ClassVar[str] = "repository"
 
     actor_id: UUID | None = None
     project_id: UUID | None = None

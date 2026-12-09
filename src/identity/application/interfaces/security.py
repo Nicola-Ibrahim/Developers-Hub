@@ -11,6 +11,9 @@ class TokenHasher(ABC):
     @abstractmethod
     def digest(self, token: str) -> str: ...
 
+    @abstractmethod
+    def matches(self, token: str, expected_digest: str) -> bool: ...
+
 
 class PasswordHasher(ABC):
     @abstractmethod

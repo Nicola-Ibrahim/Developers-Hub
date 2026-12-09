@@ -1,6 +1,5 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 from dishka import Provider, Scope, make_async_container, provide
@@ -27,7 +26,6 @@ from identity.application.sessions.revoke_session.handler import RevokeSessionHa
 from identity.application.sessions.rotate_csrf.handler import RotateCsrfHandler
 from identity.application.sessions.select_active_project.handler import SelectActiveProjectHandler
 from identity.domain.aggregates.session import Session
-from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.module import IdentityModule
 from shared.authorization.credentials import RequestCredentials
@@ -67,17 +65,11 @@ def test_revoke_handler_authorizes_and_persists_for_dispatch_transaction(monkeyp
     )
 
     class Authorization:
-        async def authorize_session_operation(self, *args, **kwargs):
-            return SessionPrincipal(user_id, "dev", uuid4(), None, None, None, (), (), "")
-
-        async def validate_csrf(self, token_digest, csrf_digest):
-            return token_digest == "session-digest" and csrf_digest == "csrf-digest"
-
         async def load_for_revocation(self, owner_id, target_id):
             assert (owner_id, target_id) == (user_id, session_id)
             return session
 
-        async def save_revocation(self, revoked):
+        async def save(self, revoked):
             self.saved = revoked
 
     repository = Authorization()
@@ -100,16 +92,16 @@ def test_revoke_handler_authorizes_and_persists_for_dispatch_transaction(monkeyp
 def test_logout_and_revoke_all_write_using_prevalidated_session_context(monkeypatch) -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     user_id = uuid4()
+    session = Session(uuid4(), user_id, now, now, SessionExpiry.from_login(now), None, 1)
     calls: list[tuple[str, object]] = []
 
     class Authorization:
-        async def authorize_session_operation(self, *args, **kwargs):
-            calls.append(("authorize", kwargs["lock_for_mutation"]))
-            return SessionPrincipal(user_id, "dev", uuid4(), None, None, None, (), (), "")
+        async def load_for_revocation(self, owner_id, target_id):
+            calls.append(("logout", (owner_id, target_id)))
+            return session
 
-        async def logout(self, token_digest, time):
-            calls.append(("logout", (token_digest, time)))
-            return uuid4()
+        async def save(self, revoked):
+            calls.append(("save", revoked.revoked_at))
 
         async def logout_all(self, owner_id, time):
             calls.append(("logout_all", (owner_id, time)))
@@ -126,19 +118,21 @@ def test_logout_and_revoke_all_write_using_prevalidated_session_context(monkeypa
     monkeypatch.setattr(logout_module, "datetime", FixedDateTime)
     monkeypatch.setattr(revoke_all_sessions_module, "datetime", FixedDateTime)
 
-    def digest(value):
-        return f"{value}-digest"
-
-    logout = LogoutHandler(repository, SimpleNamespace(digest=digest))
+    logout = LogoutHandler(repository)
     revoke_all = RevokeAllSessionsHandler(repository)
 
     async def verify() -> None:
-        assert (await logout.execute(LogoutCommand(session_token="session"))).revoked
+        assert (
+            await logout.execute(
+                LogoutCommand(actor_id=user_id, authenticated_session_id=session.id)
+            )
+        ).revoked
         assert (await revoke_all.execute(RevokeAllSessionsCommand(actor_id=user_id))).count == 3
 
     asyncio.run(verify())
     assert calls == [
-        ("logout", ("session-digest", now)),
+        ("logout", (user_id, session.id)),
+        ("save", now),
         ("logout_all", (user_id, now)),
     ]
 

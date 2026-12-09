@@ -9,6 +9,7 @@ from shared.mediator import Query
 
 class ListCatalogQuery(BaseModel, Query[CatalogResult]):
     authorization_action: ClassVar[str] = "resources.catalog.list"
+    authorization_resource: ClassVar[str] = "catalog"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

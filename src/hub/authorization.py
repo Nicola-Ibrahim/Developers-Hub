@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from shared.authorization.interfaces import AuthorizationDenied
 from shared.authorization.models import AuthorizationRequest
 
 
@@ -17,21 +18,20 @@ def authorization_facts(
 ) -> AuthorizationRequest:
     """Form the policy request without adding wrappers to commands or queries."""
     kind = getattr(command_or_query, "authorization_resource", None)
-    if kind is None:
-        module = type(command_or_query).__module__
-        kind = (
-            "integrations"
-            if ".integrations." in module
-            else "delivery"
-            if ".delivery." in module
-            else "projects"
-            if ".projects." in module
-            else "resources"
-        )
+    if not isinstance(kind, str) or not kind:
+        raise AuthorizationDenied()
     resource_id = next(
         (
             getattr(command_or_query, key)
-            for key in ("repository_id", "resource_id", "operation_id", "project_id")
+            for key in (
+                "repository_id",
+                "connector_id",
+                "resource_id",
+                "operation_id",
+                "workflow_run_id",
+                "deployment_id",
+                "project_id",
+            )
             if isinstance(getattr(command_or_query, key, None), UUID)
         ),
         None,
@@ -42,7 +42,6 @@ def authorization_facts(
         resource_kind=kind,
         resource_id=resource_id,
         project_id=project_id,
-        subject_project_id=project_id,
         role=role,
         owner_id=owner_id,
         target_exists=target_exists,

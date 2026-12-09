@@ -53,3 +53,16 @@ class SessionsRevoked:
 class SessionRevocation:
     session_id: UUID
     revoked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CsrfTokenRotated:
+    session_id: UUID
+    csrf_token: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveProjectSelected:
+    session_id: UUID
+    project_id: UUID
+    csrf_token: str = field(repr=False)

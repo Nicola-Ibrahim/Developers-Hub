@@ -32,6 +32,24 @@ test_only_project_admin_can_list_repository_members if {
 	result == false
 }
 
+test_admin_repository_list_scope_is_all if {
+	result := data.devops.authorization.decision with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.list", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1"}}
+	result.allow == true
+	result.visibility == "all"
+}
+
+test_developer_repository_list_scope_is_assigned if {
+	result := data.devops.authorization.decision with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "integrations.repositories.list", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1"}}
+	result.allow == true
+	result.visibility == "assigned"
+}
+
+test_missing_project_role_has_no_repository_visibility_scope if {
+	result := data.devops.authorization.decision with input as {"subject": {"id": "u1", "type": "user"}, "action": "integrations.repositories.list", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1"}}
+	result.allow == false
+	result.visibility == null
+}
+
 test_admin_cannot_disconnect_missing_repository if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.disconnect", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1", "exists": false}}
 	result == false

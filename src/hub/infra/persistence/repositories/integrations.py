@@ -1,6 +1,7 @@
 """SQL persistence for project connectors, repositories and local repository roles."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -25,7 +26,7 @@ from hub.infra.persistence.models.integrations import (
     ConnectorRow,
     RepositoryAccessRow,
 )
-from hub.infra.persistence.models.project_access import ProjectMembershipRow
+from hub.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 
 
 class SQLAlchemyIntegrationRepository(IntegrationRepository):
@@ -87,13 +88,18 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         self, *, project_id: UUID, connector_id: UUID
     ) -> ConnectorCredential:
         row = await self.session.scalar(
-            select(ConnectorRow).where(
+            select(ConnectorRow)
+            .where(
                 ConnectorRow.id == connector_id,
                 ConnectorRow.project_id == project_id,
             )
+            .with_for_update(read=True)
         )
         if row is None:
             raise PlatformRequestError("connector_not_found", "GitHub connector was not found", 404)
+        return self._connector_credential(row)
+
+    def _connector_credential(self, row: ConnectorRow) -> ConnectorCredential:
         cipher = self._required_cipher()
         connector = Connector(
             id=row.id,
@@ -164,47 +170,46 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         return self._repository_details(row) if row is not None else None
 
     async def list_repositories(
-        self, *, project_id: UUID, user_id: UUID
+        self,
+        *,
+        project_id: UUID,
+        user_id: UUID,
+        visibility: Literal["all", "assigned"],
     ) -> tuple[RepositoryDetails, ...]:
+        statement = select(ConnectedRepositoryRow).where(
+            ConnectedRepositoryRow.project_id == project_id
+        )
+        if visibility == "assigned":
+            statement = statement.where(
+                select(RepositoryAccessRow.repository_id)
+                .where(
+                    RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id,
+                    RepositoryAccessRow.user_id == user_id,
+                )
+                .exists()
+            )
         rows = await self.session.scalars(
-            select(ConnectedRepositoryRow)
-            .join(
-                ProjectMembershipRow,
-                ProjectMembershipRow.project_id == ConnectedRepositoryRow.project_id,
-            )
-            .outerjoin(
-                RepositoryAccessRow,
-                RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id,
-            )
-            .where(ConnectedRepositoryRow.project_id == project_id)
-            .where(
-                ProjectMembershipRow.user_id == user_id,
-                (ProjectMembershipRow.role == "admin") | (RepositoryAccessRow.user_id == user_id),
-            )
-            .distinct()
-            .order_by(ConnectedRepositoryRow.slug, ConnectedRepositoryRow.id)
+            statement.order_by(ConnectedRepositoryRow.slug, ConnectedRepositoryRow.id)
         )
         return tuple(self._repository_details(row) for row in rows)
 
     async def grant_repository_access(self, *, project_id: UUID, access: RepositoryAccess) -> None:
+        project = await self.session.scalar(
+            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
+        )
+        if project is None:
+            raise PlatformRequestError("project_not_found", "Project was not found", 404)
         repository = await self.session.scalar(
-            select(ConnectedRepositoryRow).where(
+            select(ConnectedRepositoryRow)
+            .where(
                 ConnectedRepositoryRow.id == access.repository_id,
                 ConnectedRepositoryRow.project_id == project_id,
             )
+            .with_for_update()
         )
         if repository is None:
             raise PlatformRequestError(
                 "repository_not_found", "Connected repository was not found", 404
-            )
-        membership = await self.session.get(
-            ProjectMembershipRow, (access.user_id, repository.project_id)
-        )
-        if membership is None:
-            raise PlatformRequestError(
-                "project_member_required",
-                "Repository access can only be granted to a project member",
-                409,
             )
         row = await self.session.get(RepositoryAccessRow, (access.repository_id, access.user_id))
         if row is None:
@@ -219,21 +224,44 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             row.role = access.role.value
         await self.session.flush()
 
+    async def project_member_exists(self, *, project_id: UUID, user_id: UUID) -> bool:
+        project = await self.session.scalar(
+            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
+        )
+        if project is None:
+            return False
+        membership = await self.session.scalar(
+            select(ProjectMembershipRow)
+            .where(
+                ProjectMembershipRow.project_id == project_id,
+                ProjectMembershipRow.user_id == user_id,
+            )
+            .with_for_update(read=True)
+        )
+        return membership is not None
+
     async def revoke_repository_access(
         self, *, project_id: UUID, repository_id: UUID, user_id: UUID
     ) -> None:
-        await self.session.execute(
-            delete(RepositoryAccessRow)
+        project = await self.session.scalar(
+            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
+        )
+        if project is None:
+            return
+        repository = await self.session.scalar(
+            select(ConnectedRepositoryRow)
             .where(
+                ConnectedRepositoryRow.id == repository_id,
+                ConnectedRepositoryRow.project_id == project_id,
+            )
+            .with_for_update()
+        )
+        if repository is None:
+            return
+        await self.session.execute(
+            delete(RepositoryAccessRow).where(
                 RepositoryAccessRow.repository_id == repository_id,
                 RepositoryAccessRow.user_id == user_id,
-            )
-            .where(
-                RepositoryAccessRow.repository_id.in_(
-                    select(ConnectedRepositoryRow.id).where(
-                        ConnectedRepositoryRow.project_id == project_id
-                    )
-                )
             )
         )
 
@@ -260,23 +288,23 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
     async def repository_for_project(
         self, *, project_id: UUID, repository_id: UUID
     ) -> tuple[RepositoryDetails, ConnectorCredential]:
-        row = await self.session.scalar(
-            select(ConnectedRepositoryRow)
+        result = await self.session.execute(
+            select(ConnectedRepositoryRow, ConnectorRow)
             .join(ConnectorRow, ConnectorRow.id == ConnectedRepositoryRow.connector_id)
             .where(
                 ConnectedRepositoryRow.id == repository_id,
                 ConnectedRepositoryRow.project_id == project_id,
                 ConnectorRow.project_id == project_id,
             )
+            .with_for_update(read=True)
         )
-        if row is None:
+        found = result.first()
+        if found is None:
             raise PlatformRequestError(
                 "repository_not_found", "Connected repository was not found", 404
             )
-        credential = await self.get_connector_credential(
-            project_id=project_id, connector_id=row.connector_id
-        )
-        return self._repository_details(row), credential
+        repository, connector = found
+        return self._repository_details(repository), self._connector_credential(connector)
 
     @staticmethod
     def _connector_details(row: ConnectorRow) -> ConnectorDetails:

@@ -9,6 +9,7 @@ from shared.mediator import Query
 
 class ListResourcesQuery(BaseModel, Query[tuple[ResourceDetails, ...]]):
     authorization_action: ClassVar[str] = "resources.list"
+    authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

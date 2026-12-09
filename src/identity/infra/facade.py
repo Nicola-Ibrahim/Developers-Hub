@@ -1,7 +1,6 @@
 """Identity authentication and CQRS execution boundary."""
 
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
 from typing import Any, TypeVar, cast
 from uuid import UUID
 
@@ -15,6 +14,7 @@ from identity.application.accounts.complete_password_setup.command import (
 from identity.application.accounts.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
+from identity.application.authentication.authenticate_session.handler import authenticate_session
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
@@ -25,8 +25,6 @@ from identity.application.shared.errors import IdentityUnavailable
 from identity.application.shared.results import PasswordChanged, PasswordSetupCompleted
 from identity.contracts import (
     AuthenticatedPrincipal,
-    IdentityAuthenticationRejected,
-    IdentityServiceUnavailable,
 )
 from identity.contracts import (
     IdentityFacade as IdentityFacadeContract,
@@ -77,30 +75,17 @@ class IdentityFacade(IdentityFacadeContract):
         csrf_token: str | None = None,
         mutate: bool = False,
     ) -> Result[AuthenticatedPrincipal]:
-        try:
-            credentials = SessionCredentials(session_token, project_id, csrf_token, mutate)
-            token = credentials.session_token
-            if token is None:
-                raise SessionAuthenticationRejected()
-            verifier = await self._container.get(SessionTokenVerifier)
-            if not verifier.verify(token):
-                raise SessionAuthenticationRejected()
-            query = AuthenticateSessionQuery(
-                session_token=token,
-                project_id=credentials.project_id,
-                csrf_token=credentials.csrf_token if credentials.mutate else None,
-            )
-            principal = await self._run_action(
-                lambda mediator: mediator.query(query),
-                precondition=lambda action: self._revalidate_session(action, credentials),
-            )
-            return Result.ok(AuthenticatedPrincipal(principal.user_id, principal.session_id))
-        except _EXPECTED_ERRORS as error:
-            if isinstance(error, AuthenticationRejected):
-                return Result.fail(IdentityAuthenticationRejected())
-            if isinstance(error, IdentityUnavailable):
-                return Result.fail(IdentityServiceUnavailable())
-            return Result.fail(error)
+        query = AuthenticateSessionQuery(
+            session_token=session_token,
+            project_id=project_id,
+            csrf_token=csrf_token,
+            mutate=mutate,
+        )
+        result = await self.query(query)
+        if result.is_fail:
+            return Result.fail(result.failure.error, details=result.failure.details)
+        principal = result.value
+        return Result.ok(AuthenticatedPrincipal(principal.user_id, principal.session_id))
 
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
         try:
@@ -117,11 +102,7 @@ class IdentityFacade(IdentityFacadeContract):
             credentials = self._session_credentials()
             if isinstance(command, ChangePasswordCommand):
                 return Result.ok(cast(ResultT, await self._change_password(command, credentials)))
-            return Result.ok(
-                await self._run_authorized(
-                    command, credentials, lambda mediator: mediator.execute(command)
-                )
-            )
+            return Result.ok(cast(ResultT, await self._run_authorized(command, credentials)))
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
@@ -140,7 +121,12 @@ class IdentityFacade(IdentityFacadeContract):
                     await require_authorized(
                         authorizer,
                         command,
-                        AuthorizationRequest(_SYSTEM_SUBJECT, "", "system"),
+                        AuthorizationRequest(
+                            _SYSTEM_SUBJECT,
+                            "",
+                            "system",
+                            subject_type="system",
+                        ),
                         AuthorizationDenied(),
                     )
                     return await mediator.execute(command)
@@ -154,34 +140,25 @@ class IdentityFacade(IdentityFacadeContract):
             self._assert_registered(query, self._registry.queries)
             mode = getattr(type(query), "authorization_mode", "protected")
             if mode == "public" and isinstance(query, AuthenticateSessionQuery):
-                credentials = SessionCredentials(
-                    query.session_token,
-                    query.project_id,
-                    query.csrf_token,
-                    query.csrf_token is not None,
-                )
-                token = credentials.session_token
                 verifier = await self._container.get(SessionTokenVerifier)
-                if token is None or not verifier.verify(token):
+                if not verifier.verify(query.session_token):
                     raise SessionAuthenticationRejected()
-                value = await self._run_action(lambda mediator: mediator.query(query))
+                async with self._container(scope=Scope.ACTION) as action:
+                    mediator = Mediator(self._registry, action.get)
+                    unit = await action.get(SqlAlchemyUnitOfWork)
+                    value = await self._run_uow(unit, lambda: mediator.query(query))
                 return Result.ok(cast(ResultT, value))
             if mode != "protected":
                 raise AuthorizationDenied()
             credentials = self._session_credentials()
-            return Result.ok(
-                await self._run_authorized(
-                    query, credentials, lambda mediator: mediator.query(query)
-                )
-            )
+            return Result.ok(cast(ResultT, await self._run_authorized(query, credentials)))
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
     async def _run_authorized(
         self,
-        operation: object,
+        operation: Command[ResultT] | Query[ResultT],
         credentials: SessionCredentials,
-        dispatch: Callable[[Mediator], Awaitable[ActionResultT]],
     ) -> ActionResultT:
         token = credentials.session_token
         if token is None:
@@ -189,27 +166,21 @@ class IdentityFacade(IdentityFacadeContract):
         verifier = await self._container.get(SessionTokenVerifier)
         if not verifier.verify(token):
             raise SessionAuthenticationRejected()
-        hasher = await self._container.get(TokenHasher)
-        session_digest = hasher.digest(token)
-        csrf_digest = (
-            hasher.digest(credentials.csrf_token)
-            if credentials.mutate and credentials.csrf_token
-            else None
-        )
         async with self._container(scope=Scope.ACTION) as action:
             sessions = await action.get(SessionRepository)
             unit = await action.get(SqlAlchemyUnitOfWork)
 
             async def run() -> ActionResultT:
-                await self._authorize_in_action(
+                principal = await self._authorize_in_action(
                     action,
                     sessions,
                     operation,
                     credentials,
-                    session_digest,
-                    csrf_digest,
                 )
-                return await dispatch(Mediator(self._registry, action.get))
+                authorized = self._with_trusted_actor(operation, principal)
+                return await Mediator(self._registry, action.get).dispatch(
+                    cast(Command[ActionResultT] | Query[ActionResultT], authorized)
+                )
 
             return await self._run_uow(unit, run)
 
@@ -219,8 +190,6 @@ class IdentityFacade(IdentityFacadeContract):
         sessions: SessionRepository,
         operation: object,
         credentials: SessionCredentials,
-        session_digest: str,
-        csrf_digest: str | None,
     ) -> SessionPrincipal:
         if (
             getattr(operation, "session_token", credentials.session_token)
@@ -228,13 +197,13 @@ class IdentityFacade(IdentityFacadeContract):
         ):
             raise SessionAuthenticationRejected()
         principal = await self._locked_principal(
+            action,
             sessions,
-            session_digest,
-            csrf_digest,
+            credentials,
             credentials.project_id,
-            credentials.mutate,
         )
-        if getattr(operation, "actor_id", principal.user_id) != principal.user_id:
+        actor_id = getattr(operation, "actor_id", None)
+        if actor_id is not None and actor_id != principal.user_id:
             raise SessionAuthenticationRejected()
         project_id = getattr(operation, "project_id", None) or principal.project_id
         role = next(
@@ -245,6 +214,13 @@ class IdentityFacade(IdentityFacadeContract):
             ),
             None,
         )
+        resource_id = principal.session_id
+        owner_id: UUID | None = principal.user_id
+        target_exists = True
+        targeted_session_id = getattr(operation, "session_id", None)
+        if isinstance(targeted_session_id, UUID):
+            resource_id = targeted_session_id
+            owner_id, target_exists = await sessions.session_authority(targeted_session_id)
         authorizer = await action.get(AuthorizationDecisionPort)
         await require_authorized(
             authorizer,
@@ -253,12 +229,11 @@ class IdentityFacade(IdentityFacadeContract):
                 subject_id=principal.user_id,
                 action="",
                 resource_kind=getattr(operation, "authorization_resource", "identity"),
-                resource_id=getattr(operation, "session_id", None),
+                resource_id=resource_id,
                 project_id=project_id,
-                subject_project_id=project_id,
                 role=role,
-                owner_id=principal.user_id,
-                target_exists=True,
+                owner_id=owner_id,
+                target_exists=target_exists,
                 requested_project_id=project_id,
             ),
             AuthorizationDenied(),
@@ -266,34 +241,38 @@ class IdentityFacade(IdentityFacadeContract):
         return principal
 
     @staticmethod
-    async def _locked_principal(
-        sessions: SessionRepository,
-        digest: str,
-        csrf_digest: str | None,
-        project_id: UUID | None,
-        mutate: bool,
-    ) -> SessionPrincipal:
-        principal = await sessions.authorize_session_operation(
-            digest, project_id, datetime.now(UTC), lock_for_mutation=mutate
-        )
-        if principal is None or (
-            mutate
-            and (csrf_digest is None or not await sessions.validate_csrf(digest, csrf_digest))
-        ):
-            raise SessionAuthenticationRejected()
-        return principal
+    def _with_trusted_actor(operation: Any, principal: SessionPrincipal) -> Any:
+        fields = getattr(type(operation), "model_fields", {})
+        updates: dict[str, object] = {}
+        if "actor_id" in fields:
+            updates["actor_id"] = principal.user_id
+        if "actor_name" in fields:
+            updates["actor_name"] = principal.user_name
+        if "current_session_id" in fields:
+            updates["current_session_id"] = principal.session_id
+        if "authenticated_session_id" in fields:
+            updates["authenticated_session_id"] = principal.session_id
+        return operation.model_copy(update=updates) if updates else operation
 
-    async def _revalidate_session(
-        self, action: AsyncContainer, credentials: SessionCredentials
-    ) -> None:
+    async def _locked_principal(
+        self,
+        action: AsyncContainer,
+        sessions: SessionRepository,
+        credentials: SessionCredentials,
+        project_id: UUID | None,
+    ) -> SessionPrincipal:
+        token = credentials.session_token
+        if token is None:
+            raise SessionAuthenticationRejected()
         hasher = await action.get(TokenHasher)
-        sessions = await action.get(SessionRepository)
-        await self._locked_principal(
+        return await authenticate_session(
             sessions,
-            hasher.digest(credentials.session_token or ""),
-            hasher.digest(credentials.csrf_token) if credentials.csrf_token else None,
-            credentials.project_id,
-            credentials.mutate,
+            hasher,
+            token,
+            project_id,
+            mutate=credentials.mutate,
+            csrf_token=credentials.csrf_token,
+            lock_for_mutation=credentials.mutate,
         )
 
     async def _login(self, command: LoginCommand) -> LoginResult:
@@ -325,30 +304,27 @@ class IdentityFacade(IdentityFacadeContract):
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(ChangePasswordHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
-            hasher = await action.get(TokenHasher)
             sessions = await action.get(SessionRepository)
-            digest = hasher.digest(credentials.session_token or "")
-            csrf_digest = (
-                hasher.digest(credentials.csrf_token)
-                if credentials.mutate and credentials.csrf_token
-                else None
-            )
+            authorized_command = command
 
             async def load_authorized_account() -> AccountCredentials | None:
-                await self._authorize_in_action(
-                    action, sessions, command, credentials, digest, csrf_digest
+                nonlocal authorized_command
+                principal = await self._authorize_in_action(action, sessions, command, credentials)
+                authorized_command = cast(
+                    ChangePasswordCommand, self._with_trusted_actor(command, principal)
                 )
-                return await handler.load_account(command)
+                return await handler.load_account(authorized_command)
 
             account = await self._run_uow(unit, load_authorized_account)
-            prepared = await handler.prepare_password_change(command, account)
+            prepared = await handler.prepare_password_change(authorized_command, account)
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(ChangePasswordHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
+            sessions = await action.get(SessionRepository)
 
             async def persist() -> PasswordChanged:
-                await self._revalidate_session(action, credentials)
-                return await handler.persist_password_change(command, prepared)
+                await self._locked_principal(action, sessions, credentials, credentials.project_id)
+                return await handler.persist_password_change(authorized_command, prepared)
 
             return await self._run_uow(unit, persist)
 
@@ -361,28 +337,12 @@ class IdentityFacade(IdentityFacadeContract):
             unit = await action.get(SqlAlchemyUnitOfWork)
             return await self._run_uow(unit, lambda: handler.persist(command, prepared))
 
-    async def _run_action(
-        self,
-        dispatch: Callable[[Mediator], Awaitable[ActionResultT]],
-        precondition: Callable[[AsyncContainer], Awaitable[None]] | None = None,
-    ) -> ActionResultT:
-        async with self._container(scope=Scope.ACTION) as action:
-            mediator = Mediator(self._registry, action.get)
-            unit = await action.get(SqlAlchemyUnitOfWork)
-
-            async def run() -> ActionResultT:
-                if precondition is not None:
-                    await precondition(action)
-                return await dispatch(mediator)
-
-            return await self._run_uow(unit, run)
-
     @staticmethod
     async def _run_uow(
         unit: SqlAlchemyUnitOfWork, action: Callable[[], Awaitable[ActionResultT]]
     ) -> ActionResultT:
         try:
-            return await unit.run(action, lambda result: result)
+            return await unit.run(action)
         except DatabaseUnavailable as error:
             raise IdentityUnavailable() from error
 
@@ -392,6 +352,8 @@ class IdentityFacade(IdentityFacadeContract):
         return self._credentials.identity
 
     @staticmethod
-    def _assert_registered(message: object, registry: Mapping[type[Any], type[Any]]) -> None:
-        if type(message) not in registry:
+    def _assert_registered(
+        command_or_query: object, registry: Mapping[type[Any], type[Any]]
+    ) -> None:
+        if type(command_or_query) not in registry:
             raise TypeError("Unsupported command or query")

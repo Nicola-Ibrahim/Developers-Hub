@@ -17,6 +17,7 @@ from hub.domain.errors import DomainError
 from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
+from hub.domain.resource_management.operation import ResourceOperation
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
@@ -109,10 +110,16 @@ class RequestTemporaryDatabaseHandler:
                 "quota_exceeded", "Resource request exceeds configured capacity", 409
             ) from error
         lifecycle = lifecycle.accepted_at(admission.accepted_at)
+        operation = ResourceOperation.provisioning_requested(
+            operation_id=uuid4(),
+            resource_id=lifecycle.resource.id,
+            revision=lifecycle.resource.generation,
+            now=admission.accepted_at,
+        )
         accepted = await self.repository.accept_database_request(
-            project_id=command.project_id,
             actor_id=command.actor_id,
             lifecycle=lifecycle,
+            operation=operation,
             key=idempotency_key,
             request_hash=request_hash,
         )

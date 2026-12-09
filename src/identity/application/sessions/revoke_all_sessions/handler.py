@@ -12,6 +12,7 @@ class RevokeAllSessionsHandler:
         self.sessions = sessions
 
     async def execute(self, command: RevokeAllSessionsCommand) -> SessionsRevoked:
+        assert command.actor_id is not None
         now = datetime.now(UTC)
         count = await self.sessions.logout_all(command.actor_id, now)
         return SessionsRevoked(command.actor_id, count)

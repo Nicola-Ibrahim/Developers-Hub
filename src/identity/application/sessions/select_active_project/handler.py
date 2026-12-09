@@ -1,12 +1,11 @@
-from dataclasses import replace
 from datetime import UTC, datetime
 
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.sessions.select_active_project.command import (
     SelectActiveProjectCommand,
 )
+from identity.application.shared.results import ActiveProjectSelected
 from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
 from shared.mediator import command_handler
 
@@ -23,19 +22,23 @@ class SelectActiveProjectHandler:
         self.hasher = hasher
         self.generator = generator
 
-    async def execute(self, command: SelectActiveProjectCommand) -> SessionPrincipal:
-        return await self._execute(command)
-
-    async def _execute(self, command: SelectActiveProjectCommand) -> SessionPrincipal:
-        csrf = self.generator.generate()
-        token_digest = self.hasher.digest(command.session_token)
-        principal = await self.repository.select_project(
-            token_digest=token_digest,
-            project_id=command.project_id,
-            now=datetime.now(UTC),
+    async def execute(self, command: SelectActiveProjectCommand) -> ActiveProjectSelected:
+        assert command.actor_id is not None
+        assert command.authenticated_session_id is not None
+        now = datetime.now(UTC)
+        session = await self.repository.load_for_revocation(
+            command.actor_id, command.authenticated_session_id
         )
-        if principal is None or not await self.repository.rotate_csrf(
-            token_digest, self.hasher.digest(csrf), datetime.now(UTC)
-        ):
+        if session is None:
             raise SessionAuthenticationRejected()
-        return replace(principal, csrf_token=csrf)
+        selected = session.select_project(command.project_id, now)
+        await self.repository.save(selected)
+        csrf = self.generator.generate()
+        await self.repository.rotate_csrf(
+            command.authenticated_session_id, self.hasher.digest(csrf)
+        )
+        return ActiveProjectSelected(
+            command.authenticated_session_id,
+            command.project_id,
+            csrf,
+        )

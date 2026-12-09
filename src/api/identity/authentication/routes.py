@@ -5,7 +5,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Header, Request, Response
 
-from api.core.dependencies import BrowserIdentity, IdentityPrincipal
+from api.core.dependencies import BrowserIdentity
 from api.core.errors import APIError, error_responses, raise_application_error
 from api.identity.authentication.credentials import (
     CSRF_HEADER,
@@ -23,6 +23,7 @@ from api.identity.authentication.schemas import (
 )
 from api.identity.sessions.mapping import _principal
 from api.settings.config import BrowserCookiePolicy
+from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
@@ -89,16 +90,20 @@ async def select_project(
     module: FromDishka[IdentityFacade],
 ) -> BrowserSessionResponse:
     command = SelectActiveProjectCommand(
-        session_token=require_cookie_session(credentials),
         project_id=body.project_id,
     )
     result = await module.execute(command)
-
-    return result.on_match(
-        lambda principal: BrowserSessionResponse(
-            csrf_token=principal.csrf_token, principal=_principal(principal)
-        ),
-        raise_application_error,
+    selected = result.on_match(lambda value: value, raise_application_error)
+    principal_result = await module.query(
+        AuthenticateSessionQuery(
+            session_token=require_cookie_session(credentials),
+            project_id=body.project_id,
+        )
+    )
+    principal = principal_result.on_match(lambda value: value, raise_application_error)
+    return BrowserSessionResponse(
+        csrf_token=selected.csrf_token,
+        principal=_principal(principal),
     )
 
 
@@ -116,9 +121,7 @@ async def logout(
     cookie_policy: FromDishka[BrowserCookiePolicy],
     module: FromDishka[IdentityFacade],
 ) -> Response:
-    command = LogoutCommand(
-        session_token=require_cookie_session(credentials),
-    )
+    command = LogoutCommand()
     result = await module.execute(command)
 
     result.on_match(lambda _: None, raise_application_error)
@@ -138,13 +141,13 @@ async def logout(
 )
 @inject
 async def logout_all(
-    actor: IdentityPrincipal,
+    _credentials: BrowserIdentity,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
     module: FromDishka[IdentityFacade],
 ) -> LogoutAllResponse:
-    command = RevokeAllSessionsCommand(actor_id=actor.user_id)
+    command = RevokeAllSessionsCommand()
     result = await module.execute(command)
 
     view = result.on_match(

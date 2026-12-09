@@ -107,6 +107,54 @@ def test_resource_renewal_is_revision_fenced_and_deletion_is_idempotent() -> Non
     assert reopened.resource.generation == deleted.resource.generation + 1
 
 
+def test_deletion_plan_creates_reuses_and_requeues_durable_operation() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    lifecycle = _resource(now)
+
+    deleting, operation, enqueue = lifecycle.request_deletion_operation(
+        None, operation_id=uuid4(), now=now
+    )
+    assert enqueue
+    assert operation.resource_revision == deleting.resource.generation
+
+    repeated, existing, enqueue = deleting.request_deletion_operation(
+        operation, operation_id=uuid4(), now=now + timedelta(seconds=1)
+    )
+    assert not enqueue
+    assert repeated == deleting
+    assert existing == operation
+
+    failed = replace(operation, status="failed", completed_at=now)
+    retried, requeued, enqueue = deleting.request_deletion_operation(
+        failed, operation_id=uuid4(), now=now + timedelta(seconds=2)
+    )
+    assert enqueue
+    assert retried == deleting
+    assert requeued.status == "pending"
+
+
+def test_reconciliation_work_requires_ready_lifecycle_and_requeues_completed_run() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    lifecycle = _resource(now)
+    assert lifecycle.request_reconciliation(None, operation_id=uuid4(), now=now) is None
+
+    ready = replace(
+        lifecycle,
+        resource=replace(lifecycle.resource, status=ResourceStatus.READY),
+    )
+    requested = ready.request_reconciliation(None, operation_id=uuid4(), now=now)
+    assert requested is not None
+    assert requested.action == "reconcile"
+
+    completed = replace(requested, status="succeeded", completed_at=now)
+    requeued = ready.request_reconciliation(
+        completed, operation_id=uuid4(), now=now + timedelta(seconds=1)
+    )
+    assert requeued is not None
+    assert requeued.id == completed.id
+    assert requeued.status == "pending"
+
+
 def test_resource_admission_rejects_capacity_overrun() -> None:
     with pytest.raises(DomainError, match="quota"):
         Capacity(2, 500, 1024, 2048).require_available(

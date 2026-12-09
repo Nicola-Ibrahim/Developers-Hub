@@ -1,6 +1,6 @@
 """SQLAlchemy row mapping for the resource aggregate."""
 
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import cast
 
 from hub.domain.resource_management.lease import ResourceLease
@@ -33,6 +33,26 @@ def resource_operation_from_row(row: Operation) -> ResourceOperation:
         provider_outcome_uncertain=row.provider_outcome_uncertain,
         error_code=row.error_code,
         completed_at=row.completed_at,
+    )
+
+
+def operation_row_from_state(operation: ResourceOperation, *, created_at: datetime) -> Operation:
+    return Operation(
+        id=operation.id,
+        resource_id=operation.resource_id,
+        resource_revision=operation.resource_revision,
+        action=operation.action,
+        status=operation.status,
+        attempts=operation.attempts,
+        next_attempt_at=operation.next_attempt_at,
+        deadline_at=operation.deadline_at,
+        claim_token=operation.claim_token,
+        claim_expires_at=operation.claim_expires_at,
+        heartbeat_at=operation.heartbeat_at,
+        provider_outcome_uncertain=operation.provider_outcome_uncertain,
+        error_code=operation.error_code,
+        completed_at=operation.completed_at,
+        created_at=created_at,
     )
 
 

@@ -1,18 +1,20 @@
 """SQLAlchemy repository for browser session state."""
 
-import hmac
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity.application.shared.principal import principal_for_project
 from identity.domain.aggregates.session import Session
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import MembershipDetails, SessionPrincipal
+from identity.domain.records import (
+    AccountSessionDetails,
+    MembershipDetails,
+    SessionAuthenticationState,
+)
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.infra.persistence.models.session import SessionRow
 
@@ -48,18 +50,22 @@ class SQLAlchemySessionRepository(SessionRepository):
         rows = await self._project_access.project_memberships(user_id)
         return tuple(MembershipDetails(project_id, name, role) for project_id, name, role in rows)
 
+    async def session_authority(self, session_id: UUID) -> tuple[UUID | None, bool]:
+        owner_id = await self._session.scalar(
+            select(SessionRow.user_id).where(SessionRow.id == session_id)
+        )
+        return owner_id, owner_id is not None
+
     async def create_login_session(
         self,
         *,
         user_id: UUID,
-        user_name: str,
         credential_version: int,
         token_digest: str,
         csrf_digest: str,
         now: datetime,
-    ) -> tuple[SessionPrincipal, UUID, datetime]:
+    ) -> tuple[Session, tuple[MembershipDetails, ...]]:
         expiry = SessionExpiry.from_login(now)
-        expires_at = expiry.absolute_at
         row = SessionRow(
             user_id=user_id,
             token_digest=token_digest,
@@ -68,216 +74,76 @@ class SQLAlchemySessionRepository(SessionRepository):
             created_at=now,
             last_seen_at=now,
             idle_expires_at=expiry.idle_at,
-            absolute_expires_at=expires_at,
+            absolute_expires_at=expiry.absolute_at,
         )
         self._session.add(row)
         await self._session.flush()
+        self._locked_rows[row.id] = row
         memberships = await self._memberships(user_id)
-        principal = principal_for_project(
-            user_id=user_id,
-            user_name=user_name,
-            session_id=row.id,
-            memberships=memberships,
-            project_id=None,
-            csrf_token="",
-        )
-        return principal, row.id, expires_at
+        return self._domain_session(row), memberships
 
-    async def authenticate_session(
+    async def load_authentication_state(
         self,
         *,
         token_digest: str,
         project_id: UUID | None,
-        now: datetime,
-    ) -> tuple[SessionPrincipal, str] | None:
-        row = await self._session.scalar(
-            select(SessionRow).where(SessionRow.token_digest == token_digest)
-        )
-        if row is None:
-            return None
-        user = await self._users.load_session_account(row.user_id)
-        if (
-            user is None
-            or not self._domain_session(row).accepts(
-                now=now,
-                user_active=user.active,
-                credential_version=user.credential_version,
-            )
-            or row.credential_version != user.credential_version
-        ):
-            return None
-        memberships = await self._memberships(user.user_id)
-        selected_project_id = project_id if project_id is not None else row.selected_project_id
-        if selected_project_id is not None and not any(
-            item.project_id == selected_project_id for item in memberships
-        ):
-            return None
-        current_session = self._domain_session(row)
-        refreshed = current_session.touch(now)
-        if refreshed is not current_session:
-            row.last_seen_at = refreshed.last_seen_at
-            row.idle_expires_at = refreshed.expiry.idle_at
-        principal = principal_for_project(
-            user_id=user.user_id,
-            user_name=user.user_name,
-            session_id=row.id,
-            memberships=memberships,
-            project_id=selected_project_id,
-            csrf_token="",
-        )
-        return principal, row.csrf_digest
-
-    async def authorize_session_operation(
-        self,
-        token_digest: str,
-        project_id: UUID | None,
-        now: datetime,
         lock_for_mutation: bool = False,
-    ) -> SessionPrincipal | None:
+    ) -> SessionAuthenticationState | None:
         snapshot = await self._session.scalar(
             select(SessionRow).where(SessionRow.token_digest == token_digest)
         )
         if snapshot is None:
             return None
         selected = project_id if project_id is not None else snapshot.selected_project_id
-        project_ids = await self._project_access.lock_user_project_access(
-            snapshot.user_id, (selected,) if selected is not None else ()
-        )
-        if project_ids is None or (selected is not None and selected not in project_ids):
-            return None
-        user = await self._users.load_session_account(
-            snapshot.user_id,
-            lock_for_update=True,
-            shared_lock=not lock_for_mutation,
-        )
-        row = await self._session.scalar(
-            select(SessionRow)
-            .where(
-                SessionRow.id == snapshot.id,
-                SessionRow.token_digest == token_digest,
+        if lock_for_mutation:
+            project_ids = await self._project_access.lock_user_project_access(
+                snapshot.user_id, (selected,) if selected is not None else ()
             )
-            .execution_options(populate_existing=True)
-            .with_for_update()
-        )
-        if (
-            row is None
-            or row.user_id != snapshot.user_id
-            or user is None
-            or not user.active
-            or user.credential_version != row.credential_version
-        ):
+            if project_ids is None:
+                return None
+            user = await self._users.load_session_account(snapshot.user_id, lock_for_update=True)
+            row = await self._session.scalar(
+                select(SessionRow)
+                .where(SessionRow.id == snapshot.id, SessionRow.token_digest == token_digest)
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+            if row is not None:
+                self._locked_rows[row.id] = row
+        else:
+            row = snapshot
+            user = await self._users.load_session_account(snapshot.user_id, shared_lock=True)
+        if row is None or row.user_id != snapshot.user_id or user is None:
             return None
+        self._locked_rows[row.id] = row
         current_selected = project_id if project_id is not None else row.selected_project_id
         if current_selected != selected:
             return None
-        if not self._domain_session(row).accepts(
-            now=now,
-            user_active=user.active,
-            credential_version=user.credential_version,
-        ):
-            return None
-        if selected is not None and not await self._project_access.project_membership_role(
-            user.user_id, selected
-        ):
-            return None
         memberships = await self._memberships(user.user_id)
-        current_session = self._domain_session(row)
-        refreshed = current_session.touch(now)
-        if refreshed is not current_session:
-            row.last_seen_at = refreshed.last_seen_at
-            row.idle_expires_at = refreshed.expiry.idle_at
-        return principal_for_project(
-            user_id=user.user_id,
-            user_name=user.user_name,
-            session_id=row.id,
+        return SessionAuthenticationState(
+            session=self._domain_session(row),
+            account=AccountSessionDetails(
+                user.user_id,
+                user.user_name,
+                user.active,
+                user.credential_version,
+            ),
             memberships=memberships,
             project_id=selected,
-            csrf_token="",
+            csrf_digest=row.csrf_digest,
         )
 
-    async def select_project(
-        self,
-        *,
-        token_digest: str,
-        project_id: UUID,
-        now: datetime,
-    ) -> SessionPrincipal | None:
-        snapshot = await self._session.scalar(
-            select(SessionRow).where(SessionRow.token_digest == token_digest)
-        )
-        if snapshot is None:
-            return None
-        if not await self._project_access.project_membership_role(snapshot.user_id, project_id):
-            return None
-        project_ids = await self._project_access.lock_user_project_access(
-            snapshot.user_id, (project_id,)
-        )
-        if project_ids is None or project_id not in project_ids:
-            return None
-        user = await self._users.load_session_account(snapshot.user_id, lock_for_update=True)
-        row = await self._session.scalar(
-            select(SessionRow)
-            .where(
-                SessionRow.id == snapshot.id,
-                SessionRow.token_digest == token_digest,
+    async def rotate_csrf(self, session_id: UUID, csrf_digest: str) -> None:
+        row = self._locked_rows.get(session_id)
+        if row is None:
+            row = await self._session.scalar(
+                select(SessionRow).where(SessionRow.id == session_id).with_for_update()
             )
-            .execution_options(populate_existing=True)
-            .with_for_update()
-        )
-        if (
-            row is None
-            or row.user_id != snapshot.user_id
-            or user is None
-            or not self._domain_session(row).accepts(
-                now=now,
-                user_active=user.active,
-                credential_version=user.credential_version,
-            )
-            or row.credential_version != user.credential_version
-        ):
-            return None
-        if not await self._project_access.project_membership_role(user.user_id, project_id):
-            return None
-        memberships = await self._memberships(user.user_id)
-        selected_session = self._domain_session(row).select_project(project_id, now)
-        row.selected_project_id = selected_session.selected_project_id
-        row.last_seen_at = selected_session.last_seen_at
-        row.idle_expires_at = selected_session.expiry.idle_at
-        return principal_for_project(
-            user_id=user.user_id,
-            user_name=user.user_name,
-            session_id=row.id,
-            memberships=memberships,
-            project_id=project_id,
-            csrf_token="",
-        )
-
-    async def rotate_csrf(self, token_digest: str, csrf_digest: str, now: datetime) -> bool:
-        row = await self._session.scalar(
-            select(SessionRow).where(SessionRow.token_digest == token_digest).with_for_update()
-        )
-        if row is None or row.revoked_at is not None or row.absolute_expires_at <= now:
-            return False
+            if row is not None:
+                self._locked_rows[row.id] = row
+        if row is None:
+            raise ValueError("Session must be loaded by this repository before it can be updated.")
         row.csrf_digest = csrf_digest
-        return True
-
-    async def validate_csrf(self, token_digest: str, csrf_digest: str) -> bool:
-        stored = await self._session.scalar(
-            select(SessionRow.csrf_digest).where(
-                SessionRow.token_digest == token_digest,
-                SessionRow.revoked_at.is_(None),
-            )
-        )
-        return stored is not None and hmac.compare_digest(stored, csrf_digest)
-
-    async def logout(self, token_digest: str, now: datetime) -> UUID | None:
-        row = await self._session.scalar(
-            select(SessionRow).where(SessionRow.token_digest == token_digest).with_for_update()
-        )
-        if row is None or row.revoked_at is not None:
-            return None
-        row.revoked_at = now
-        return row.id
 
     async def logout_all(self, user_id: UUID, now: datetime) -> int:
         result = await self._session.execute(
@@ -327,6 +193,9 @@ class SQLAlchemySessionRepository(SessionRepository):
         return tuple(self._domain_session(row) for row in rows)
 
     async def load_for_revocation(self, user_id: UUID, session_id: UUID) -> Session | None:
+        locked = self._locked_rows.get(session_id)
+        if locked is not None:
+            return self._domain_session(locked) if locked.user_id == user_id else None
         row = await self._session.scalar(
             select(SessionRow)
             .where(SessionRow.user_id == user_id, SessionRow.id == session_id)
@@ -337,10 +206,11 @@ class SQLAlchemySessionRepository(SessionRepository):
         self._locked_rows[row.id] = row
         return self._domain_session(row)
 
-    async def save_revocation(self, session: Session) -> None:
+    async def save(self, session: Session) -> None:
         row = self._locked_rows.get(session.id)
         if row is None or row.user_id != session.user_id:
-            raise ValueError("Session must be loaded for revocation by this repository.")
-        if row.revoked_at is not None or session.revoked_at is None:
-            raise ValueError("A revocation save must represent the first revocation transition.")
+            raise ValueError("Session must be loaded by this repository before it can be saved.")
         row.revoked_at = session.revoked_at
+        row.selected_project_id = session.selected_project_id
+        row.last_seen_at = session.last_seen_at
+        row.idle_expires_at = session.expiry.idle_at

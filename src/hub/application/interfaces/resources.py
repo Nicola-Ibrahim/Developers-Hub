@@ -12,7 +12,7 @@ from hub.application.resource_management.read_models import (
 from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.operation import AcceptedResourceRequest
+from hub.domain.resource_management.operation import AcceptedResourceRequest, ResourceOperation
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.statuses import ResourceStatus
 
@@ -159,9 +159,9 @@ class ResourceRepository(ABC):
     async def accept_database_request(
         self,
         *,
-        project_id: UUID,
         actor_id: UUID,
         lifecycle: ResourceLifecycle,
+        operation: ResourceOperation,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest: ...
@@ -178,8 +178,13 @@ class ResourceRepository(ABC):
     async def save_renewal(self, lifecycle: ResourceLifecycle) -> ResourceSnapshot: ...
 
     @abstractmethod
+    async def load_deletion_operation(
+        self, *, resource_id: UUID, resource_generation: int
+    ) -> ResourceOperation | None: ...
+
+    @abstractmethod
     async def save_deletion(
-        self, lifecycle: ResourceLifecycle, *, now: datetime
+        self, lifecycle: ResourceLifecycle, operation: ResourceOperation, *, reason: str
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod

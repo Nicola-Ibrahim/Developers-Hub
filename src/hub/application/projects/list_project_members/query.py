@@ -10,6 +10,7 @@ type ProjectMemberDetails = tuple[UUID, str, str, bool]
 
 class ListProjectMembersQuery(BaseModel, Query[tuple[ProjectMemberDetails, ...]]):
     authorization_action: ClassVar[str] = "projects.members.list"
+    authorization_resource: ClassVar[str] = "project"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

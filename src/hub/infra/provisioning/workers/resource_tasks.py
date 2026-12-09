@@ -68,3 +68,16 @@ async def recover_resource_operations(
                 cooldown=cooldown,
             )
     return rearmed
+
+
+@broker.task(
+    task_name="devops_platform.resources.sweep_expired",
+    schedule=[{"interval": 60}],
+    retry_on_error=True,
+    max_retries=5,
+    delay=5,
+)
+@inject(patch_module=True)
+async def sweep_expired_resources(queue: FromDishka[ProvisioningQueue]) -> None:
+    """Schedule expired-resource cleanup independently of individual work items."""
+    await queue.sweep()

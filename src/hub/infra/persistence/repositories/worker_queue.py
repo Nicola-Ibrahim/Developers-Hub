@@ -21,7 +21,7 @@ from hub.application.interfaces.resources import (
     ResourceCredentialCipher,
 )
 from hub.domain.errors import TransitionViolation
-from hub.domain.resource_management.operation import OperationRetryPolicy, ResourceOperation
+from hub.domain.resource_management.operation import OperationRetryPolicy
 from hub.domain.resource_management.statuses import ResourceStatus
 from hub.infra.persistence.models.resources import (
     Operation,
@@ -31,12 +31,10 @@ from hub.infra.persistence.models.resources import (
     ResourceSecret,
 )
 from hub.infra.persistence.outbox import enqueue_resource_operation
-from hub.infra.persistence.repositories.resource import (
-    SQLAlchemyResourceRepository,
-)
 from hub.infra.persistence.resource_mapping import (
     apply_resource_lifecycle,
     apply_resource_operation,
+    operation_row_from_state,
     resource_lifecycle_from_row,
     resource_operation_from_row,
 )
@@ -61,6 +59,40 @@ def _set_resource_status(
             resource=replace(lifecycle.resource, failure_code=failure_code),
         )
     apply_resource_lifecycle(resource, lifecycle)
+
+
+async def _request_resource_deletion(
+    session: AsyncSession, resource: Resource, reason: str, now: datetime
+) -> None:
+    lifecycle = resource_lifecycle_from_row(resource)
+    next_generation = lifecycle.resource.generation + (
+        lifecycle.resource.desired_state.value != "deleted"
+    )
+    row = await session.scalar(
+        select(Operation)
+        .where(
+            Operation.resource_id == resource.id,
+            Operation.resource_revision == next_generation,
+            Operation.action == "delete",
+        )
+        .with_for_update()
+    )
+    existing = None if row is None else resource_operation_from_row(row)
+    deleting, requested, enqueue = lifecycle.request_deletion_operation(
+        existing,
+        operation_id=uuid4(),
+        now=now,
+    )
+    apply_resource_lifecycle(resource, deleting)
+    resource.deletion_reason = reason
+    if row is None:
+        row = operation_row_from_state(requested, created_at=now)
+        session.add(row)
+    else:
+        apply_resource_operation(row, requested)
+    if enqueue:
+        await session.flush()
+        await enqueue_resource_operation(session, requested.id, requested.next_attempt_at)
 
 
 class SqlAlchemyProvisioningQueue(ProvisioningQueue):
@@ -121,11 +153,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                     provider_outcome_uncertain=False if operation.attempts == 0 else None,
                 )
                 apply_resource_operation(operation, cancelled)
-                await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource,
-                    cancellation_reason,
-                    now,
-                )
+                await _request_resource_deletion(session, resource, cancellation_reason, now)
                 return None
             stored = await session.get(ResourceSecret, resource.id)
             if operation.action == "provision" and stored is None:
@@ -228,7 +256,9 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             .where(Resource.id == job.resource_id, Resource.installation_id == self.installation_id)
             .with_for_update()
         )
-        operation = await session.get(Operation, job.operation_id)
+        operation = await session.scalar(
+            select(Operation).where(Operation.id == job.operation_id).with_for_update()
+        )
         if (
             resource is None
             or operation is None
@@ -255,11 +285,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             if job.action != "delete" and cancellation_reason is not None:
                 cancelled = resource_operation_from_row(operation).cancel(now)
                 apply_resource_operation(operation, cancelled)
-                await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource,
-                    cancellation_reason,
-                    now,
-                )
+                await _request_resource_deletion(session, resource, cancellation_reason, now)
                 return False
             return resource.generation == job.generation and (
                 job.action == "delete" or cancellation_reason is None
@@ -279,11 +305,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             if cancellation_reason is not None:
                 cancelled = resource_operation_from_row(operation).cancel(now)
                 apply_resource_operation(operation, cancelled)
-                await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource,
-                    cancellation_reason,
-                    now,
-                )
+                await _request_resource_deletion(session, resource, cancellation_reason, now)
                 return
             _set_resource_status(resource, ResourceStatus.READY)
             resource.failure_code = None
@@ -318,19 +340,25 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                         )
                         apply_resource_operation(previous, cancelled)
             uncertain = any(previous.provider_outcome_uncertain for previous in pending)
-            if not observation.absent or uncertain:
-                failure_code = "provider_outcome_unknown" if uncertain else "cleanup_incomplete"
-                deferred = resource_operation_from_row(operation).defer(
-                    now=now, delay=timedelta(seconds=15), error_code=failure_code
-                )
-                apply_resource_operation(operation, deferred)
+            resolution = resource_operation_from_row(operation).resolve_deletion(
+                now=now,
+                provider_absent=observation.absent,
+                outstanding_provider_operation=uncertain,
+            )
+            apply_resource_operation(operation, resolution.operation)
+            if not resolution.confirmed:
+                assert resolution.error_code is not None
                 _set_resource_status(
-                    resource, ResourceStatus.CLEANUP_FAILED, failure_code=failure_code
+                    resource,
+                    ResourceStatus.CLEANUP_FAILED,
+                    failure_code=resolution.error_code,
                 )
-                await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
+                await enqueue_resource_operation(
+                    session,
+                    operation.id,
+                    resolution.operation.next_attempt_at,
+                )
                 return
-            completed = resource_operation_from_row(operation).complete(now)
-            apply_resource_operation(operation, completed)
             _set_resource_status(
                 resource,
                 ResourceStatus.DELETED,
@@ -367,21 +395,14 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 retry_policy=self.retry_policy,
             )
             apply_resource_operation(operation, failed)
-            if job.action == "reconcile":
-                _set_resource_status(resource, ResourceStatus.FAILED, failure_code=code)
-            elif job.action == "delete":
-                _set_resource_status(resource, ResourceStatus.CLEANUP_FAILED, failure_code=code)
-                if operation.status == "pending":
-                    await enqueue_resource_operation(
-                        session, operation.id, operation.next_attempt_at
-                    )
-            elif operation.status == "pending":
+            lifecycle = resource_lifecycle_from_row(resource)
+            resolution = lifecycle.operation_failed(failed, error_code=code)
+            if resolution.lifecycle != lifecycle:
+                apply_resource_lifecycle(resource, resolution.lifecycle)
+            if failed.status == "pending":
                 await enqueue_resource_operation(session, operation.id, operation.next_attempt_at)
-            else:
-                _set_resource_status(resource, ResourceStatus.FAILED, failure_code=code)
-                await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource, "provision_failed", now
-                )
+            if resolution.request_deletion:
+                await _request_resource_deletion(session, resource, "provision_failed", now)
 
     async def sweep(self) -> None:
         async with self.sessions() as session, session.begin():
@@ -399,9 +420,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 )
             )
             for resource in resources:
-                await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource, "expired", now
-                )
+                await _request_resource_deletion(session, resource, "expired", now)
 
     async def reconcile(self, resource_ids: tuple[UUID, ...]) -> None:
         async with self.sessions() as session, session.begin():
@@ -443,45 +462,36 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 lifecycle = current_lifecycle.reopen_cleanup()
                 if lifecycle != current_lifecycle:
                     apply_resource_lifecycle(resource, lifecycle)
-                    await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                        resource, "requested", now
-                    )
+                    await _request_resource_deletion(session, resource, "requested", now)
             for resource in known.values():
                 lifecycle = resource_lifecycle_from_row(resource)
                 if not lifecycle.can_reconcile:
                     continue
                 reconcile_operation = await session.scalar(
-                    select(Operation).where(
+                    select(Operation)
+                    .where(
                         Operation.resource_id == resource.id,
                         Operation.resource_revision == resource.generation,
                         Operation.action == "reconcile",
                     )
+                    .with_for_update()
                 )
+                requested = lifecycle.request_reconciliation(
+                    None
+                    if reconcile_operation is None
+                    else resource_operation_from_row(reconcile_operation),
+                    operation_id=uuid4(),
+                    now=now,
+                )
+                if requested is None:
+                    continue
                 if reconcile_operation is None:
-                    requested = ResourceOperation.reconciliation_requested(
-                        operation_id=uuid4(),
-                        resource_id=resource.id,
-                        revision=resource.generation,
-                        now=now,
-                    )
-                    reconcile_operation = Operation(
-                        id=requested.id,
-                        resource_id=requested.resource_id,
-                        resource_revision=requested.resource_revision,
-                        action=requested.action,
-                        status=requested.status,
-                        attempts=requested.attempts,
-                        next_attempt_at=requested.next_attempt_at,
-                        deadline_at=requested.deadline_at,
-                    )
+                    reconcile_operation = operation_row_from_state(requested, created_at=now)
                     session.add(reconcile_operation)
-                    await enqueue_resource_operation(session, reconcile_operation.id, now)
-                elif reconcile_operation.status in {"succeeded", "failed"}:
-                    requeued = resource_operation_from_row(
-                        reconcile_operation
-                    ).requeue_reconciliation(now)
-                    apply_resource_operation(reconcile_operation, requeued)
-                    await enqueue_resource_operation(session, reconcile_operation.id, now)
+                else:
+                    apply_resource_operation(reconcile_operation, requested)
+                await session.flush()
+                await enqueue_resource_operation(session, requested.id, requested.next_attempt_at)
 
 
 class PostgresResourceEffectGuard:

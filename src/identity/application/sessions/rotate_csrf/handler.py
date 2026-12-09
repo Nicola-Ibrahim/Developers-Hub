@@ -1,10 +1,7 @@
-from dataclasses import replace
-from datetime import UTC, datetime
-
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
+from identity.application.shared.results import CsrfTokenRotated
 from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
 from shared.mediator import command_handler
 
@@ -21,17 +18,16 @@ class RotateCsrfHandler:
         self.hasher = hasher
         self.generator = generator
 
-    async def execute(self, command: RotateCsrfCommand) -> SessionPrincipal:
-        return await self._execute(command)
-
-    async def _execute(self, command: RotateCsrfCommand) -> SessionPrincipal:
-        csrf = self.generator.generate()
-        token_digest = self.hasher.digest(command.session_token)
-        result = await self.repository.authenticate_session(
-            token_digest=token_digest, project_id=None, now=datetime.now(UTC)
+    async def execute(self, command: RotateCsrfCommand) -> CsrfTokenRotated:
+        assert command.actor_id is not None
+        assert command.authenticated_session_id is not None
+        session = await self.repository.load_for_revocation(
+            command.actor_id, command.authenticated_session_id
         )
-        if result is None or not await self.repository.rotate_csrf(
-            token_digest, self.hasher.digest(csrf), datetime.now(UTC)
-        ):
+        if session is None:
             raise SessionAuthenticationRejected()
-        return replace(result[0], csrf_token=csrf)
+        csrf = self.generator.generate()
+        await self.repository.rotate_csrf(
+            command.authenticated_session_id, self.hasher.digest(csrf)
+        )
+        return CsrfTokenRotated(command.authenticated_session_id, csrf)

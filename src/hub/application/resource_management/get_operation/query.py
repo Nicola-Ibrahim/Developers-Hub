@@ -9,6 +9,7 @@ from shared.mediator import Query
 
 class GetOperationQuery(BaseModel, Query[OperationDetails]):
     authorization_action: ClassVar[str] = "resources.operations.get"
+    authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

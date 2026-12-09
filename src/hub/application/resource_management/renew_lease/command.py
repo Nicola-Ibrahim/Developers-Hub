@@ -10,6 +10,7 @@ from shared.mediator import Command
 
 class RenewDatabaseCommand(BaseModel, Command[ResourceSnapshot]):
     authorization_action: ClassVar[str] = "resources.lease.renew"
+    authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     actor_id: UUID | None = None

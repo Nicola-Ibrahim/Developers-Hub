@@ -1,12 +1,13 @@
 """Hub request boundary: Identity authentication, OPA, ACTION transaction, Mediator."""
 
 from collections.abc import Awaitable, Callable
-from typing import TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
 from hub.application.interfaces.facade import HubFacade as HubFacadeContract
+from hub.application.interfaces.provider_execution import ExternalProviderOperation
 from hub.application.shared.errors import CatalogForbidden, PlatformRequestError, ledger_unavailable
 from hub.domain.errors import DomainError
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
@@ -73,7 +74,12 @@ class HubFacade(HubFacadeContract):
                     await require_authorized(
                         authorizer,
                         command,
-                        AuthorizationRequest(_SYSTEM_SUBJECT, "", "system"),
+                        AuthorizationRequest(
+                            _SYSTEM_SUBJECT,
+                            "",
+                            "system",
+                            subject_type="system",
+                        ),
                         CatalogForbidden(),
                     )
                     return await mediator.execute(command)
@@ -92,8 +98,9 @@ class HubFacade(HubFacadeContract):
                 raise AuthenticationRequired()
             if credentials.session_token is None:
                 raise AuthenticationRequired()
+            session_token = credentials.session_token
             identity_result = await self._identity.authenticate(
-                credentials.session_token,
+                session_token,
                 project_id=credentials.project_id,
                 csrf_token=credentials.csrf_token,
                 mutate=credentials.mutate,
@@ -106,6 +113,21 @@ class HubFacade(HubFacadeContract):
                     raise identity_error
                 raise AuthenticationRequired() from identity_error
             principal = identity_result.value
+            handler_type = (
+                self._registry.commands.get(type(operation))
+                if isinstance(operation, Command)
+                else self._registry.queries.get(type(operation))
+            )
+            if handler_type is None:
+                raise UnsupportedCommandOrQuery("Unsupported command or query")
+            if getattr(handler_type, "external_provider_operation", False):
+                return await self._execute_provider_operation(
+                    operation,
+                    handler_type,
+                    principal.user_id,
+                    credentials,
+                    session_token,
+                )
             async with self._container(scope=Scope.ACTION) as action:
                 facts_reader = await action.get(AuthorizationFactsReader)
                 authorizer = await action.get(AuthorizationDecisionPort)
@@ -113,31 +135,122 @@ class HubFacade(HubFacadeContract):
                 mediator = Mediator(self._registry, action.get)
 
                 async def run() -> ResultT:
-                    facts = await facts_reader.read(
-                        subject_id=principal.user_id, operation=operation
+                    authorized_operation = await self._authorized_operation(
+                        facts_reader, authorizer, operation, principal.user_id
                     )
-                    await require_authorized(
-                        authorizer,
-                        operation,
-                        facts,
-                        lambda reason: self._denied(reason),
-                    )
-                    updates = {"actor_id": principal.user_id}
-                    if facts.project_id is not None and hasattr(operation, "project_id"):
-                        updates["project_id"] = facts.project_id
-                    authorized_operation = (
-                        operation.model_copy(update=updates)
-                        if hasattr(operation, "model_copy")
-                        else operation
-                    )
-                    return await mediator.dispatch(authorized_operation)
+                    result = await mediator.dispatch(authorized_operation)
+                    if credentials.mutate:
+                        revalidated = await self._identity.authenticate(
+                            session_token,
+                            project_id=credentials.project_id,
+                            mutate=False,
+                        )
+                        if revalidated.is_fail:
+                            error = revalidated.failure.error
+                            if isinstance(error, IdentityServiceUnavailable):
+                                raise error
+                            raise AuthenticationRequired() from error
+                    return result
 
                 try:
-                    return Result.ok(await unit.run(run, lambda result: result))
+                    return Result.ok(await unit.run(run))
                 except DatabaseUnavailable as error:
                     raise ledger_unavailable() from error
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
+
+    async def _execute_provider_operation(
+        self,
+        operation: Command[ResultT] | Query[ResultT],
+        handler_type: type[Any],
+        actor_id: UUID,
+        credentials: SessionCredentials,
+        session_token: str,
+    ) -> Result[ResultT]:
+        async with self._container(scope=Scope.ACTION) as action:
+            facts_reader = await action.get(AuthorizationFactsReader)
+            authorizer = await action.get(AuthorizationDecisionPort)
+            unit = await action.get(SqlAlchemyUnitOfWork)
+            handler = cast(ExternalProviderOperation[Any, Any, Any], await action.get(handler_type))
+
+            async def prepare() -> tuple[Command[ResultT] | Query[ResultT], Any]:
+                authorized = await self._authorized_operation(
+                    facts_reader, authorizer, operation, actor_id
+                )
+                return authorized, await handler.prepare_external(authorized)
+
+            try:
+                authorized_operation, prepared = await unit.run(prepare)
+            except DatabaseUnavailable as error:
+                raise ledger_unavailable() from error
+
+        if credentials.mutate:
+            revalidated = await self._identity.authenticate(
+                session_token,
+                project_id=credentials.project_id,
+                mutate=False,
+            )
+            if revalidated.is_fail:
+                identity_error = revalidated.failure.error
+                if isinstance(identity_error, IdentityServiceUnavailable):
+                    raise identity_error
+                raise AuthenticationRequired() from identity_error
+        provider_result = await handler.execute_external(authorized_operation, prepared)
+        if not getattr(handler_type, "persists_provider_result", False):
+            return Result.ok(cast(ResultT, provider_result))
+
+        revalidated = await self._identity.authenticate(
+            session_token,
+            project_id=credentials.project_id,
+            mutate=False,
+        )
+        if revalidated.is_fail:
+            identity_error = revalidated.failure.error
+            if isinstance(identity_error, IdentityServiceUnavailable):
+                raise identity_error
+            raise AuthenticationRequired() from identity_error
+
+        async with self._container(scope=Scope.ACTION) as action:
+            facts_reader = await action.get(AuthorizationFactsReader)
+            authorizer = await action.get(AuthorizationDecisionPort)
+            unit = await action.get(SqlAlchemyUnitOfWork)
+            persistence_handler = await action.get(handler_type)
+
+            async def persist() -> ResultT:
+                authorized = await self._authorized_operation(
+                    facts_reader, authorizer, operation, actor_id
+                )
+                persist_result = persistence_handler.persist_external
+                return cast(ResultT, await persist_result(authorized, provider_result))
+
+            try:
+                return Result.ok(await unit.run(persist))
+            except DatabaseUnavailable as error:
+                raise ledger_unavailable() from error
+
+    async def _authorized_operation(
+        self,
+        facts_reader: AuthorizationFactsReader,
+        authorizer: AuthorizationDecisionPort,
+        operation: Command[ResultT] | Query[ResultT],
+        actor_id: UUID,
+    ) -> Command[ResultT] | Query[ResultT]:
+        facts = await facts_reader.read(subject_id=actor_id, operation=operation)
+        decision = await require_authorized(
+            authorizer,
+            operation,
+            facts,
+            lambda reason: self._denied(reason),
+        )
+        updates: dict[str, object] = {"actor_id": actor_id}
+        if facts.project_id is not None and hasattr(operation, "project_id"):
+            updates["project_id"] = facts.project_id
+        if hasattr(operation, "visibility"):
+            updates["visibility"] = decision.visibility
+        authorized = (
+            operation.model_copy(update=updates) if hasattr(operation, "model_copy") else operation
+        )
+        return cast(Command[ResultT] | Query[ResultT], authorized)
 
     @staticmethod
     def _denied(reason: str | None) -> Exception:
@@ -155,22 +268,11 @@ class HubFacade(HubFacadeContract):
         if not registered:
             raise UnsupportedCommandOrQuery("Unsupported command or query")
 
-    async def _run_action(
-        self, dispatch: Callable[[Mediator], Awaitable[ActionResultT]]
-    ) -> ActionResultT:
-        async with self._container(scope=Scope.ACTION) as action:
-            unit = await action.get(SqlAlchemyUnitOfWork)
-            mediator = Mediator(self._registry, action.get)
-            try:
-                return await unit.run(lambda: dispatch(mediator), lambda result: result)
-            except DatabaseUnavailable as error:
-                raise ledger_unavailable() from error
-
     @staticmethod
     async def _run_uow(
         unit: SqlAlchemyUnitOfWork, action: Callable[[], Awaitable[ActionResultT]]
     ) -> ActionResultT:
         try:
-            return await unit.run(action, lambda result: result)
+            return await unit.run(action)
         except DatabaseUnavailable as error:
             raise ledger_unavailable() from error

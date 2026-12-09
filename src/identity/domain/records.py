@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from identity.domain.aggregates.login_throttle import LoginThrottle
+from identity.domain.aggregates.session import Session
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,15 @@ class SessionPrincipal:
     role: str | None
     memberships: tuple[MembershipDetails, ...]
     csrf_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SessionAuthenticationState:
+    session: Session
+    account: AccountSessionDetails
+    memberships: tuple[MembershipDetails, ...]
+    project_id: UUID | None
+    csrf_digest: str = field(repr=False)
 
 
 @dataclass(frozen=True)

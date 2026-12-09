@@ -92,18 +92,37 @@ class SQLAlchemyProjectRepository(ProjectRepository):
 
     async def list_projects(self, user_id: UUID) -> tuple[ProjectDetails, ...]:
         try:
-            project_ids = await self._session.scalars(
-                select(ProjectRow.id)
+            rows = await self._session.execute(
+                select(ProjectRow, ProjectEnvironmentRow)
                 .join(ProjectMembershipRow, ProjectMembershipRow.project_id == ProjectRow.id)
+                .outerjoin(
+                    ProjectEnvironmentRow,
+                    ProjectEnvironmentRow.project_id == ProjectRow.id,
+                )
                 .where(ProjectMembershipRow.user_id == user_id)
-                .order_by(ProjectRow.name, ProjectRow.id)
+                .order_by(
+                    ProjectRow.name,
+                    ProjectRow.id,
+                    ProjectEnvironmentRow.name,
+                    ProjectEnvironmentRow.id,
+                )
             )
-            results = []
-            for project_id in project_ids:
-                details = await self._project_details(project_id)
-                if details is not None:
-                    results.append(details)
-            return tuple(results)
+            grouped: dict[UUID, tuple[ProjectRow, list[EnvironmentDetails]]] = {}
+            for project, environment in rows:
+                details = grouped.setdefault(project.id, (project, []))
+                if environment is not None:
+                    details[1].append(EnvironmentDetails(environment.id, environment.name))
+            return tuple(
+                ProjectDetails(
+                    project.id,
+                    project.name,
+                    project.owning_team_id,
+                    project.owning_team_name,
+                    project.configured,
+                    tuple(environments),
+                )
+                for project, environments in grouped.values()
+            )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 

@@ -43,6 +43,41 @@ sequenceDiagram
 
 An authorization denial returns `Result.fail` without handler execution. OPA failure also denies. ACTION-scoped repositories and the facts reader share one SQLAlchemy session. The Unit of Work commits or rolls back. Facades do not pass transaction adapters to handlers.
 
+For mutating Hub requests, Identity validates the session and CSRF before dispatch. Hub then checks current membership, repository permissions, ownership, and resource existence inside its ACTION transaction. After the handler returns, Hub revalidates the session and credential version through the Identity contract before committing. Identity and Hub transactions are independent; an operation that passes this final check is considered in flight and may complete if revocation commits in the remaining commit window. Later requests are rejected.
+
+OPA supplies repository-list visibility as part of its decision: project administrators receive the full project scope, and developers receive only explicitly assigned repositories. The repository applies that scope in a project-scoped SQL query.
+
+## External GitHub operation
+
+GitHub-backed delivery and repository-discovery operations first authorize the request and load connector credentials in a short ACTION transaction. The ACTION scope closes before the provider call. Operations that persist provider-derived state open a new ACTION, recheck authorization, and persist the validated result. Mutating requests revalidate the browser session before provider I/O and again before local persistence. A provider effect already in flight may finish after a later revocation; new requests and not-yet-started local persistence are denied.
+
+```mermaid
+sequenceDiagram
+    participant H as HubFacade
+    participant I as IdentityFacade
+    participant U as Unit of Work
+    participant F as Authorization facts reader
+    participant O as OPA
+    participant DB as PostgreSQL
+    participant G as GitHub
+    H->>I: Authenticate browser session
+    H->>U: Begin short ACTION
+    H->>F: Resolve project and repository facts
+    F->>DB: Read permissions and connector credential
+    H->>O: Decide requested action
+    O-->>H: Allow
+    H->>U: Commit and close ACTION scope
+    H->>I: Revalidate mutation session
+    H->>G: Execute provider request outside transaction
+    opt Persist provider-derived local state
+        H->>I: Revalidate before persistence
+        H->>U: Begin new ACTION
+        H->>O: Recheck authorization
+        H->>DB: Persist connected repository or connector
+        H->>U: Commit
+    end
+```
+
 ## Protected query
 
 ```mermaid
@@ -75,7 +110,7 @@ sequenceDiagram
 
 ## Login and password changes
 
-Login and password changes use short transaction phases because password verification and hashing are expensive. Login persists throttling and lockout state before returning a rejected outcome. Before persistence, Identity re-reads and locks the account state and compares credential versions. Password changes revalidate the session and account version before saving credentials. External provider calls and worker execution never hold an application transaction open.
+Login and password changes use short transaction phases because password verification and hashing are expensive. Login persists throttling and lockout state before returning a rejected outcome. Before persistence, Identity re-reads and locks the account state and compares credential versions. Password changes revalidate the session and account version before saving credentials. GitHub calls and worker provider execution happen outside application transactions.
 
 ## Durable resource operations
 
@@ -93,6 +128,6 @@ flowchart LR
     Worker -->|short independent transactions| DB
 ```
 
-State and required outbox records are atomic. Workers claim, execute external effects without an open database transaction, then persist progress and recovery state in short transactions.
+State and required outbox records are atomic. Workers claim, execute external effects without an open database transaction, then persist progress and recovery state in short transactions. Expiration sweeping runs on its own scheduled worker task rather than before each operation.
 
 Sources: [HubFacade](../../src/hub/infra/facade.py) · [IdentityFacade](../../src/identity/infra/facade.py) · [Mediator](../../src/shared/mediator/) · [Unit of Work](../../src/shared/db/unit_of_work.py)

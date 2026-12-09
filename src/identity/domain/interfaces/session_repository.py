@@ -5,53 +5,44 @@ from datetime import datetime
 from uuid import UUID
 
 from identity.domain.aggregates.session import Session
-from identity.domain.records import SessionPrincipal
+from identity.domain.records import (
+    MembershipDetails,
+    SessionAuthenticationState,
+)
 
 
 class SessionRepository(ABC):
     @abstractmethod
+    async def session_authority(self, session_id: UUID) -> tuple[UUID | None, bool]: ...
+
+    @abstractmethod
     async def load_for_revocation(self, user_id: UUID, session_id: UUID) -> Session | None: ...
 
     @abstractmethod
-    async def save_revocation(self, session: Session) -> None: ...
+    async def save(self, session: Session) -> None: ...
 
     @abstractmethod
     async def create_login_session(
         self,
         *,
         user_id: UUID,
-        user_name: str,
         credential_version: int,
         token_digest: str,
         csrf_digest: str,
         now: datetime,
-    ) -> tuple[SessionPrincipal, UUID, datetime]: ...
+    ) -> tuple[Session, tuple[MembershipDetails, ...]]: ...
 
     @abstractmethod
-    async def authenticate_session(
-        self, *, token_digest: str, project_id: UUID | None, now: datetime
-    ) -> tuple[SessionPrincipal, str] | None: ...
-
-    @abstractmethod
-    async def authorize_session_operation(
+    async def load_authentication_state(
         self,
+        *,
         token_digest: str,
         project_id: UUID | None,
-        now: datetime,
-        *,
         lock_for_mutation: bool = False,
-    ) -> SessionPrincipal | None: ...
+    ) -> SessionAuthenticationState | None: ...
 
     @abstractmethod
-    async def rotate_csrf(self, token_digest: str, csrf_digest: str, now: datetime) -> bool: ...
-
-    @abstractmethod
-    async def select_project(
-        self, *, token_digest: str, project_id: UUID, now: datetime
-    ) -> SessionPrincipal | None: ...
-
-    @abstractmethod
-    async def logout(self, token_digest: str, now: datetime) -> UUID | None: ...
+    async def rotate_csrf(self, session_id: UUID, csrf_digest: str) -> None: ...
 
     @abstractmethod
     async def logout_all(self, user_id: UUID, now: datetime) -> int: ...
@@ -70,6 +61,3 @@ class SessionRepository(ABC):
         before: tuple[datetime, UUID] | None = None,
         current: bool | None = None,
     ) -> tuple[Session, ...]: ...
-
-    @abstractmethod
-    async def validate_csrf(self, token_digest: str, csrf_digest: str) -> bool: ...

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from api.core.security.request_identity import authenticated_identity
+from api.core.security.request_identity import request_identity
 from api.health.metrics import router as metrics_router
 from api.health.routes import router as health_router
 from api.identity.authentication.routes import (
@@ -27,7 +27,7 @@ router.include_router(standalone_authentication_router, prefix="/api/v1")
 
 identity_router = APIRouter(
     prefix="/api/v1",
-    dependencies=[Depends(authenticated_identity)],
+    dependencies=[Depends(request_identity)],
 )
 identity_router.include_router(authentication_router)
 identity_router.include_router(profile_router)

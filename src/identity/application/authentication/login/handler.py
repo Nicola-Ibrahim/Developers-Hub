@@ -1,7 +1,6 @@
 """Application orchestration for password login."""
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -9,12 +8,13 @@ from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
+from identity.application.shared.principal import principal_for_project
 from identity.domain.aggregates.login_throttle import LoginThrottlePolicy
+from identity.domain.aggregates.session import Session
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import AccountCredentials, SessionPrincipal
-from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.records import AccountCredentials, MembershipDetails
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
@@ -126,39 +126,38 @@ class LoginHandler:
         result = await self._issue_credentials(
             self.sessions,
             state.user_id,
-            state.user_name,
             state.credential_version,
             now,
         )
-        (principal, _, expires), token, csrf = result
-        project_id = command.project_id
-        if project_id is not None:
-            selected = await self.sessions.select_project(
-                token_digest=self.hasher.digest(token),
-                project_id=project_id,
-                now=datetime.now(UTC),
-            )
-            if selected is None:
-                await self.sessions.logout(self.hasher.digest(token), datetime.now(UTC))
-                raise SessionAuthenticationRejected()
-            principal = selected
-        return LoginResult(token, csrf, replace(principal, csrf_token=csrf), expires)
+        (session, memberships), token, csrf = result
+        if command.project_id is not None and any(
+            membership.project_id == command.project_id for membership in memberships
+        ):
+            session = session.select_project(command.project_id, now)
+            await self.sessions.save(session)
+        principal = principal_for_project(
+            user_id=state.user_id,
+            user_name=state.user_name,
+            session_id=session.id,
+            memberships=memberships,
+            project_id=session.selected_project_id,
+            csrf_token=csrf,
+        )
+        return LoginResult(token, csrf, principal, session.expiry.absolute_at)
 
     async def _issue_credentials(
         self,
         sessions: SessionRepository,
         user_id: UUID,
-        user_name: str,
         credential_version: int,
         now: datetime,
-    ) -> tuple[tuple[SessionPrincipal, UUID, datetime], str, str]:
+    ) -> tuple[tuple[Session, tuple[MembershipDetails, ...]], str, str]:
         token = self.session_token_issuer.issue(
             str(user_id), now, SessionExpiry.from_login(now).absolute_at
         )
         csrf = self.tokens.generate()
         session = await sessions.create_login_session(
             user_id=user_id,
-            user_name=user_name,
             credential_version=credential_version,
             token_digest=self.hasher.digest(token),
             csrf_digest=self.hasher.digest(csrf),

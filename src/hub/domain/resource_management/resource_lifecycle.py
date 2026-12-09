@@ -6,11 +6,18 @@ from uuid import UUID
 
 from hub.domain.errors import DomainError, TransitionViolation
 from hub.domain.resource_management.lease import LeasePolicy, ResourceLease
+from hub.domain.resource_management.operation import ResourceOperation
 from hub.domain.resource_management.resource import Resource
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.revision import ResourceRevision
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+
+
+@dataclass(frozen=True, slots=True)
+class OperationFailureResolution:
+    lifecycle: "ResourceLifecycle"
+    request_deletion: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +109,33 @@ class ResourceLifecycle:
             )
         )
 
+    def request_deletion_operation(
+        self,
+        existing: ResourceOperation | None,
+        *,
+        operation_id: UUID,
+        now: datetime,
+    ) -> tuple["ResourceLifecycle", ResourceOperation, bool]:
+        """Plan the deletion transition and whether its durable work must be enqueued."""
+        deleting = self.request_deletion()
+        if existing is None:
+            operation = ResourceOperation.deletion_requested(
+                operation_id=operation_id,
+                resource_id=deleting.resource.id,
+                revision=deleting.resource.generation,
+                now=now,
+            )
+            return deleting, operation, True
+        if (
+            existing.resource_id != deleting.resource.id
+            or existing.resource_revision != deleting.resource.generation
+            or existing.action != "delete"
+        ):
+            raise DomainError("Deletion operation does not match the resource lifecycle.")
+        if existing.status in {"failed", "cancelled"}:
+            return deleting, existing.requeue(now), True
+        return deleting, existing, False
+
     def lease_expired(self, now: datetime) -> bool:
         if now.tzinfo is None:
             raise DomainError("Current time must be timezone-aware.")
@@ -121,6 +155,28 @@ class ResourceLifecycle:
         ):
             return "cancelled"
         return None
+
+    def operation_failed(
+        self, operation: ResourceOperation, *, error_code: str
+    ) -> OperationFailureResolution:
+        if (
+            operation.resource_id != self.resource.id
+            or operation.resource_revision != self.resource.generation
+        ):
+            raise TransitionViolation("Failed operation does not match the resource generation.")
+        if operation.status not in {"pending", "failed"}:
+            raise TransitionViolation("Operation failure must be retryable or terminal.")
+        if operation.action == "provision" and operation.status == "pending":
+            return OperationFailureResolution(self, request_deletion=False)
+        target = (
+            ResourceStatus.CLEANUP_FAILED if operation.action == "delete" else ResourceStatus.FAILED
+        )
+        failed = self.record_status(target)
+        failed = ResourceLifecycle(replace(failed.resource, failure_code=error_code))
+        return OperationFailureResolution(
+            failed,
+            request_deletion=operation.action == "provision",
+        )
 
     @property
     def can_reconcile(self) -> bool:
@@ -144,6 +200,33 @@ class ResourceLifecycle:
                 generation=resource.generation + 1,
             )
         )
+
+    def request_reconciliation(
+        self,
+        existing: ResourceOperation | None,
+        *,
+        operation_id: UUID,
+        now: datetime,
+    ) -> ResourceOperation | None:
+        """Return durable reconciliation work only when this lifecycle needs it."""
+        if not self.can_reconcile:
+            return None
+        if existing is None:
+            return ResourceOperation.reconciliation_requested(
+                operation_id=operation_id,
+                resource_id=self.resource.id,
+                revision=self.resource.generation,
+                now=now,
+            )
+        if (
+            existing.action != "reconcile"
+            or existing.resource_id != self.resource.id
+            or existing.resource_revision != self.resource.generation
+        ):
+            raise DomainError("Reconciliation operation does not match the resource lifecycle.")
+        if existing.status in {"succeeded", "failed"}:
+            return existing.requeue_reconciliation(now)
+        return None
 
     def record_status(
         self,

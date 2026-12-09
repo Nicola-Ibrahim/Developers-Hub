@@ -2,7 +2,7 @@
 
 [Architecture index](../README.md)
 
-SQLAlchemy's AsyncSession supplies ORM change tracking and transactional persistence. `SqlAlchemyUnitOfWork` provides the infrastructure transaction boundary and cleanup. Ordinary actions are dispatched by the Module within this boundary.
+SQLAlchemy's AsyncSession supplies ORM change tracking and transactional persistence. Dishka owns ACTION-scoped session creation and cleanup. `SqlAlchemyUnitOfWork` owns only begin, commit, and rollback. Ordinary actions are dispatched by the Module within this boundary.
 
 ## Shared session
 
@@ -29,7 +29,7 @@ flowchart TD
     class U,S transaction
 ```
 
-Resource persistence currently invokes the outbox helper internally. All participating writes use the same session and transaction.
+Resource persistence writes resource state, reservations, operations, idempotency records, and required outbox messages through the same session and transaction.
 
 ## Transaction completion
 
@@ -41,6 +41,7 @@ config:
 sequenceDiagram
     participant M as Module
     participant U as SqlAlchemyUnitOfWork
+    participant D as Dishka ACTION scope
     participant H as Handler
     participant R as Repository
     participant DB as PostgreSQL
@@ -52,19 +53,18 @@ sequenceDiagram
     R->>DB: SQL / Flush
     alt Operation succeeds
         H-->>M: Value
-        M-->>U: Materialized result
+        M-->>U: Result
         U->>DB: Commit
-        U->>U: Close session
         U-->>M: Value
         M->>M: Result.ok(value)
     else Operation raises exception
         H-->>M: Exception
         M-->>U: Callback fails
         U->>DB: Rollback
-        U->>U: Close session
         U-->>M: Re-raise failure
         M->>M: Result.fail if expected
     end
+    Note over M,DB: Dishka closes the ACTION session when its scope exits
 ```
 
 Unexpected failures propagate. SQLAlchemy failures are sanitized by the transaction manager or persistence adapters. A commit or cleanup failure is also possible; a successful commit cannot be undone by a subsequent cleanup failure.
@@ -96,7 +96,6 @@ sequenceDiagram
         H-->>M: Account
         M-->>U: Callback result
         U->>DB: Commit
-        U->>U: Close session
         U-->>M: Account
         Note over M,H: No active database transaction
         M->>H: prepare_login
@@ -119,21 +118,22 @@ sequenceDiagram
         H-->>M: LoginResult
         M-->>U: Callback result
         U->>DB: Commit
-        U->>U: Close session
         U-->>M: LoginResult
     end
     M-->>API: Result.ok(LoginResult)
 ```
 
-This is the successful login path. Each action resolves its own handler and session. The first action scope remains open during password verification, but its transaction has already completed and its session has been closed. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
+This is the successful login path. Each action resolves its own handler and session. The first ACTION scope remains open during password verification, but its transaction has completed. Dishka closes the session when the scope exits. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
 
 ## Transaction boundaries
 
 - Facades own ordinary action transaction completion; handlers do not receive a transaction manager or AsyncSession.
+- Dishka owns ACTION-scoped AsyncSession cleanup, including failures before a transaction starts. The Unit of Work never closes the session.
 - Repositories may flush but must not independently commit an action.
 - State, operations and required outbox records commit atomically.
 - Separate actions cannot be rolled back as one transaction.
+- Hub authenticates through the public Identity contract before opening its transaction. Mutating Hub actions revalidate the session and credential version after handler execution and before commit. The Identity and Hub transactions remain independent: if revocation commits after that final check, the already in-flight Hub action may still commit. New requests after revocation are rejected.
 - Worker and relay persistence uses separate short transactions. External Docker effects do not run inside a long-lived state transaction.
-- Current GitHub delivery calls can execute inside an action transaction; reducing that boundary is an architectural improvement, not implemented behavior.
+- GitHub delivery and repository-discovery flows authorize and read connector credentials in one short ACTION. The ACTION scope closes before GitHub I/O. Flows that save provider-derived state open a second ACTION and recheck authorization before persistence. Revocation after an external request has started cannot undo that provider effect; local persistence is denied if revalidation fails.
 
 Sources: [SQLAlchemy Session basics](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) · [Transaction manager](../../src/shared/db/unit_of_work.py) · [IdentityFacade](../../src/identity/infra/facade.py)

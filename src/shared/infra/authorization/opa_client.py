@@ -1,6 +1,7 @@
 """HTTP adapter for the OPA decision API."""
 
 import asyncio
+from typing import Literal, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -33,7 +34,7 @@ class OpaAuthorizationClient(AuthorizationDecisionPort):
             "input": {
                 "subject": {
                     "id": str(request.subject_id),
-                    "type": "system" if request.resource_kind == "system" else "user",
+                    "type": request.subject_type,
                     "project_role": request.role,
                 },
                 "action": request.action,
@@ -57,7 +58,15 @@ class OpaAuthorizationClient(AuthorizationDecisionPort):
             reason = result.get("reason")
             if reason is not None and (not isinstance(reason, str) or not reason):
                 raise AuthorizationUnavailable("OPA returned an invalid decision")
-            return AuthorizationDecision(result["allow"], revision, reason)
+            visibility = result.get("visibility")
+            if visibility is not None and visibility not in {"all", "assigned"}:
+                raise AuthorizationUnavailable("OPA returned an invalid decision")
+            return AuthorizationDecision(
+                result["allow"],
+                revision,
+                reason,
+                cast(Literal["all", "assigned"] | None, visibility),
+            )
         except AuthorizationUnavailable:
             raise
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError) as exc:

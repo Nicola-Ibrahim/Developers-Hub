@@ -28,6 +28,7 @@ from hub.domain.projects.project_identifier import ProjectIdentifier
 from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
+from hub.domain.resource_management.operation import ResourceOperation
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
@@ -193,10 +194,16 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
             "quota_exceeded", "Resource request exceeds configured capacity", 409
         ) from error
     accepted_lifecycle = lifecycle.accepted_at(admission.accepted_at)
+    operation = ResourceOperation.provisioning_requested(
+        operation_id=uuid4(),
+        resource_id=accepted_lifecycle.resource.id,
+        revision=accepted_lifecycle.resource.generation,
+        now=admission.accepted_at,
+    )
     return await repository.accept_database_request(
-        project_id=project_id,
         actor_id=user_id,
         lifecycle=accepted_lifecycle,
+        operation=operation,
         key=key,
         request_hash=digest,
     )

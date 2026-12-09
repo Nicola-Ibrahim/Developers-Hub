@@ -31,17 +31,16 @@ class FakeSession:
         *,
         fail_commit: BaseException | None = None,
         fail_rollback: BaseException | None = None,
-        fail_close: BaseException | None = None,
     ) -> None:
         self.events: list[str] = []
         self.fail_commit = fail_commit
         self.fail_rollback = fail_rollback
-        self.fail_close = fail_close
 
     async def __aenter__(self) -> "FakeSession":
         return self
 
     async def __aexit__(self, *args: object) -> None:
+        self.events.append("close")
         return None
 
     async def begin(self) -> None:
@@ -56,11 +55,6 @@ class FakeSession:
         self.events.append("rollback")
         if self.fail_rollback:
             raise self.fail_rollback
-
-    async def close(self) -> None:
-        self.events.append("close")
-        if self.fail_close:
-            raise self.fail_close
 
 
 def settings() -> tuple[BackendSettings, DatabaseSettings]:
@@ -80,7 +74,7 @@ def configured_app(*, engine=None, container=None):
     )
 
 
-def test_uow_commits_after_materialization_and_closes_before_return():
+def test_uow_commits_and_returns_action_value_without_owning_session_cleanup():
     session = FakeSession()
     unit = SqlAlchemyUnitOfWork(cast(AsyncSession, session))
     events = []
@@ -89,18 +83,14 @@ def test_uow_commits_after_materialization_and_closes_before_return():
         events.append("action")
         return "domain-result"
 
-    def materialize(value):
-        events.append("materialize")
-        return value.upper()
-
-    assert asyncio.run(unit.run(action, materialize)) == "DOMAIN-RESULT"
-    assert events == ["action", "materialize"]
-    assert session.events == ["begin", "commit", "close"]
+    assert asyncio.run(unit.run(action)) == "domain-result"
+    assert events == ["action"]
+    assert session.events == ["begin", "commit"]
     assert unit.committed is True
 
 
-@pytest.mark.parametrize("failure_point", ["action", "materialize", "commit"])
-def test_uow_rolls_back_and_closes_on_operation_failures(failure_point):
+@pytest.mark.parametrize("failure_point", ["action", "commit"])
+def test_uow_rolls_back_on_operation_failures(failure_point):
     session = FakeSession(
         fail_commit=RuntimeError("commit failed") if failure_point == "commit" else None
     )
@@ -111,23 +101,17 @@ def test_uow_rolls_back_and_closes_on_operation_failures(failure_point):
             raise ValueError("action failed")
         return "result"
 
-    def materialize(value):
-        if failure_point == "materialize":
-            raise ValueError("response materialization failed")
-        return value
-
     with pytest.raises(ValueError if failure_point != "commit" else RuntimeError):
-        asyncio.run(unit.run(action, materialize))
-    assert session.events[-2:] == ["rollback", "close"]
+        asyncio.run(unit.run(action))
+    assert session.events[-1:] == ["rollback"]
     assert unit.committed is False
 
 
-def test_uow_translates_sqlalchemy_failure_and_records_rollback_close_failures():
+def test_uow_translates_sqlalchemy_failure_and_records_rollback_failure():
     failure = SQLAlchemyError("database detail")
     session = FakeSession(
         fail_commit=failure,
         fail_rollback=RuntimeError("rollback detail"),
-        fail_close=RuntimeError("close detail"),
     )
     unit = SqlAlchemyUnitOfWork(cast(AsyncSession, session))
 
@@ -135,37 +119,32 @@ def test_uow_translates_sqlalchemy_failure_and_records_rollback_close_failures()
         return "result"
 
     with pytest.raises(DatabaseUnavailable) as caught:
-        asyncio.run(unit.run(action, lambda value: value))
+        asyncio.run(unit.run(action))
     assert caught.value.__cause__ is failure
     assert caught.value.__notes__ == [
-        "Database rollback failed; the original failure was preserved.",
-        "Database session cleanup failed; the original failure was preserved.",
+        "Database rollback failed; the original failure was preserved."
     ]
     assert not hasattr(failure, "__notes__")
     assert "database detail" not in str(caught.value)
-    assert session.events == ["begin", "commit", "rollback", "close"]
+    assert session.events == ["begin", "commit", "rollback"]
 
 
-def test_uow_preserves_primary_application_error_when_rollback_and_close_fail():
-    session = FakeSession(
-        fail_rollback=RuntimeError("rollback detail"),
-        fail_close=RuntimeError("close detail"),
-    )
+def test_uow_preserves_primary_application_error_when_rollback_fails():
+    session = FakeSession(fail_rollback=RuntimeError("rollback detail"))
     unit = SqlAlchemyUnitOfWork(cast(AsyncSession, session))
 
     async def action():
         raise ValueError("application failure")
 
     with pytest.raises(ValueError, match="application failure") as caught:
-        asyncio.run(unit.run(action, lambda value: value))
+        asyncio.run(unit.run(action))
     assert caught.value.__notes__ == [
-        "Database rollback failed; the original failure was preserved.",
-        "Database session cleanup failed; the original failure was preserved.",
+        "Database rollback failed; the original failure was preserved."
     ]
-    assert session.events == ["begin", "rollback", "close"]
+    assert session.events == ["begin", "rollback"]
 
 
-def test_uow_rolls_back_and_closes_on_cancellation():
+def test_uow_rolls_back_on_cancellation():
     session = FakeSession()
     unit = SqlAlchemyUnitOfWork(cast(AsyncSession, session))
 
@@ -173,21 +152,20 @@ def test_uow_rolls_back_and_closes_on_cancellation():
         raise asyncio.CancelledError()
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(unit.run(action, lambda value: value))
-    assert session.events == ["begin", "rollback", "close"]
+        asyncio.run(unit.run(action))
+    assert session.events == ["begin", "rollback"]
     assert unit.committed is False
 
 
-def test_uow_does_not_rollback_or_reset_commit_when_close_fails_after_commit():
-    session = FakeSession(fail_close=RuntimeError("close failed"))
+def test_uow_does_not_own_session_cleanup_after_commit():
+    session = FakeSession()
     unit = SqlAlchemyUnitOfWork(cast(AsyncSession, session))
 
     async def action():
         return "committed result"
 
-    with pytest.raises(RuntimeError, match="close failed"):
-        asyncio.run(unit.run(action, lambda value: value))
-    assert session.events == ["begin", "commit", "close"]
+    assert asyncio.run(unit.run(action)) == "committed result"
+    assert session.events == ["begin", "commit"]
     assert unit.committed is True
 
 
@@ -202,7 +180,7 @@ def test_uow_is_single_use_after_success_and_rejects_concurrent_reuse():
         calls.append(first_path)
         return "first result"
 
-    asyncio.run(unit.run(action, lambda value: value))
+    asyncio.run(unit.run(action))
     before = list(session.events)
 
     async def second_run():
@@ -211,7 +189,7 @@ def test_uow_is_single_use_after_success_and_rejects_concurrent_reuse():
             return "second result"
 
         with pytest.raises(RuntimeError):
-            await unit.run(second_action, lambda value: value)
+            await unit.run(second_action)
 
     asyncio.run(second_run())
     assert calls == [first_path]
@@ -233,7 +211,7 @@ def test_uow_rejects_concurrent_reuse_while_first_operation_is_active():
             await release.wait()
             return "first result"
 
-        first = asyncio.create_task(unit.run(first_action, lambda value: value))
+        first = asyncio.create_task(unit.run(first_action))
         await entered.wait()
 
         async def second_action():
@@ -241,12 +219,12 @@ def test_uow_rejects_concurrent_reuse_while_first_operation_is_active():
             return "second result"
 
         with pytest.raises(RuntimeError, match="one operation"):
-            await unit.run(second_action, lambda value: value)
+            await unit.run(second_action)
         assert calls == ["first"]
         assert session.events == ["begin"]
         release.set()
         assert await first == "first result"
-        assert session.events == ["begin", "commit", "close"]
+        assert session.events == ["begin", "commit"]
 
     asyncio.run(run_both())
 
@@ -260,10 +238,11 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
 
     class SessionOverride(Provider):
         @provide(scope=Scope.ACTION, provides=AsyncSession, override=True)
-        def session(self) -> AsyncSession:
+        async def session(self):
             result = FakeSession()
             sessions.append(result)
-            return cast(AsyncSession, result)
+            async with result:
+                yield cast(AsyncSession, result)
 
     container = make_api_container(*settings(), engine=engine, overrides=(SessionOverride(),))
 
@@ -276,8 +255,9 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
                 repository = await action.get(SessionRepository)
                 assert isinstance(repository, SQLAlchemySessionRepository)
                 assert repository._session is unit.session
-                await unit.session.close()
-                return unit.session
+                session = unit.session
+            assert sessions[-1].events == ["close"]
+            return session
 
     async def run():
         if scope_kind == "same":

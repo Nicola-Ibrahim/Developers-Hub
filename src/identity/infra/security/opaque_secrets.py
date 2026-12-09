@@ -23,6 +23,9 @@ class PepperedTokenHasher(TokenHasher):
     def digest(self, token: str) -> str:
         return token_digest(token, self._pepper)
 
+    def matches(self, token: str, expected_digest: str) -> bool:
+        return hmac.compare_digest(self.digest(token), expected_digest)
+
 
 class SecureTokenGenerator(TokenGenerator):
     def generate(self) -> str:

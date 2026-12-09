@@ -94,14 +94,13 @@ def allow_guard():
     return guard
 
 
-def test_tick_sweeps_and_provisions_only_after_claim_and_fence():
+def test_tick_claims_and_provisions_only_after_fence():
     claimed = job()
     queue = Queue(claimed)
     provider = Provider()
 
     assert asyncio.run(ResourceWorkerHandler(queue, provider, allow_guard()).tick())
     assert [call[0] for call in queue.calls] == [
-        "sweep",
         "claim",
         "should_execute",
         "ready",
@@ -118,7 +117,7 @@ def test_process_claims_only_the_requested_operation():
     assert asyncio.run(
         ResourceWorkerHandler(queue, provider, allow_guard()).process(claimed.operation_id)
     )
-    assert queue.calls[1] == ("claim", claimed.operation_id)
+    assert queue.calls[0] == ("claim", claimed.operation_id)
 
 
 def test_reconcile_is_observational_and_delete_records_provider_observation():
@@ -163,9 +162,9 @@ def test_busy_guard_and_provider_errors_are_persisted_without_leaking_details():
     assert queue.calls[-1][2].code == "sanitized"
 
 
-def test_empty_queue_still_sweeps_and_does_not_start_provider():
+def test_empty_queue_does_not_start_provider():
     queue = Queue(None)
     provider = Provider()
     assert not asyncio.run(ResourceWorkerHandler(queue, provider, allow_guard()).tick())
-    assert [call[0] for call in queue.calls] == ["sweep", "claim"]
+    assert [call[0] for call in queue.calls] == ["claim"]
     assert provider.calls == []
