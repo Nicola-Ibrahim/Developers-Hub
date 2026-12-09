@@ -14,10 +14,31 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 	allowed := true in results
 }
 
-reason := "not_found" if {
-	data.devops.resources.target_not_found or
-	data.devops.integrations.target_not_found or
+default reason := null
+
+reason := "not_found" if has_target_not_found
+
+reason := "ownership" if {
+	not has_target_not_found
+	has_ownership_denial
+}
+
+default has_target_not_found := false
+
+has_target_not_found if {
+	data.devops.resources.target_not_found
+}
+
+has_target_not_found if {
+	data.devops.integrations.target_not_found
+}
+
+has_target_not_found if {
 	data.devops.delivery.target_not_found
-} else := "ownership" if {
+}
+
+default has_ownership_denial := false
+
+has_ownership_denial if {
 	data.devops.resources.ownership_denied
-} else := null
+}

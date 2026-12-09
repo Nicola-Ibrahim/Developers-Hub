@@ -40,6 +40,19 @@ test_owner_denial_reason if {
 	result.reason == "ownership"
 }
 
+test_not_found_reason_precedes_ownership_reason if {
+	request := {
+		"subject": {"id": "u1", "type": "user", "project_role": "developer"},
+		"action": "resources.lease.renew",
+		"requested_project_id": "p1",
+		"resource": {"kind": "resources", "project_id": "p1", "owner_id": "u2", "exists": false},
+	}
+	result := decision with input as request
+		with data.devops.resources.target_not_found as true
+		with data.devops.resources.ownership_denied as true
+	result.reason == "not_found"
+}
+
 test_malformed_package_decision_is_undefined if {
 	not decision with data.devops.identity.allow as null
 }

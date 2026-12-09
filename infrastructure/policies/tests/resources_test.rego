@@ -1,6 +1,6 @@
 package devops.resources
 
-test_default_deny if { allow == false }
+test_default_deny if allow == false
 
 test_project_member_can_read_resource if {
 	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "resources.get", "requested_project_id": "p1", "resource": {"kind": "resources", "project_id": "p1", "exists": true}}
@@ -34,5 +34,20 @@ test_foreign_target_remains_hidden_from_admin if {
 
 test_existing_target_without_owner_fact_is_denied if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "resources.lease.renew", "requested_project_id": "p1", "resource": {"kind": "resources", "project_id": "p1", "exists": true}}
+	result == false
+}
+
+test_target_without_existence_fact_is_denied if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "resources.get", "requested_project_id": "p1", "resource": {"kind": "resources", "project_id": "p1"}}
+	result == false
+}
+
+test_target_with_false_existence_fact_is_denied if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "resources.operations.get", "requested_project_id": "p1", "resource": {"kind": "resources", "project_id": "p1", "exists": false}}
+	result == false
+}
+
+test_missing_project_role_denied_even_with_target_facts if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user"}, "action": "resources.get", "requested_project_id": "p1", "resource": {"kind": "resources", "project_id": "p1", "exists": true}}
 	result == false
 }

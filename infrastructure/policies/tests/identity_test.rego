@@ -37,9 +37,13 @@ test_missing_subject_denied if {
 }
 
 test_select_current_membership_allowed if {
-	allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"}}
+	allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"}}
 }
 
 test_select_other_membership_denied if {
-	not allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-b"}}
+	not allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-b"}}
+}
+
+test_select_project_without_membership_role_denied if {
+	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"}}
 }

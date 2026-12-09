@@ -31,3 +31,18 @@ test_only_project_admin_can_list_repository_members if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "integrations.repository_access.list", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
 	result == false
 }
+
+test_admin_cannot_disconnect_missing_repository if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.disconnect", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1", "exists": false}}
+	result == false
+}
+
+test_admin_cannot_list_available_repositories_without_connector_fact if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.available.list", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
+	result == false
+}
+
+test_repository_read_denied_without_requested_project_fact if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.get", "resource": {"kind": "integrations", "project_id": "p1", "exists": true}}
+	result == false
+}

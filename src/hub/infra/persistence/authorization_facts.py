@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import replace
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.authorization import authorization_facts
@@ -12,6 +13,7 @@ from hub.infra.persistence.authorization import (
     target_project_id,
     trusted_ownership_facts,
 )
+from hub.infra.persistence.models.integrations import ConnectorRow
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
 from shared.authorization.models import AuthorizationRequest
 
@@ -49,6 +51,18 @@ class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
         facts = replace(facts, requested_project_id=requested_project)
         if actual_project is not None:
             facts = await trusted_ownership_facts(self._session, operation, actual_project, facts)
+
+        connector_id = getattr(operation, "connector_id", None)
+        if isinstance(connector_id, UUID) and actual_project is not None:
+            connector = await self._session.scalar(
+                select(ConnectorRow.id)
+                .where(
+                    ConnectorRow.id == connector_id,
+                    ConnectorRow.project_id == actual_project,
+                )
+                .with_for_update(read=True)
+            )
+            facts = replace(facts, target_exists=connector is not None)
 
         repository_id = getattr(operation, "repository_id", None)
         if isinstance(repository_id, UUID) and actual_project is not None:

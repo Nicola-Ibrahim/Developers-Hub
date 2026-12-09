@@ -259,6 +259,7 @@ class IdentityFacade(IdentityFacadeContract):
                 role=role,
                 owner_id=principal.user_id,
                 target_exists=True,
+                requested_project_id=project_id,
             ),
             AuthorizationDenied(),
         )
