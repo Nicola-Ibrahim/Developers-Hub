@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from api.app import create_app
+from api.composition import make_api_container
 from api.core.errors import APIError
-from backend import make_api_container
 from backend_settings import BackendSettings
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.projects.create_project.command import (
     CreateProjectCommand,
 )
@@ -35,7 +35,7 @@ from hub.infra.persistence.repositories.project_access import (
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.api_tokens.revoke_api_token.handler import RevokeApiTokenHandler
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.infra.persistence.models.api_token import ApiAccessTokenRow
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import InternalUserRow
@@ -106,7 +106,7 @@ async def issue_with_container(
     container = make_api_container(*config, engine=database)
     try:
         async with container() as scope:
-            module = await scope.get(IdentityModule)
+            module = await scope.get(IdentityFacade)
             credentials = await scope.get(RequestCredentials)
             token, secret = await dispatch_browser(
                 module.execute,
@@ -129,7 +129,7 @@ async def create_project_with_container(database: AsyncEngine, config, project):
     container = make_api_container(*config, engine=database)
     try:
         async with container() as scope:
-            module = await scope.get(PlatformModule)
+            module = await scope.get(HubFacade)
             result = await module.execute(
                 CreateProjectCommand(
                     name=project,

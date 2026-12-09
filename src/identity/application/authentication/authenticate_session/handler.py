@@ -6,7 +6,7 @@ from identity.application.interfaces.security import TokenHasher
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
 async def authenticate_session(
@@ -25,7 +25,8 @@ async def authenticate_session(
     return result[0]
 
 
-class AuthenticateSessionHandler(QueryHandler[AuthenticateSessionQuery]):
+@query_handler(AuthenticateSessionQuery)
+class AuthenticateSessionHandler:
     def __init__(
         self,
         repository: SessionRepository,

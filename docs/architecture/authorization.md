@@ -12,8 +12,8 @@ config:
   theme: dark
 ---
 flowchart TD
-    API["FastAPI Endpoint"] --> M["PlatformModule — PEP"]
-    M --> A["RequestAuthenticator"] --> I["IdentityModule"]
+    API["FastAPI Endpoint"] --> M["HubFacade — PEP"]
+    M --> A["RequestAuthenticator"] --> I["IdentityFacade"]
     I -->|Verify credentials| DB[("PostgreSQL")]
     I -.->|Trusted identity via authenticator| M
     subgraph Action["Hub ACTION transaction"]
@@ -56,9 +56,9 @@ config:
 ---
 sequenceDiagram
     participant API as FastAPI
-    participant M as PlatformModule
+    participant M as HubFacade
     participant A as RequestAuthenticator
-    participant I as IdentityModule
+    participant I as IdentityFacade
     participant U as UnitOfWork
     participant DB as PostgreSQL
     participant O as OPA
@@ -130,4 +130,4 @@ Project administrators can manage connected repositories for their project. Deve
 
 The current code uses several expected authorization error types, including `CatalogForbidden` and `PlatformRequestError`. Consolidating these into a consistent, transport-independent error hierarchy is a design goal. OPA unavailability must fail closed.
 
-Sources: [PlatformModule](../../src/hub/infra/module.py) · [Identity request authenticator](../../src/identity/infra/request_authenticator.py) · [Policy files](../../infrastructure/policies/) · [OPA documentation](https://www.openpolicyagent.org/docs/)
+Sources: [HubFacade](../../src/hub/infra/facade.py) · [Identity request authenticator](../../src/identity/infra/request_authenticator.py) · [Policy files](../../infrastructure/policies/) · [OPA documentation](https://www.openpolicyagent.org/docs/)

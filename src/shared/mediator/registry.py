@@ -1,6 +1,7 @@
 """Immutable command and query handler mappings built by the inspector."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
@@ -8,8 +9,12 @@ from shared.mediator.errors import RegistrationError
 from shared.mediator.messages import Command, Query
 
 
+@dataclass(frozen=True, slots=True, init=False)
 class HandlerRegistry:
     """Map each command and query type to exactly one handler type."""
+
+    commands: Mapping[type[Command[Any]], type[Any]]
+    queries: Mapping[type[Query[Any]], type[Any]]
 
     def __init__(
         self,
@@ -17,13 +22,13 @@ class HandlerRegistry:
         commands: Iterable[tuple[type[Command[Any]], type[Any]]],
         queries: Iterable[tuple[type[Query[Any]], type[Any]]],
     ) -> None:
-        self.commands = MappingProxyType(self._build(commands, Command))
-        self.queries = MappingProxyType(self._build(queries, Query))
+        object.__setattr__(self, "commands", MappingProxyType(self._build(commands, Command)))
+        object.__setattr__(self, "queries", MappingProxyType(self._build(queries, Query)))
 
-    def require_commands_and_queries(
-        self, commands_and_queries: Iterable[type[Command[Any]] | type[Query[Any]]]
+    def require_messages_registered(
+        self, messages: Iterable[type[Command[Any]] | type[Query[Any]]]
     ) -> None:
-        for command_or_query in commands_and_queries:
+        for command_or_query in messages:
             registered = self.commands if issubclass(command_or_query, Command) else self.queries
             if command_or_query not in registered:
                 raise RegistrationError(

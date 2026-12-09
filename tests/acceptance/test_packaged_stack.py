@@ -244,8 +244,8 @@ def test_packaged_stack():
 import asyncio, json
 from datetime import UTC, datetime
 from pathlib import Path
-from backend import make_api_container
-from hub.application.interfaces.module import PlatformModule
+from api.composition import make_api_container
+from hub.application.interfaces.facade import HubFacade
 from hub.application.projects.bootstrap_project_admin.command import (
     BootstrapProjectAdminCommand,
 )
@@ -262,7 +262,7 @@ async def seed():
     container = make_api_container(BackendSettings(), DatabaseSettings())
     try:
         async with container() as request_scope:
-            module = await request_scope.get(PlatformModule)
+            module = await request_scope.get(HubFacade)
             result = await module.execute(
                 CreateProjectCommand(
                     name="demo", owning_team="platform",

@@ -1,6 +1,6 @@
 """Register command and query handlers with Dishka."""
 
-from dishka import Provider, Scope
+from dishka import Provider
 
 from shared.mediator import HandlerRegistry
 
@@ -8,8 +8,6 @@ from shared.mediator import HandlerRegistry
 def register_handlers(
     provider: Provider,
     registry: HandlerRegistry,
-    *,
-    scope: Scope,
 ) -> None:
     handlers = dict.fromkeys(
         handler
@@ -19,4 +17,4 @@ def register_handlers(
         )
     )
     for handler in handlers:
-        provider.provide(handler, provides=handler, scope=scope)
+        provider.provide(handler, provides=handler)

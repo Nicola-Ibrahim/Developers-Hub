@@ -1,12 +1,12 @@
-"""Dependency registrations owned by the Hub Platform bounded context."""
+"""Hub bounded-context Dishka module."""
 
 from uuid import UUID
 
-from dishka import Provider, Scope, provide
+from dishka import AsyncContainer, Provider, Scope, provide
 
 from backend_settings import BackendSettings
+from hub.application.interfaces.facade import HubFacade as HubFacadeContract
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from hub.application.interfaces.module import PlatformModule as PlatformModuleContract
 from hub.application.interfaces.operation_progress import OperationProgressReader
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
@@ -17,9 +17,8 @@ from hub.application.interfaces.resources import (
 from hub.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
 from hub.domain.projects.project_directory import ProjectDirectory
 from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
+from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
-from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
-from hub.infra.module import PlatformModule
 from hub.infra.operation_progress import CurrentOperationProgressReader
 from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
@@ -27,13 +26,17 @@ from hub.infra.persistence.repositories.projects import SQLAlchemyProjectReposit
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
+from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.infra.dispatch import register_handlers
+from shared.mediator import HandlerRegistry
 
 
-class PlatformProvider(Provider):
-    """Register API handlers, provider clients, and scoped repositories."""
+class HubModule(Provider):
+    """Register Hub handlers, provider clients, and scoped repositories."""
 
-    platform = provide(PlatformModule, provides=PlatformModuleContract, scope=Scope.REQUEST)
+    @provide(scope=Scope.REQUEST, provides=HubFacadeContract)
+    def facade(self, container: AsyncContainer, authorizer: AuthorizationDecisionPort) -> HubFacade:
+        return HubFacade(container, authorizer, self._registry)
 
     operation_progress_reader = provide(
         CurrentOperationProgressReader,
@@ -41,9 +44,10 @@ class PlatformProvider(Provider):
         scope=Scope.REQUEST,
     )
 
-    def __init__(self) -> None:
-        super().__init__()
-        register_handlers(self, PLATFORM_HANDLER_REGISTRY, scope=Scope.ACTION)
+    def __init__(self, registry: HandlerRegistry) -> None:
+        super().__init__(scope=Scope.ACTION)
+        self._registry = registry
+        register_handlers(self, registry)
 
     @provide(scope=Scope.APP)
     def installation_id(self, settings: BackendSettings) -> UUID | None:

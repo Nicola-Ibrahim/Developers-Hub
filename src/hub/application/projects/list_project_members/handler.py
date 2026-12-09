@@ -3,10 +3,11 @@ from hub.application.projects.list_project_members.query import (
     ListProjectMembersQuery,
     ProjectMemberDetails,
 )
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListProjectMembersHandler(QueryHandler[ListProjectMembersQuery]):
+@query_handler(ListProjectMembersQuery)
+class ListProjectMembersHandler:
     def __init__(self, repository: ProjectMembershipRepository) -> None:
         self.repository = repository
 

@@ -11,12 +11,17 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from taskiq_redis import ListRedisScheduleSource, RedisStreamBroker
 
-from shared.backend.runtime import WorkerBackendRuntime, WorkerBackendSettings
 from shared.db.settings import DatabaseSettings
 from shared.outbox import OutboxRelay
 from shared.taskiq.broker import broker
 from shared.taskiq.publisher import TaskiqOutboxPublisher
 from taskiq_scheduler import scheduler
+from worker.composition import (
+    WorkerBackendSettings,
+    close_worker,
+    make_worker_container,
+    start_worker,
+)
 
 BACKEND = Path(__file__).parents[2]
 SRC = BACKEND / "src"
@@ -101,7 +106,8 @@ forbidden = [
     if name == 'api' or name.startswith('api.')
     or name == 'dishka.integrations.fastapi'
     or name.startswith('dishka.integrations.fastapi.')
-    or name in {'backend_composition', 'hub.infra.providers', 'identity.infra.providers'}
+    or name
+    in {'api.composition', 'backend', 'backend_composition', 'hub.module', 'identity.module'}
 ]
 assert not forbidden, f'API composition modules loaded in worker: {forbidden}'
 """
@@ -136,18 +142,18 @@ assert not forbidden, f'Taskiq modules loaded in API process: {forbidden}'
     _run_isolated_script(script, DATABASE_URL)
 
 
-def test_worker_runtime_starts_closes_and_can_restart_without_external_connections() -> None:
+def test_worker_composition_starts_closes_and_can_restart_without_external_connections() -> None:
     async def cycle() -> None:
-        runtime = WorkerBackendRuntime(
+        container = make_worker_container(
             WorkerBackendSettings(),
             database_settings=DatabaseSettings(database_url=DATABASE_URL),
         )
-        await runtime.start()
-        assert isinstance(await runtime.container.get(AsyncEngine), AsyncEngine)
+        await start_worker(container)
+        assert isinstance(await container.get(AsyncEngine), AsyncEngine)
         # Resolving the relay validates worker-specific Dishka bindings without
         # opening a database connection or connecting to Redis.
-        assert isinstance(await runtime.container.get(OutboxRelay), OutboxRelay)
-        await runtime.close()
+        assert isinstance(await container.get(OutboxRelay), OutboxRelay)
+        await close_worker(container)
 
     asyncio.run(cycle())
     # A fresh worker process gets a fresh container and engine after restart.

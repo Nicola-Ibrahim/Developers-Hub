@@ -10,7 +10,7 @@ from api.core.dependencies import Credentials, ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.projects.memberships import router as memberships_router
 from api.platform.projects.schemas import ProjectUpdateBody, ProjectView
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.projects.get_project.query import GetProjectQuery
 from hub.application.projects.list_projects.query import ListProjectsQuery
 from hub.application.projects.update_project.command import UpdateProjectCommand
@@ -29,7 +29,7 @@ async def update_project(
     project_id: UUID,
     body: ProjectUpdateBody,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> ProjectView:
     command = UpdateProjectCommand(project_id=project_id, name=body.name)
     result = await module.execute(command)
@@ -48,7 +48,7 @@ async def update_project(
 async def project(
     project_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> ProjectView:
     query = GetProjectQuery(project_id=project_id)
     result = await module.query(query)
@@ -66,7 +66,7 @@ async def project(
 @inject
 async def projects(
     _credentials: Credentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[ProjectView]:
     query = ListProjectsQuery()
     result = await module.query(query)

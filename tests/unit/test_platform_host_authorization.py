@@ -4,11 +4,12 @@ import asyncio
 from uuid import uuid4
 
 from dishka import Scope
+from handler_registries import HUB_HANDLERS
 
 from hub.application.resource_management.get_resource.handler import ReadResourceHandler
 from hub.application.resource_management.get_resource.query import GetResourceQuery
 from hub.application.shared.errors import CatalogForbidden
-from hub.infra.module import PlatformModule
+from hub.infra.facade import HubFacade
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import RequestAuthenticator
 from shared.authorization.models import AuthorizationDecision, TrustedIdentity
@@ -83,10 +84,10 @@ def test_opa_denial_prevents_handler_dispatch(monkeypatch) -> None:
     async def ownership(_session, _message, _project_id, facts):
         return facts
 
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", roles)
-    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
+    monkeypatch.setattr("hub.infra.facade.project_roles_for_operation", roles)
+    monkeypatch.setattr("hub.infra.facade.trusted_ownership_facts", ownership)
     authorizer = Authorizer(False)
-    module = PlatformModule(Container(), authorizer)
+    module = HubFacade(Container(), authorizer, HUB_HANDLERS)
     result = asyncio.run(module.query(GetResourceQuery(resource_id=uuid4())))
 
     assert result.is_fail and isinstance(result.failure.error, CatalogForbidden)
@@ -145,11 +146,13 @@ def test_opa_receives_facts_from_credentials_and_locked_membership(monkeypatch) 
 
         return replace(facts, owner_id=user_id, target_exists=True)
 
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", roles)
-    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
+    monkeypatch.setattr("hub.infra.facade.project_roles_for_operation", roles)
+    monkeypatch.setattr("hub.infra.facade.trusted_ownership_facts", ownership)
     authorizer = Authorizer(True)
     result = asyncio.run(
-        PlatformModule(Container(), authorizer).query(GetResourceQuery(resource_id=resource_id))
+        HubFacade(Container(), authorizer, HUB_HANDLERS).query(
+            GetResourceQuery(resource_id=resource_id)
+        )
     )
 
     assert result.is_ok

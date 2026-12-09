@@ -10,10 +10,11 @@ from hub.application.shared.errors import PlatformRequestError
 from hub.domain.integrations.connected_repository import ConnectedRepository
 from hub.domain.integrations.provider import Provider
 from hub.domain.integrations.repository_slug import RepositorySlug
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class ConnectRepositoryHandler(CommandHandler[ConnectRepositoryCommand]):
+@command_handler(ConnectRepositoryCommand)
+class ConnectRepositoryHandler:
     def __init__(self, repository: IntegrationRepository, github: GitHubProvider) -> None:
         self.repository, self.github = repository, github
 

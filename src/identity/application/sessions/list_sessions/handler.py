@@ -3,10 +3,11 @@ from datetime import UTC, datetime
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.list_sessions.result import SessionDetails
 from identity.domain.interfaces.session_repository import SessionRepository
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListSessionsHandler(QueryHandler[ListSessionsQuery]):
+@query_handler(ListSessionsQuery)
+class ListSessionsHandler:
     def __init__(self, repository: SessionRepository) -> None:
         self.repository = repository
 

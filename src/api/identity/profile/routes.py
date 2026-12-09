@@ -25,7 +25,7 @@ from api.identity.profile.schemas import (
     SecurityActivityResponse,
     UpdateProfileRequest,
 )
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
@@ -43,7 +43,7 @@ router = APIRouter()
 async def get_profile(
     actor: IdentityPrincipal,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> ProfileResponse:
     response.headers["Cache-Control"] = "no-store"
     query = ProfileQuery(actor_id=actor.user_id)
@@ -69,7 +69,7 @@ async def patch_profile(
     actor: IdentityPrincipal,
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> ProfileResponse:
     command = UpdateProfileCommand(
         actor_id=actor.user_id,
@@ -96,7 +96,7 @@ async def patch_profile(
 async def security_history(
     actor: IdentityPrincipal,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
     action: Annotated[str | None, Query(min_length=1, max_length=100)] = None,

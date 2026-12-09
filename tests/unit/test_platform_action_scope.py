@@ -9,9 +9,9 @@ from uuid import uuid4
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend import make_api_container
+from api.composition import make_api_container
 from backend_settings import BackendSettings
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resource_management.get_resource.query import GetResourceQuery
 from hub.application.resource_management.read_models import ResourceDetails
@@ -168,7 +168,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
         return {trusted_project: "developer"}
 
     monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation",
+        "hub.infra.facade.project_roles_for_operation",
         project_roles,
     )
 
@@ -177,7 +177,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
 
         return replace(facts, owner_id=_TEST_ACTOR, target_exists=True)
 
-    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
+    monkeypatch.setattr("hub.infra.facade.trusted_ownership_facts", ownership)
     sessions = _SessionFactory()
     reads = _ResourceReadTracker()
     container = _container(sessions, reads)
@@ -185,7 +185,7 @@ def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch
     async def exercise() -> ResourceDetails:
         try:
             async with container() as request_container:
-                host = await request_container.get(PlatformModule)
+                host = await request_container.get(HubFacade)
                 result = await host.query(
                     GetResourceQuery(project_id=trusted_project, resource_id=uuid4())
                 )
@@ -214,7 +214,7 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
         return {trusted_project: "developer"}
 
     monkeypatch.setattr(
-        "hub.infra.module.project_roles_for_operation",
+        "hub.infra.facade.project_roles_for_operation",
         project_roles,
     )
 
@@ -223,7 +223,7 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
 
         return replace(facts, owner_id=_TEST_ACTOR, target_exists=True)
 
-    monkeypatch.setattr("hub.infra.module.trusted_ownership_facts", ownership)
+    monkeypatch.setattr("hub.infra.facade.trusted_ownership_facts", ownership)
     sessions = _SessionFactory()
     reads = _ResourceReadTracker()
     container = _container(sessions, reads)
@@ -231,7 +231,7 @@ def test_platform_dispatch_creates_a_fresh_action_unit_for_each_call(monkeypatch
     async def exercise() -> tuple[ResourceDetails, ResourceDetails]:
         try:
             async with container() as request_container:
-                host = await request_container.get(PlatformModule)
+                host = await request_container.get(HubFacade)
                 first = await host.query(
                     GetResourceQuery(project_id=trusted_project, resource_id=uuid4())
                 )

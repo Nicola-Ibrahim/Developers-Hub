@@ -4,10 +4,11 @@ from hub.application.resource_management.get_operation.query import (
 )
 from hub.application.resource_management.read_models import OperationDetails
 from hub.application.shared.errors import resource_not_found
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ReadOperationHandler(QueryHandler[GetOperationQuery]):
+@query_handler(GetOperationQuery)
+class ReadOperationHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

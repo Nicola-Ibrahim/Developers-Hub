@@ -7,10 +7,11 @@ from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.policies.account_deactivation import AccountDeactivationPolicy
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class SetUserStatusHandler(CommandHandler[SetUserStatusCommand]):
+@command_handler(SetUserStatusCommand)
+class SetUserStatusHandler:
     def __init__(
         self,
         users: UserRepository,

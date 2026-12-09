@@ -2,10 +2,11 @@ from hub.application.delivery.get_deployment.query import GetDeploymentQuery
 from hub.application.delivery.provider import connector_for, deployment
 from hub.application.interfaces.delivery import DeploymentDetails
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class GetDeploymentHandler(QueryHandler[GetDeploymentQuery]):
+@query_handler(GetDeploymentQuery)
+class GetDeploymentHandler:
     def __init__(
         self,
         integrations: IntegrationRepository,

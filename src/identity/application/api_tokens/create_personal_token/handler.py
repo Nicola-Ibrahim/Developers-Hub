@@ -10,10 +10,11 @@ from identity.domain.records import ApiTokenAuditEvent, PersonalApiToken
 from identity.domain.value_objects.personal_token_name import PersonalTokenName
 from identity.domain.value_objects.token_lifetime import TokenLifetime
 from identity.domain.value_objects.token_scopes import TokenScopes
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class CreatePersonalTokenHandler(CommandHandler[CreatePersonalTokenCommand]):
+@command_handler(CreatePersonalTokenCommand)
+class CreatePersonalTokenHandler:
     def __init__(
         self,
         tokens: ApiTokenRepository,

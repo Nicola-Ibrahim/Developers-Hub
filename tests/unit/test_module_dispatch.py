@@ -72,8 +72,8 @@ def test_registry_also_supplies_dishka_handler_bindings() -> None:
         commands=[(ChangeNameCommand, ChangeNameHandler)],
         queries=[(ReadNameQuery, ReadNameHandler)],
     )
-    provider = Provider()
-    register_handlers(provider, registry, scope=Scope.APP)
+    provider = Provider(scope=Scope.APP)
+    register_handlers(provider, registry)
 
     async def run() -> None:
         container = make_async_container(provider)

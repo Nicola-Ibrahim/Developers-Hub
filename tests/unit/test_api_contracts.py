@@ -13,7 +13,7 @@ from api.app import create_app
 from api.platform.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.resource_management.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
@@ -25,7 +25,7 @@ from identity.application.api_tokens.authenticate_api_token.handler import (
     AuthenticateApiTokenHandler,
 )
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.infra.security.opaque_secrets import token_digest
@@ -344,7 +344,7 @@ def test_http_transport_works_with_fake_application_ports():
                 )
             )
 
-    class FakePlatformModule:
+    class FakeHubFacade:
         async def query(self, query):
             assert isinstance(query, ListCatalogQuery)
             return Result.ok(
@@ -357,12 +357,12 @@ def test_http_transport_works_with_fake_application_ports():
             return RequestCredentials()
 
         @provide(scope=Scope.REQUEST)
-        def authenticate(self) -> IdentityModule:
+        def authenticate(self) -> IdentityFacade:
             return FakeIdentityQuery()
 
         @provide(scope=Scope.REQUEST)
-        def platform(self) -> PlatformModule:
-            return FakePlatformModule()
+        def platform(self) -> HubFacade:
+            return FakeHubFacade()
 
         @provide(scope=Scope.APP)
         def readiness(self) -> ReadinessProbe:

@@ -2,10 +2,11 @@ from hub.application.interfaces.projects import ProjectRepository
 from hub.application.projects.get_project.query import GetProjectQuery
 from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import resource_not_found
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ReadProjectHandler(QueryHandler[GetProjectQuery]):
+@query_handler(GetProjectQuery)
+class ReadProjectHandler:
     def __init__(self, repository: ProjectRepository) -> None:
         self.repository = repository
 

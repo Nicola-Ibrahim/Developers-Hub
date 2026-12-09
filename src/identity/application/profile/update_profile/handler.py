@@ -5,10 +5,11 @@ from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import AccountProfile
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.display_name import DisplayName
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class UpdateProfileHandler(CommandHandler[UpdateProfileCommand]):
+@command_handler(UpdateProfileCommand)
+class UpdateProfileHandler:
     def __init__(self, users: UserRepository) -> None:
         self.users = users
 

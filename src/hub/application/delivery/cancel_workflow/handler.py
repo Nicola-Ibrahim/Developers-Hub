@@ -2,10 +2,11 @@ from hub.application.delivery.cancel_workflow.command import CancelWorkflowComma
 from hub.application.delivery.cancel_workflow.result import WorkflowRunCancelled
 from hub.application.delivery.provider import connector_for
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class CancelWorkflowHandler(CommandHandler[CancelWorkflowCommand]):
+@command_handler(CancelWorkflowCommand)
+class CancelWorkflowHandler:
     def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
         self.integrations, self.github = integrations, github
 

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Response
 from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.projects.schemas import MembershipBody, ProjectMemberView
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.projects.list_project_members.query import ListProjectMembersQuery
 from hub.application.projects.manage_project_membership.command import (
     ManageProjectMembershipCommand,
@@ -29,7 +29,7 @@ async def list_project_members(
     project_id: UUID,
     _credentials: ProjectCredentials,
     response: Response,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[ProjectMemberView]:
     response.headers["Cache-Control"] = "no-store"
     query = ListProjectMembersQuery(project_id=project_id)
@@ -53,7 +53,7 @@ async def set_project_member(
     user_id: UUID,
     body: MembershipBody,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = ManageProjectMembershipCommand(
         project_id=project_id,
@@ -77,7 +77,7 @@ async def remove_project_member(
     project_id: UUID,
     user_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = ManageProjectMembershipCommand(
         project_id=project_id,

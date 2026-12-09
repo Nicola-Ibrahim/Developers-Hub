@@ -13,8 +13,8 @@ config:
 ---
 sequenceDiagram
     participant API as FastAPI
-    participant M as PlatformModule
-    participant I as IdentityModule
+    participant M as HubFacade
+    participant I as IdentityFacade
     participant U as UnitOfWork
     participant O as OPA
     participant D as Mediator
@@ -65,8 +65,8 @@ config:
 ---
 sequenceDiagram
     participant API as FastAPI
-    participant M as PlatformModule
-    participant I as IdentityModule
+    participant M as HubFacade
+    participant I as IdentityFacade
     participant U as UnitOfWork
     participant O as OPA
     participant D as Mediator
@@ -106,7 +106,7 @@ config:
   theme: dark
 ---
 flowchart TD
-    M["PlatformModule"] -->|Authorized dispatch| H["RenewDatabaseLeaseHandler"]
+    M["HubFacade"] -->|Authorized dispatch| H["RenewDatabaseLeaseHandler"]
     H --> L["Load lifecycle for update<br/>ResourceRepository"]
     L --> B["Read database time"]
     B --> E["ResourceLifecycle.renew"]
@@ -179,4 +179,4 @@ sequenceDiagram
 
 Expected failures are converted to `Result.fail` after transaction rollback. Some adapters sanitize infrastructure errors. Handlers should not independently commit or construct generic Result wrappers.
 
-Sources: [PlatformModule](../../src/hub/infra/module.py) · [IdentityModule](../../src/identity/infra/module.py) · [Mediator](../../src/shared/mediator/) · [Result](../../src/shared/result.py)
+Sources: [HubFacade](../../src/hub/infra/facade.py) · [IdentityFacade](../../src/identity/infra/facade.py) · [Mediator](../../src/shared/mediator/) · [Result](../../src/shared/result.py)

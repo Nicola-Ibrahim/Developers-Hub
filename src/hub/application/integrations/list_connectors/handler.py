@@ -1,9 +1,10 @@
 from hub.application.integrations.list_connectors.query import ListConnectorsQuery
 from hub.application.interfaces.integrations import ConnectorDetails, IntegrationRepository
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListConnectorsHandler(QueryHandler[ListConnectorsQuery]):
+@query_handler(ListConnectorsQuery)
+class ListConnectorsHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

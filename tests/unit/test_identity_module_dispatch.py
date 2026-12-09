@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from handler_registries import IDENTITY_HANDLERS
 
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.accounts.complete_password_setup.command import (
@@ -49,10 +50,7 @@ from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.infra.module import (
-    IDENTITY_HANDLER_REGISTRY,
-    IdentityModule,
-)
+from identity.infra.facade import IdentityFacade
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.interfaces import (
     AuthorizationDecisionPort,
@@ -65,14 +63,12 @@ from shared.mediator import HandlerRegistry, RegistrationError, UnsupportedComma
 
 
 def test_identity_messages_have_explicit_complete_registrations() -> None:
-    assert (
-        IDENTITY_HANDLER_REGISTRY.queries[AuthenticateApiTokenQuery] is AuthenticateApiTokenHandler
-    )
-    assert IDENTITY_HANDLER_REGISTRY.commands[LoginCommand] is LoginHandler
-    assert IDENTITY_HANDLER_REGISTRY.commands[LogoutCommand] is LogoutHandler
-    assert IDENTITY_HANDLER_REGISTRY.commands[RevokeAllSessionsCommand] is RevokeAllSessionsHandler
-    assert IDENTITY_HANDLER_REGISTRY.commands[RevokeSessionCommand] is RevokeSessionHandler
-    assert set(IDENTITY_HANDLER_REGISTRY.commands) == {
+    assert IDENTITY_HANDLERS.queries[AuthenticateApiTokenQuery] is AuthenticateApiTokenHandler
+    assert IDENTITY_HANDLERS.commands[LoginCommand] is LoginHandler
+    assert IDENTITY_HANDLERS.commands[LogoutCommand] is LogoutHandler
+    assert IDENTITY_HANDLERS.commands[RevokeAllSessionsCommand] is RevokeAllSessionsHandler
+    assert IDENTITY_HANDLERS.commands[RevokeSessionCommand] is RevokeSessionHandler
+    assert set(IDENTITY_HANDLERS.commands) == {
         LoginCommand,
         RotateCsrfCommand,
         SelectActiveProjectCommand,
@@ -90,7 +86,7 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         StartPasswordSetupCommand,
         RevokeApiTokenCommand,
     }
-    assert set(IDENTITY_HANDLER_REGISTRY.queries) == {
+    assert set(IDENTITY_HANDLERS.queries) == {
         AuthenticateApiTokenQuery,
         AuthenticateSessionQuery,
         ListSessionsQuery,
@@ -98,10 +94,7 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         SecurityHistoryQuery,
         ListPersonalTokensQuery,
     }
-    assert (
-        IDENTITY_HANDLER_REGISTRY.commands[CompletePasswordSetupCommand]
-        is CompletePasswordSetupHandler
-    )
+    assert IDENTITY_HANDLERS.commands[CompletePasswordSetupCommand] is CompletePasswordSetupHandler
 
 
 def test_identity_registry_rejects_incomplete_or_ambiguous_bindings() -> None:
@@ -111,7 +104,7 @@ def test_identity_registry_rejects_incomplete_or_ambiguous_bindings() -> None:
             queries=[],
         )
     with pytest.raises(RegistrationError, match="required command or query"):
-        HandlerRegistry(commands=[], queries=[]).require_commands_and_queries([LoginCommand])
+        HandlerRegistry(commands=[], queries=[]).require_messages_registered([LoginCommand])
 
 
 def test_identity_dispatch_resolves_only_selected_handler() -> None:
@@ -166,7 +159,7 @@ def test_identity_dispatch_resolves_only_selected_handler() -> None:
         pass
 
     async def run() -> None:
-        dispatcher = IdentityModule(Container(), RequestCredentials())
+        dispatcher = IdentityFacade(Container(), RequestCredentials(), IDENTITY_HANDLERS)
         command = LoginCommand(user_name="alice", password="secret", project_id=None)
         result = await dispatcher.execute(command)
         assert result.is_fail
@@ -225,7 +218,7 @@ def test_internal_identity_commands_use_trusted_opa_dispatch(allowed: bool) -> N
             return ActionContainer()
 
     async def run():
-        module = IdentityModule(Container(), RequestCredentials())
+        module = IdentityFacade(Container(), RequestCredentials(), IDENTITY_HANDLERS)
         result = await module.execute(CreateUserCommand(user_name="alice", password="secret"))
         assert result.is_ok is allowed
         assert len(authorization_requests) == 1
@@ -302,7 +295,7 @@ def test_logout_dispatch_resolves_from_fresh_action_scope() -> None:
             return ActionContainer()
 
     async def run() -> None:
-        dispatcher = IdentityModule(Container(), credentials)
+        dispatcher = IdentityFacade(Container(), credentials, IDENTITY_HANDLERS)
         for _ in range(2):
             result = await dispatcher.execute(LogoutCommand(session_token="token"))
             assert result.is_ok and result.value is None
@@ -387,7 +380,7 @@ def test_dispatch_denies_before_handler_and_evaluates_policy_once(unavailable: b
             assert scope is Scope.ACTION
             return ActionContainer()
 
-    dispatcher = IdentityModule(Container(), credentials)
+    dispatcher = IdentityFacade(Container(), credentials, IDENTITY_HANDLERS)
     result = asyncio.run(dispatcher.execute(LogoutCommand(session_token="token")))
     assert result.is_fail
     assert isinstance(

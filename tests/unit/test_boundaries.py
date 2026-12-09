@@ -16,7 +16,7 @@ from shared.db.settings import DatabaseSettings
 
 BACKEND = Path(__file__).parents[2]
 SRC = BACKEND / "src"
-ROOTS = {"api", "identity", "hub", "shared"}
+ROOTS = {"api", "identity", "hub", "shared", "worker"}
 CONTEXTS = {"identity", "hub"}
 RETIRED_ROOTS = {
     "containers",
@@ -75,17 +75,7 @@ TASKIQ_HOST_COMPOSITION_MODULES = {
 
 # These exact shared modules compose providers across bounded contexts. They may
 # depend on context infrastructure, but may never import the API composition.
-BACKEND_COMPOSITION_MODULES = {
-    "shared.backend.composition",
-    "shared.backend.providers",
-    "backend_composition",
-}
-BACKEND_RUNTIME_IMPORTS = {
-    "shared.backend.runtime": {
-        "hub.infra.worker_provider",
-        "hub.infra.worker_provider.ResourceWorkerProvider",
-    }
-}
+PROCESS_COMPOSITION_MODULES = {"api.composition", "worker.composition"}
 
 
 def imports(source, module, is_package=False):
@@ -113,14 +103,9 @@ def context_name(module):
 def violation(module, target):
     if target in PROJECT_ACCESS_IMPORTS.get(module, ()):
         return False
-    if module in BACKEND_COMPOSITION_MODULES:
-        if target.split(".")[0] == "api":
-            return True
-        if context_name(target) is not None:
-            return False
-    if target in BACKEND_RUNTIME_IMPORTS.get(module, ()):
+    if module == "api.composition" and context_name(target) is not None:
         return False
-    if module == "shared.backend.runtime" and target.split(".")[0] == "api":
+    if module == "worker.composition" and target.split(".")[0] in {"api", "identity"}:
         return True
     root = module.split(".")[0]
     other = target.split(".")[0]
@@ -128,7 +113,9 @@ def violation(module, target):
     module_parts = module.split(".")
     module_context = context_name(module)
     target_context = context_name(target)
-    if module == "shared.taskiq.worker" and (target == "backend" or target.startswith("backend.")):
+    if module == "shared.taskiq.worker" and (
+        target == "backend" or target.startswith(("backend.", "api.composition"))
+    ):
         return True
     if module in TASKIQ_HOST_COMPOSITION_MODULES and target_context is not None:
         return False
@@ -193,6 +180,8 @@ def violation(module, target):
             "entrypoints",
         }
     if root == "api":
+        if module == "api.composition":
+            return other == "worker"
         if target in {
             "shared.application.interfaces.readiness",
             "shared.application.interfaces.readiness.ReadinessProbe",
@@ -204,6 +193,7 @@ def violation(module, target):
             return False
         api_adapters = {
             "api.app",
+            "api.composition",
             "api.core.providers",
             "api.health.metrics_adapter",
         }
@@ -269,7 +259,8 @@ def test_source_import_contracts():
         path.name for path in SRC.iterdir() if path.is_dir() and not path.name.startswith("__")
     }
     assert actual_roots == ROOTS
-    assert not (SRC / "api" / "composition").exists()
+    assert (SRC / "api" / "composition.py").is_file()
+    assert (SRC / "worker" / "composition.py").is_file()
     assert (SRC / "hub").is_dir()
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
@@ -283,9 +274,9 @@ def test_source_import_contracts():
     for context in CONTEXTS:
         context_path = SRC.joinpath(*context.split("."))
         assert not (context_path / "infra" / "composition").exists()
-        assert (context_path / "infra" / "module.py").is_file()
+        assert (context_path / "module.py").is_file()
+        assert (context_path / "infra" / "facade.py").is_file()
     sources = {
-        "backend": ((SRC / "backend.py").read_text(), False),
         "backend_settings": ((SRC / "backend_settings.py").read_text(), False),
     }
     for root in ROOTS:
@@ -381,35 +372,28 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
             "from hub.infra.provisioning.workers import resource_tasks",
             True,
         ),
-        ("shared.taskiq.worker", "from backend import BackendRuntime", True),
         (
-            "shared.taskiq.worker",
-            "from shared.backend.runtime import WorkerBackendRuntime",
-            False,
-        ),
-        (
-            "shared.backend.composition",
-            "from hub.infra.providers import PlatformProvider",
-            False,
-        ),
-        (
-            "shared.backend.providers",
-            "from identity.infra.providers import IdentityProvider",
-            False,
-        ),
-        (
-            "shared.backend.runtime",
+            "worker.composition",
             "from hub.infra.worker_provider import ResourceWorkerProvider",
             False,
         ),
-        ("shared.backend.composition", "from api.core.providers import APIProvider", True),
-        ("shared.backend.runtime", "from api.app import create_app", True),
+        (
+            "api.composition",
+            "from hub.module import HubModule",
+            False,
+        ),
+        (
+            "api.composition",
+            "from api.core.providers import APIProvider",
+            False,
+        ),
+        ("worker.composition", "from api.app import create_app", True),
         (
             "shared.application.interfaces.example",
-            "from hub.infra.providers import PlatformProvider",
+            "from hub.module import HubModule",
             True,
         ),
-        ("shared.taskiq.scheduler", "from backend import BackendRuntime", True),
+        ("shared.taskiq.scheduler", "from api.composition import make_api_container", True),
     ],
 )
 def test_checker_resolves_relative_imports_and_reexports(module, source, forbidden):

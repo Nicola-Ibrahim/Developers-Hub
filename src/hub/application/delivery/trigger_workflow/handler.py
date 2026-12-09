@@ -2,10 +2,11 @@ from hub.application.delivery.provider import connector_for
 from hub.application.delivery.trigger_workflow.command import TriggerWorkflowCommand
 from hub.application.delivery.trigger_workflow.result import WorkflowTriggered
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class TriggerWorkflowHandler(CommandHandler[TriggerWorkflowCommand]):
+@command_handler(TriggerWorkflowCommand)
+class TriggerWorkflowHandler:
     def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
         self.integrations, self.github = integrations, github
 

@@ -13,10 +13,11 @@ from hub.domain.projects.project import Project
 from hub.domain.projects.project_directory import ProjectDirectory
 from hub.domain.projects.project_identifier import ProjectIdentifier
 from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class CreateProjectHandler(CommandHandler[CreateProjectCommand]):
+@command_handler(CreateProjectCommand)
+class CreateProjectHandler:
     def __init__(
         self,
         directory: ProjectDirectory,

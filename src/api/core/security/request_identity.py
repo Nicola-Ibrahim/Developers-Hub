@@ -17,7 +17,7 @@ from api.identity.authentication.credentials import (
 )
 from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.domain.records import SessionPrincipal
 from shared.authorization.credentials import RequestCredentials
@@ -65,7 +65,7 @@ async def browser_request_identity(
 
 @inject
 async def authenticated_identity(
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
     credentials: Annotated[BrowserCredentials, Depends(browser_request_identity)],
 ) -> SessionPrincipal:
     query = AuthenticateSessionQuery(

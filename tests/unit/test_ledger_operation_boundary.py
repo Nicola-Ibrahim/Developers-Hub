@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from test_operation_lifecycle import CapturedResponses, FakeSession
 
 from api.app import create_app
-from backend import make_api_container
+from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
@@ -82,7 +82,7 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
         events.append("membership")
         return {} if outcome == "membership_revoked" else {project: "developer"}
 
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", current_roles)
+    monkeypatch.setattr("hub.infra.facade.project_roles_for_operation", current_roles)
 
     class Requester:
         async def execute(self, command_or_query):

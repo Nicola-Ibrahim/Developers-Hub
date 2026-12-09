@@ -3,10 +3,11 @@ from hub.application.integrations.revoke_repository_access.command import (
 )
 from hub.application.integrations.revoke_repository_access.result import RepositoryAccessRevoked
 from hub.application.interfaces.integrations import IntegrationRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RevokeRepositoryAccessHandler(CommandHandler[RevokeRepositoryAccessCommand]):
+@command_handler(RevokeRepositoryAccessCommand)
+class RevokeRepositoryAccessHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

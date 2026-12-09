@@ -1,1 +1,1 @@
-"""Shared backend composition primitives for independent runtime processes."""
+"""Shared backend runtime configuration and database providers."""

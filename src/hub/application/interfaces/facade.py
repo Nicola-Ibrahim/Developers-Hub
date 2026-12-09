@@ -9,7 +9,7 @@ from shared.result import Result
 ResultT = TypeVar("ResultT")
 
 
-class PlatformModule(ABC):
+class HubFacade(ABC):
     @abstractmethod
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]: ...
 

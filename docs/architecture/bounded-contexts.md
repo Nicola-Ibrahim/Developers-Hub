@@ -14,7 +14,7 @@ config:
 flowchart TB
     API["FastAPI Endpoints"]
     subgraph I["Identity Bounded Context"]
-        IM["IdentityModule"]
+        IM["IdentityFacade"]
         Auth["IdentityRequestAuthenticator"]
         Accounts["Accounts"]
         Authentication["Authentication"]
@@ -29,7 +29,7 @@ flowchart TB
         IM --> Profile
     end
     subgraph B["Hub Bounded Context"]
-        HM["PlatformModule"]
+        HM["HubFacade"]
         Projects["Projects"]
         Integrations["Integrations"]
         Delivery["Delivery"]

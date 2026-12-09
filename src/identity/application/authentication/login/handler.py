@@ -18,10 +18,11 @@ from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class LoginHandler(CommandHandler[LoginCommand]):
+@command_handler(LoginCommand)
+class LoginHandler:
     def __init__(
         self,
         users: UserRepository,

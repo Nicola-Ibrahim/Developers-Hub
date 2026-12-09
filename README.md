@@ -77,9 +77,13 @@ config:
 ---
 flowchart TB
     API["FastAPI Endpoints"]
+    subgraph Composition["API Composition Root"]
+        IdentityModule["IdentityModule — Dishka Provider"]
+        HubModule["HubModule — Dishka Provider"]
+    end
     subgraph Request["REQUEST Scope"]
-        IM["IdentityModule"]
-        HM["PlatformModule"]
+        IM["IdentityFacade"]
+        HM["HubFacade"]
         Auth["RequestAuthenticator"]
         HM --> Auth --> IM
         subgraph Action["ACTION Scope — Per Operation"]
@@ -99,8 +103,10 @@ flowchart TB
     Domain["Domain Model"]
     OPA["Open Policy Agent"]
     DB[("PostgreSQL")]
-    API --> IM
-    API --> HM
+    API -->|Resolve from container| IM
+    API -->|Resolve from container| HM
+    IdentityModule -.->|Registers dependencies and handlers| IM
+    HubModule -.->|Registers dependencies and handlers| HM
     IM <-->|Policy decision| OPA
     HM <-->|Policy decision| OPA
     H -->|Invoke behavior when needed| Domain

@@ -22,7 +22,7 @@ from api.identity.principal.schemas import PrincipalView
 from hub.application.shared.errors import PlatformRequestError
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.domain.records import SessionPrincipal
 
 BrowserIdentity = Annotated[BrowserCredentials, Depends(browser_request_identity)]
@@ -31,7 +31,7 @@ Credentials = Annotated[RequestIdentity, Depends(request_identity)]
 
 
 async def _authenticate_browser(
-    credentials: BrowserCredentials, identity: IdentityModule, project_id: UUID | None
+    credentials: BrowserCredentials, identity: IdentityFacade, project_id: UUID | None
 ) -> SessionPrincipal:
     session_token = require_cookie_session(credentials)
     csrf_token = credentials.csrf_token if credentials.mutate else None
@@ -45,7 +45,7 @@ async def _authenticate_browser(
 
 
 async def _authenticate_project_principal(
-    credentials: RequestIdentity, identity: IdentityModule, project_id: UUID | None = None
+    credentials: RequestIdentity, identity: IdentityFacade, project_id: UUID | None = None
 ) -> PrincipalView:
     if isinstance(credentials, BrowserCredentials):
         principal = await _authenticate_browser(
@@ -79,7 +79,7 @@ async def _authenticate_project_principal(
 
 @inject
 async def current_principal(
-    credentials: Credentials, identity: FromDishka[IdentityModule]
+    credentials: Credentials, identity: FromDishka[IdentityFacade]
 ) -> PrincipalView:
     return await _authenticate_project_principal(credentials, identity)
 

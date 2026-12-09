@@ -2,10 +2,11 @@ from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resource_management.get_resource.query import GetResourceQuery
 from hub.application.resource_management.read_models import ResourceDetails
 from hub.application.shared.errors import resource_not_found
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ReadResourceHandler(QueryHandler[GetResourceQuery]):
+@query_handler(GetResourceQuery)
+class ReadResourceHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

@@ -1,10 +1,11 @@
 from hub.application.delivery.get_workflow_logs.query import GetWorkflowLogsQuery
 from hub.application.delivery.provider import connector_for
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class GetWorkflowLogsHandler(QueryHandler[GetWorkflowLogsQuery]):
+@query_handler(GetWorkflowLogsQuery)
+class GetWorkflowLogsHandler:
     def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
         self.integrations, self.github = integrations, github
 

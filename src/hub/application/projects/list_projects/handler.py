@@ -1,10 +1,11 @@
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.projects.list_projects.query import ListProjectsQuery
 from hub.application.projects.result import ProjectDetails
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ReadProjectsHandler(QueryHandler[ListProjectsQuery]):
+@query_handler(ListProjectsQuery)
+class ReadProjectsHandler:
     def __init__(self, repository: ProjectRepository) -> None:
         self.repository = repository
 

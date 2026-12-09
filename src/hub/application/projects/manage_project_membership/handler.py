@@ -8,10 +8,11 @@ from hub.domain.errors import DomainError
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class ManageProjectMembershipHandler(CommandHandler[ManageProjectMembershipCommand]):
+@command_handler(ManageProjectMembershipCommand)
+class ManageProjectMembershipHandler:
     def __init__(self, repository: ProjectMembershipRepository) -> None:
         self.repository = repository
 

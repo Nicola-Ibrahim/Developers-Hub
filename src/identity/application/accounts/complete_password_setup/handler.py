@@ -9,10 +9,11 @@ from identity.application.shared.results import PasswordSetupCompleted
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.value_objects.password import Password
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class CompletePasswordSetupHandler(CommandHandler[CompletePasswordSetupCommand]):
+@command_handler(CompletePasswordSetupCommand)
+class CompletePasswordSetupHandler:
     def __init__(
         self,
         users: UserRepository,

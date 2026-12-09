@@ -6,13 +6,15 @@ Dishka manages dependency lifetimes. A scope defines the lifetime of an instance
 
 API and worker composition are separate roots. The API root registers Identity, Hub, OPA, HTTP, and cross-context access adapters. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. API tests compose the API graph; worker tests compose the worker graph.
 
-Identity and Hub handler registries are discovered from typed `CommandHandler` and
-`QueryHandler` declarations in each application package. Their providers register
-those discovered handler classes in `Scope.ACTION`; adding a normal use case does
-not require a second manual handler binding. Repository interfaces, external
-clients, and resource lifecycle dependencies keep explicit bindings. Providers
-whose entire graph has one lifetime set a provider-level default scope; mixed
-providers declare the scope on each binding.
+`IdentityModule` and `HubModule` are Dishka providers assembled by the API
+composition root. During composition, `HandlerDiscovery` scans each bounded
+context's application package for `@command_handler` and `@query_handler`
+metadata, validates the registry, and registers those handler classes in
+`Scope.ACTION`. Adding a normal use case does not require a separate handler
+binding. Repository interfaces, external clients, and resource lifecycle
+dependencies keep explicit bindings. Providers whose entire graph has one
+lifetime set a provider-level default scope; mixed providers declare the scope
+on each binding.
 
 ## Scope hierarchy
 
@@ -41,7 +43,7 @@ flowchart TB
         OPA["OPA Client"]
         subgraph REQUEST["Scope.REQUEST — HTTP Request"]
             Credentials["RequestCredentials"]
-            HM["PlatformModule"] --> Auth["RequestAuthenticator"] --> IM["IdentityModule"]
+            HM["HubFacade"] --> Auth["RequestAuthenticator"] --> IM["IdentityFacade"]
             Credentials -.-> IM
             Credentials -.-> HM
             subgraph A1["ACTION 1 — Authentication"]
@@ -102,8 +104,8 @@ config:
 ---
 sequenceDiagram
     participant API as FastAPI
-    participant M as PlatformModule
-    participant I as IdentityModule
+    participant M as HubFacade
+    participant I as IdentityFacade
     participant C as Dishka Container
     participant DB as PostgreSQL
     Note over API,DB: REQUEST scope opened
@@ -132,9 +134,9 @@ sequenceDiagram
 | Scope | Dependencies |
 | --- | --- |
 | APP | Settings, engine, session factory, OPA client and security services |
-| REQUEST | API credentials, modules and request authenticator; worker services that need request-level lifetime |
+| REQUEST | API credentials, IdentityFacade, HubFacade and request authenticator; Taskiq worker handler |
 | ACTION | Ordinary handlers, repositories, AsyncSession and transaction manager |
 
-Longer-lived dependencies must not capture shorter-lived instances. Modules open child containers and resolve action dependencies explicitly.
+Longer-lived dependencies must not capture shorter-lived instances. Facades open child ACTION scopes and resolve operation dependencies from the active container.
 
-Sources: [Dishka documentation](https://dishka.readthedocs.io/en/stable/) · [Database providers](../../src/shared/db/providers.py) · [Hub providers](../../src/hub/infra/providers.py) · [Identity providers](../../src/identity/infra/providers.py)
+Sources: [API composition root](../../src/api/composition.py) · [Worker composition root](../../src/worker/composition.py) · [Database providers](../../src/shared/db/providers.py) · [HubModule](../../src/hub/module.py) · [IdentityModule](../../src/identity/module.py) · [HandlerDiscovery](../../src/shared/mediator/discovery.py)

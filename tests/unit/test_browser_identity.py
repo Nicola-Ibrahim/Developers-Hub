@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from handler_registries import IDENTITY_HANDLERS
 from starlette.requests import Request
 
 from api.core.errors import APIError
@@ -31,7 +32,7 @@ from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
-from identity.infra.module import IdentityModule
+from identity.infra.facade import IdentityFacade
 from identity.infra.security.jwt import JwtSessionTokens
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from identity.infra.security.passwords import Argon2idPasswordHasher
@@ -71,7 +72,9 @@ def test_browser_mutation_checks_origin_before_locking_and_rejects_invalid_csrf(
             async def get(self, _dependency):
                 return hasher
 
-        module = IdentityModule(Container(), RequestCredentials(browser_credentials(mutation)))
+        module = IdentityFacade(
+            Container(), RequestCredentials(browser_credentials(mutation)), IDENTITY_HANDLERS
+        )
         check = await module._precondition(LogoutCommand(session_token="session"))
         return await check(Repository(), None)
 

@@ -8,10 +8,11 @@ from hub.application.resource_management.renew_lease.command import (
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.resource_management.revision import ResourceRevision
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RenewDatabaseLeaseHandler(CommandHandler[RenewDatabaseCommand]):
+@command_handler(RenewDatabaseCommand)
+class RenewDatabaseLeaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

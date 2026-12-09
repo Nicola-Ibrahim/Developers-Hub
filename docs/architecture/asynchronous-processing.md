@@ -12,7 +12,7 @@ config:
   theme: dark
 ---
 flowchart TB
-    API["FastAPI"] --> M["PlatformModule"] --> D["Mediator"] --> H["RequestTemporaryDatabaseHandler"]
+    API["FastAPI"] --> M["HubFacade"] --> D["Mediator"] --> H["RequestTemporaryDatabaseHandler"]
     H -->|Construct aggregate| Domain["ResourceLifecycle"]
     H -->|Accept request| R["SQLAlchemyResourceRepository"]
     R -->|Enqueue resource operation| O["Outbox Helper"]
@@ -46,7 +46,7 @@ config:
 ---
 sequenceDiagram
     participant API as API
-    participant M as PlatformModule
+    participant M as HubFacade
     participant U as UnitOfWork
     participant H as Request Handler
     participant E as ResourceLifecycle

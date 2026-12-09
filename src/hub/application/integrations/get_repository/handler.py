@@ -1,10 +1,11 @@
 from hub.application.integrations.get_repository.query import GetRepositoryQuery
 from hub.application.interfaces.integrations import IntegrationRepository, RepositoryDetails
 from hub.application.shared.errors import PlatformRequestError
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class GetRepositoryHandler(QueryHandler[GetRepositoryQuery]):
+@query_handler(GetRepositoryQuery)
+class GetRepositoryHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

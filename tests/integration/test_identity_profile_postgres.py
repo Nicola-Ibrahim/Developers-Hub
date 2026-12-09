@@ -9,11 +9,11 @@ from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
+from api.composition import make_api_container
 from api.settings.config import APISettings
-from backend import make_api_container
 from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
@@ -45,7 +45,7 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
         )
         try:
             async with container() as scope:
-                identity = await scope.get(IdentityModule)
+                identity = await scope.get(IdentityFacade)
                 credentials = await scope.get(RequestCredentials)
                 first_login_result = await identity.execute(
                     LoginCommand(user_name=first_user_name, password=PASSWORD, project_id=None)

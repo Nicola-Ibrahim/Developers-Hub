@@ -10,8 +10,8 @@ from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, client_for
 
 from api.app import create_app
+from api.composition import make_api_container
 from api.settings.config import APISettings
-from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand

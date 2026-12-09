@@ -6,10 +6,11 @@ from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
 )
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListAvailableRepositoriesHandler(QueryHandler[ListAvailableRepositoriesQuery]):
+@query_handler(ListAvailableRepositoriesQuery)
+class ListAvailableRepositoriesHandler:
     def __init__(self, repository: IntegrationRepository, github: GitHubProvider) -> None:
         self.repository, self.github = repository, github
 

@@ -1,10 +1,11 @@
 from hub.application.integrations.disconnect_provider.command import DisconnectProviderCommand
 from hub.application.integrations.disconnect_provider.result import ProviderDisconnected
 from hub.application.interfaces.integrations import IntegrationRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class DisconnectProviderHandler(CommandHandler[DisconnectProviderCommand]):
+@command_handler(DisconnectProviderCommand)
+class DisconnectProviderHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

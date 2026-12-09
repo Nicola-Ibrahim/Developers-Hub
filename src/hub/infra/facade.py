@@ -8,7 +8,7 @@ from uuid import UUID
 from dishka import AsyncContainer, Scope
 from pydantic import BaseModel
 
-from hub.application.interfaces.module import PlatformModule as PlatformModuleContract
+from hub.application.interfaces.facade import HubFacade as HubFacadeContract
 from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
 from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.list_projects.query import ListProjectsQuery
@@ -21,7 +21,6 @@ from hub.application.shared.errors import (
 )
 from hub.authorization import authorization_facts
 from hub.domain.errors import DomainError
-from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from hub.infra.persistence.authorization import (
     repository_role_for_operation,
     target_project_id,
@@ -39,7 +38,7 @@ from shared.authorization.interfaces import (
 )
 from shared.authorization.models import AuthorizationRequest, TrustedIdentity
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
-from shared.mediator import Command, Mediator, Query, UnsupportedCommandOrQuery
+from shared.mediator import Command, HandlerRegistry, Mediator, Query, UnsupportedCommandOrQuery
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
@@ -55,10 +54,16 @@ _EXPECTED_ERRORS = (
 _SYSTEM_SUBJECT = UUID(int=0)
 
 
-class PlatformModule(PlatformModuleContract):
-    def __init__(self, container: AsyncContainer, authorizer: AuthorizationDecisionPort) -> None:
+class HubFacade(HubFacadeContract):
+    def __init__(
+        self,
+        container: AsyncContainer,
+        authorizer: AuthorizationDecisionPort,
+        registry: HandlerRegistry,
+    ) -> None:
         self._container = container
         self._authorizer = authorizer
+        self._registry = registry
 
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
         try:
@@ -74,14 +79,14 @@ class PlatformModule(PlatformModuleContract):
 
     async def _run(self, command_or_query: Command[ResultT] | Query[ResultT]) -> ResultT:
         if isinstance(command_or_query, Command):
-            registry = PLATFORM_HANDLER_REGISTRY.commands
             kind = "command"
+            registered = type(command_or_query) in self._registry.commands
         elif isinstance(command_or_query, Query):
-            registry = PLATFORM_HANDLER_REGISTRY.queries
             kind = "query"
+            registered = type(command_or_query) in self._registry.queries
         else:
             raise UnsupportedCommandOrQuery("Unsupported command or query")
-        if type(command_or_query) not in registry:
+        if not registered:
             raise UnsupportedCommandOrQuery(f"Unsupported {kind}")
         if not isinstance(command_or_query, BaseModel):
             raise TypeError("Hub commands and queries must be validated models")
@@ -192,7 +197,7 @@ class PlatformModule(PlatformModuleContract):
             query, actor_id=actor_id, project_id=None, role=role, scopes=scopes
         )
         await require_authorized(self._authorizer, query, facts, CatalogForbidden())
-        mediator = Mediator(PLATFORM_HANDLER_REGISTRY, container.get)
+        mediator = Mediator(self._registry, container.get)
         return await mediator.query(query)
 
     async def _run_action(
@@ -211,5 +216,5 @@ class PlatformModule(PlatformModuleContract):
         command_or_query: Command[ResultT] | Query[ResultT],
         container: AsyncContainer,
     ) -> ResultT:
-        mediator = Mediator(PLATFORM_HANDLER_REGISTRY, container.get)
+        mediator = Mediator(self._registry, container.get)
         return await mediator.dispatch(command_or_query)

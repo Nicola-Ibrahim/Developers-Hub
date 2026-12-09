@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from api.app import create_app
-from backend import make_api_container
+from api.composition import make_api_container
 from backend_settings import BackendSettings
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenStatus
@@ -306,7 +306,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
 
     async def resolve_request():
         async with container() as scope:
-            module = await scope.get(IdentityModule)
+            module = await scope.get(IdentityFacade)
             assert callable(module.query)
             async with scope(scope=Scope.ACTION) as action:
                 unit = await action.get(SqlAlchemyUnitOfWork)

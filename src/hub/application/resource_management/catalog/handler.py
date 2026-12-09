@@ -5,10 +5,11 @@ from hub.application.resource_management.catalog.catalog import (
 )
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 from hub.application.shared.dto import CatalogResult
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ReadCatalogQueryHandler(QueryHandler[ListCatalogQuery]):
+@query_handler(ListCatalogQuery)
+class ReadCatalogQueryHandler:
     def __init__(self, catalog: ApprovedPostgresCatalog) -> None:
         self.catalog = catalog
 

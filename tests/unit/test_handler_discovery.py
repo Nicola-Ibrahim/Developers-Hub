@@ -1,0 +1,93 @@
+"""Decorator-based handler discovery and startup validation."""
+
+import importlib
+import sys
+from uuid import uuid4
+
+import pytest
+
+from hub import application as hub_application
+from identity import application as identity_application
+from identity.application.authentication.login.command import LoginCommand
+from identity.application.authentication.login.handler import LoginHandler
+from shared.mediator import HandlerDiscovery, RegistrationError
+
+
+def test_context_discovery_builds_independent_read_only_registries() -> None:
+    identity = HandlerDiscovery.discover(identity_application)
+    hub = HandlerDiscovery.discover(hub_application)
+
+    assert identity.commands[LoginCommand] is LoginHandler
+    assert LoginCommand not in hub.commands
+    with pytest.raises(TypeError):
+        identity.commands[LoginCommand] = LoginHandler  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        identity.commands = {}  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("message_source", "handler_source", "error"),
+    [
+        (
+            "class SaveCommand(Command[None]): pass",
+            "",
+            "No handler for required",
+        ),
+        (
+            "class SaveCommand(Command[None]): pass",
+            """
+from shared.mediator import command_handler
+@command_handler(SaveCommand)
+class First:
+    async def execute(self, command: SaveCommand): return None
+@command_handler(SaveCommand)
+class Second:
+    async def execute(self, command: SaveCommand): return None
+""",
+            "more than one",
+        ),
+        (
+            "class SaveCommand(Command[None]): pass",
+            """
+from shared.mediator import command_handler
+@command_handler(SaveCommand)
+class Invalid:
+    pass
+""",
+            "must declare execute",
+        ),
+        (
+            "class SaveCommand(Command[None]): pass",
+            """
+from shared.mediator import command_handler
+@command_handler(SaveCommand)
+class Invalid:
+    async def execute(self, query: object): return None
+""",
+            "must accept SaveCommand",
+        ),
+    ],
+)
+def test_discovery_rejects_missing_duplicate_and_invalid_handlers(
+    tmp_path, message_source: str, handler_source: str, error: str
+) -> None:
+    package_name = f"handler_discovery_{uuid4().hex}"
+    package = tmp_path / package_name
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "messages.py").write_text(
+        "from shared.mediator import Command\n" + message_source + "\n"
+    )
+    (package / "handlers.py").write_text(
+        "from .messages import SaveCommand\n" + handler_source + "\n"
+    )
+    sys.path.insert(0, str(tmp_path))
+    try:
+        application = importlib.import_module(package_name)
+        with pytest.raises(RegistrationError, match=error):
+            HandlerDiscovery.discover(application)
+    finally:
+        sys.path.remove(str(tmp_path))
+        for module_name in tuple(sys.modules):
+            if module_name == package_name or module_name.startswith(package_name + "."):
+                del sys.modules[module_name]

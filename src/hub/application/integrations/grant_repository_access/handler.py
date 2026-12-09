@@ -4,10 +4,11 @@ from hub.application.integrations.grant_repository_access.command import (
 from hub.application.interfaces.integrations import IntegrationRepository
 from hub.domain.integrations.repository_access import RepositoryAccess
 from hub.domain.integrations.repository_role import RepositoryRole
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class GrantRepositoryAccessHandler(CommandHandler[GrantRepositoryAccessCommand]):
+@command_handler(GrantRepositoryAccessCommand)
+class GrantRepositoryAccessHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

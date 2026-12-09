@@ -5,10 +5,11 @@ from uuid import uuid4
 
 import pytest
 from dishka import Scope
+from handler_registries import HUB_HANDLERS
 
 from api.core.errors import APIError
 from api.platform.catalog.routes import catalog
-from hub.infra.module import PlatformModule
+from hub.infra.facade import HubFacade
 from shared.authorization.credentials import RequestCredentials
 from shared.authorization.interfaces import RequestAuthenticator
 from shared.authorization.models import AuthorizationDecision, TrustedIdentity
@@ -68,9 +69,9 @@ def test_denied_platform_action_does_not_dispatch(monkeypatch) -> None:
         assert (user_id, project_ids) == (actor_id, (project_id,))
         return {project_id: "developer"}
 
-    monkeypatch.setattr("hub.infra.module.project_roles_for_operation", project_roles)
+    monkeypatch.setattr("hub.infra.facade.project_roles_for_operation", project_roles)
     handler = catalog.__dishka_orig_func__
-    host = PlatformModule(Container(), DenyAuthorization())
+    host = HubFacade(Container(), DenyAuthorization(), HUB_HANDLERS)
 
     async def invoke() -> None:
         with pytest.raises(APIError) as error:

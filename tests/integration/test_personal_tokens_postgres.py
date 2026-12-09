@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
-from backend import make_api_container
+from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
@@ -18,7 +18,7 @@ from hub.infra.persistence.models.project_access import (
 from identity.application.api_tokens.create_personal_token.command import CreatePersonalTokenCommand
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.infra.persistence.models.api_token import ApiAccessTokenRow
 from identity.infra.persistence.models.session import SessionRow
@@ -93,7 +93,7 @@ def test_personal_tokens_use_one_action_session_and_preserve_scope_project_and_e
     def second_credentials():
         return SessionCredentials(second_session, csrf_token=second_csrf)
 
-    async def use_module(identity: IdentityModule, credentials: RequestCredentials):
+    async def use_module(identity: IdentityFacade, credentials: RequestCredentials):
         created_a, _ = await dispatch_browser(
             identity.execute,
             credentials,
@@ -206,7 +206,7 @@ def test_personal_tokens_use_one_action_session_and_preserve_scope_project_and_e
         try:
             async with container() as scope:
                 await use_module(
-                    await scope.get(IdentityModule), await scope.get(RequestCredentials)
+                    await scope.get(IdentityFacade), await scope.get(RequestCredentials)
                 )
         finally:
             await container.close()

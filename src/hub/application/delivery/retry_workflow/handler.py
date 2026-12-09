@@ -2,10 +2,11 @@ from hub.application.delivery.provider import connector_for
 from hub.application.delivery.retry_workflow.command import RetryWorkflowCommand
 from hub.application.delivery.retry_workflow.result import WorkflowRunRetried
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RetryWorkflowHandler(CommandHandler[RetryWorkflowCommand]):
+@command_handler(RetryWorkflowCommand)
+class RetryWorkflowHandler:
     def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
         self.integrations, self.github = integrations, github
 

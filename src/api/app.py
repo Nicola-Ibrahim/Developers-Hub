@@ -14,6 +14,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Lifespan
 
+from api.composition import make_api_container
 from api.core.errors import (
     APPLICATION_ERRORS,
     APIError,
@@ -25,7 +26,6 @@ from api.core.errors import (
 from api.core.middlewares.request_boundary import request_boundary
 from api.router import router as api_router
 from api.settings.config import APISettings, get_api_settings
-from backend import BackendRuntime
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
 
@@ -93,23 +93,26 @@ def create_app(
     container: AsyncContainer | None = None,
     api_settings: APISettings | None = None,
 ) -> FastAPI:
-    """Build the HTTP app and its process composition; injected resources stay caller-owned."""
-    runtime = BackendRuntime(
-        backend_settings,
-        database_settings=database_settings,
-        api_settings=api_settings or get_api_settings(),
+    """Build the HTTP app and API container; injected resources stay caller-owned."""
+    resolved_api_settings = api_settings or get_api_settings()
+    owns_container = container is None
+    api_container = container or make_api_container(
+        backend_settings or BackendSettings(),  # type: ignore[call-arg]
+        database_settings or DatabaseSettings(),  # type: ignore[call-arg]
+        api_settings=resolved_api_settings,
         engine=engine,
-        container=container,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         try:
-            await runtime.start()
+            if owns_container:
+                await api_container.get(AsyncEngine)
             yield
         finally:
-            await runtime.close()
+            if owns_container:
+                await api_container.close()
 
-    app = _create_http_app(api_settings, lifespan=lifespan)
-    setup_dishka(runtime.container, app)
+    app = _create_http_app(resolved_api_settings, lifespan=lifespan)
+    setup_dishka(api_container, app)
     return app

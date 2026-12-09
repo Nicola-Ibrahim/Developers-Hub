@@ -7,7 +7,6 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
-from identity import application as identity_application
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.accounts.change_password.handler import ChangePasswordHandler
 from identity.application.accounts.complete_password_setup.command import (
@@ -31,8 +30,8 @@ from identity.application.authentication.authenticate_session.query import (
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
 from identity.application.authentication.login.result import LoginRejected, LoginResult
-from identity.application.interfaces.dispatch import ActionPrecondition
-from identity.application.interfaces.dispatch import IdentityModule as IdentityModuleContract
+from identity.application.interfaces.facade import ActionPrecondition
+from identity.application.interfaces.facade import IdentityFacade as IdentityFacadeContract
 from identity.application.interfaces.security import TokenHasher
 from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.security_history.query import SecurityHistoryQuery
@@ -59,7 +58,7 @@ from shared.authorization.interfaces import (
 )
 from shared.authorization.models import AuthorizationRequest
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
-from shared.mediator import Command, HandlerInspector, Mediator, Query
+from shared.mediator import Command, HandlerRegistry, Mediator, Query
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
@@ -80,16 +79,20 @@ _EXPECTED_ERRORS = (
     AuthorizationUnavailable,
 )
 
-IDENTITY_HANDLER_REGISTRY = HandlerInspector.inspect(identity_application)
 
-
-class IdentityModule(IdentityModuleContract):
+class IdentityFacade(IdentityFacadeContract):
     """Route Identity commands and queries and secure browser operations internally."""
 
-    def __init__(self, container: AsyncContainer, credentials: RequestCredentials) -> None:
+    def __init__(
+        self,
+        container: AsyncContainer,
+        credentials: RequestCredentials,
+        registry: HandlerRegistry,
+    ) -> None:
         self._container = container
         self._credentials = credentials
-        self._mediator = Mediator(IDENTITY_HANDLER_REGISTRY, container.get)
+        self._registry = registry
+        self._mediator = Mediator(registry, container.get)
 
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
         try:
@@ -98,7 +101,7 @@ class IdentityModule(IdentityModuleContract):
             return Result.fail(error)
 
     async def _execute(self, command: Command[ResultT]) -> ResultT:
-        if type(command) not in IDENTITY_HANDLER_REGISTRY.commands:
+        if type(command) not in self._registry.commands:
             return await self._mediator.execute(command)
         if isinstance(command, _SYSTEM_COMMANDS):
             return cast(ResultT, await self._execute_system(command))
@@ -202,7 +205,7 @@ class IdentityModule(IdentityModuleContract):
             return Result.fail(error)
 
     async def _query(self, query: Query[ResultT]) -> ResultT:
-        if type(query) not in IDENTITY_HANDLER_REGISTRY.queries:
+        if type(query) not in self._registry.queries:
             return await self._mediator.query(query)
         if isinstance(query, AuthenticateApiTokenQuery):
             if query.token is not None and query.token != self._credentials.identity:
@@ -342,7 +345,7 @@ class IdentityModule(IdentityModuleContract):
     ) -> ResultT:
         async with self._container(scope=Scope.ACTION) as action_container:
             mediator = Mediator(
-                IDENTITY_HANDLER_REGISTRY,
+                self._registry,
                 action_container.get,
             )
             unit = await action_container.get(SqlAlchemyUnitOfWork)

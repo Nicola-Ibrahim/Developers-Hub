@@ -3,9 +3,10 @@
 import asyncio
 
 from dishka import Scope
+from handler_registries import HUB_HANDLERS
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend import make_api_container
+from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
@@ -24,17 +25,14 @@ from hub.application.resource_management.renew_lease.handler import (
 from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from hub.infra.handlers import PLATFORM_HANDLER_REGISTRY
 from shared.db.settings import DatabaseSettings
 
 
 def test_every_platform_message_is_registered_once() -> None:
-    registered = set(PLATFORM_HANDLER_REGISTRY.commands) | set(PLATFORM_HANDLER_REGISTRY.queries)
-    assert len(registered) == len(PLATFORM_HANDLER_REGISTRY.commands) + len(
-        PLATFORM_HANDLER_REGISTRY.queries
-    )
+    registered = set(HUB_HANDLERS.commands) | set(HUB_HANDLERS.queries)
+    assert len(registered) == len(HUB_HANDLERS.commands) + len(HUB_HANDLERS.queries)
     assert all(message.__module__ != "hub.application.module" for message in registered)
-    assert BootstrapProjectAdminCommand in PLATFORM_HANDLER_REGISTRY.commands
+    assert BootstrapProjectAdminCommand in HUB_HANDLERS.commands
 
 
 def test_every_platform_handler_resolves_in_operation_scope_without_database_io() -> None:
@@ -57,8 +55,8 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
                 ):
                     assert (await scope.get(handler)).repository is repository
                 handlers = (
-                    *PLATFORM_HANDLER_REGISTRY.commands.values(),
-                    *PLATFORM_HANDLER_REGISTRY.queries.values(),
+                    *HUB_HANDLERS.commands.values(),
+                    *HUB_HANDLERS.queries.values(),
                 )
                 for handler in handlers:
                     assert isinstance(await scope.get(handler), handler)

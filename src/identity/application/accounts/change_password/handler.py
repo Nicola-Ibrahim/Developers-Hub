@@ -15,7 +15,7 @@ from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.user_name import UserName
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,8 @@ async def verify_password_change(
     )
 
 
-class ChangePasswordHandler(CommandHandler[ChangePasswordCommand]):
+@command_handler(ChangePasswordCommand)
+class ChangePasswordHandler:
     def __init__(
         self,
         users: UserRepository,

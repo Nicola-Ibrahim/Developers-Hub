@@ -25,7 +25,7 @@ from api.identity.sessions.mapping import _principal
 from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
 from identity.application.sessions.select_active_project.command import (
     SelectActiveProjectCommand,
@@ -43,7 +43,7 @@ async def login(
     body: LoginRequest,
     request: Request,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
     cookie_policy: FromDishka[BrowserCookiePolicy],
 ) -> LoginResponse:
     require_browser_origin(request, cookie_policy.allowed_origins)
@@ -86,7 +86,7 @@ async def select_project(
     body: SelectProjectRequest,
     credentials: BrowserIdentity,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> BrowserSessionResponse:
     command = SelectActiveProjectCommand(
         session_token=require_cookie_session(credentials),
@@ -114,7 +114,7 @@ async def logout(
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> Response:
     command = LogoutCommand(
         session_token=require_cookie_session(credentials),
@@ -142,7 +142,7 @@ async def logout_all(
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> LogoutAllResponse:
     command = RevokeAllSessionsCommand(actor_id=actor.user_id)
     result = await module.execute(command)

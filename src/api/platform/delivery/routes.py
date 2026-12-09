@@ -26,7 +26,7 @@ from hub.application.delivery.list_workflow_runs.query import ListWorkflowRunsQu
 from hub.application.delivery.list_workflows.query import ListWorkflowsQuery
 from hub.application.delivery.retry_workflow.command import RetryWorkflowCommand
 from hub.application.delivery.trigger_workflow.command import TriggerWorkflowCommand
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 
 router = APIRouter(tags=["delivery"])
 
@@ -41,7 +41,7 @@ async def list_workflows(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[WorkflowView]:
     query = ListWorkflowsQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
@@ -61,7 +61,7 @@ async def list_workflow_runs(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
     workflow_id: Annotated[str | None, Query(max_length=20, pattern=r"^[0-9]+$")] = None,
 ) -> list[WorkflowRunView]:
     query = ListWorkflowRunsQuery(
@@ -87,7 +87,7 @@ async def get_workflow_run(
     repository_id: UUID,
     run_id: str,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> WorkflowRunView:
     query = GetWorkflowRunQuery(
         project_id=project_id,
@@ -111,7 +111,7 @@ async def get_workflow_logs(
     repository_id: UUID,
     run_id: str,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[WorkflowLogView]:
     query = GetWorkflowLogsQuery(
         project_id=project_id,
@@ -138,7 +138,7 @@ async def trigger_workflow(
     workflow_id: str,
     body: WorkflowDispatchRequest,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> WorkflowActionAccepted:
     command = TriggerWorkflowCommand(
         project_id=project_id,
@@ -164,7 +164,7 @@ async def retry_workflow(
     repository_id: UUID,
     run_id: str,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> WorkflowActionAccepted:
     command = RetryWorkflowCommand(
         project_id=project_id,
@@ -188,7 +188,7 @@ async def cancel_workflow(
     repository_id: UUID,
     run_id: str,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> WorkflowActionAccepted:
     command = CancelWorkflowCommand(
         project_id=project_id,
@@ -210,7 +210,7 @@ async def list_deployments(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[DeploymentView]:
     query = ListDeploymentsQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
@@ -231,7 +231,7 @@ async def get_deployment(
     repository_id: UUID,
     deployment_id: str,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> DeploymentView:
     query = GetDeploymentQuery(
         project_id=project_id,

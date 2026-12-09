@@ -2,10 +2,11 @@ from hub.application.delivery.get_workflow_run.query import GetWorkflowRunQuery
 from hub.application.delivery.provider import connector_for, workflow_run
 from hub.application.interfaces.delivery import WorkflowRunDetails
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class GetWorkflowRunHandler(QueryHandler[GetWorkflowRunQuery]):
+@query_handler(GetWorkflowRunQuery)
+class GetWorkflowRunHandler:
     def __init__(
         self,
         integrations: IntegrationRepository,

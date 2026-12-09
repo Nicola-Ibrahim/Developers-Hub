@@ -16,7 +16,7 @@ ActionPrecondition = Callable[
 ]
 
 
-class IdentityModule(ABC):
+class IdentityFacade(ABC):
     @abstractmethod
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]: ...
 

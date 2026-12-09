@@ -7,10 +7,11 @@ from hub.application.resource_management.submit_database_request.result import (
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class DeleteTemporaryDatabaseHandler(CommandHandler[DeleteDatabaseCommand]):
+@command_handler(DeleteDatabaseCommand)
+class DeleteTemporaryDatabaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

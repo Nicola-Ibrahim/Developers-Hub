@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.catalog.schemas import CatalogResponse, PostgresOptionView
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 
 router = APIRouter()
@@ -23,7 +23,7 @@ router = APIRouter()
 )
 @inject
 async def catalog(
-    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
+    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[HubFacade]
 ) -> CatalogResponse:
     query = ListCatalogQuery(project_id=project_id)
     result = await module.query(query)

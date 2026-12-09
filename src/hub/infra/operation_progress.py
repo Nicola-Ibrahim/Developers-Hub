@@ -9,7 +9,7 @@ import psycopg
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from hub.application.interfaces.module import PlatformModule as PlatformModule
+from hub.application.interfaces.facade import HubFacade as HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
     OperationProgressSubscription,
@@ -25,9 +25,7 @@ from shared.result import Result
 class CurrentOperationProgressReader(OperationProgressReader):
     """Read authorized snapshots and wait on committed PostgreSQL notifications."""
 
-    def __init__(
-        self, module: PlatformModule, engine: AsyncEngine, settings: DatabaseSettings
-    ) -> None:
+    def __init__(self, module: HubFacade, engine: AsyncEngine, settings: DatabaseSettings) -> None:
         self._module = module
         self._engine = engine
         self._connect_timeout = settings.database_connect_timeout

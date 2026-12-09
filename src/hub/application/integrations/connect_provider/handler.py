@@ -8,10 +8,11 @@ from hub.application.interfaces.integrations import (
 )
 from hub.domain.integrations.connector import Connector
 from hub.domain.integrations.provider import Provider
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class ConnectProviderHandler(CommandHandler[ConnectProviderCommand]):
+@command_handler(ConnectProviderCommand)
+class ConnectProviderHandler:
     def __init__(self, repository: IntegrationRepository, github: GitHubProvider) -> None:
         self.repository, self.github = repository, github
 

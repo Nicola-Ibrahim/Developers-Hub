@@ -5,7 +5,7 @@ from typing import cast
 from identity.application.api_tokens.authenticate_api_token.query import AuthenticateApiTokenQuery
 from identity.application.api_tokens.authenticate_api_token.result import AuthenticatedPrincipal
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.errors import AuthenticationRejected
 from identity.domain.records import SessionPrincipal
@@ -18,7 +18,7 @@ from shared.result import Result
 
 
 class IdentityRequestAuthenticator:
-    def __init__(self, identity: IdentityModule) -> None:
+    def __init__(self, identity: IdentityFacade) -> None:
         self._identity = identity
 
     async def authenticate(self, credentials: RequestCredentials) -> TrustedIdentity:

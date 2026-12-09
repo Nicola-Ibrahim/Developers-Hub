@@ -6,10 +6,11 @@ from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import SessionPrincipal
 from identity.domain.session_errors import SessionAuthenticationRejected
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RotateCsrfHandler(CommandHandler[RotateCsrfCommand]):
+@command_handler(RotateCsrfCommand)
+class RotateCsrfHandler:
     def __init__(
         self,
         repository: SessionRepository,

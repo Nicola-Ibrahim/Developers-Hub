@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from api.app import create_app
 from api.platform.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
@@ -52,7 +52,7 @@ from identity.application.authentication.authenticate_session.handler import (
     AuthenticateSessionHandler,
 )
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import AuthenticationRejected
@@ -223,7 +223,7 @@ class FakePlatformQueries:
         raise AssertionError(type(query))
 
 
-class FakeIdentityModule:
+class FakeIdentityFacade:
     async def query(self, query):
         if isinstance(query, AuthenticateSessionQuery):
             if query.project_id is not None:
@@ -304,7 +304,7 @@ class ApiOnlyPlatformProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def platform_queries(
         self, credentials: RequestCredentials, authenticator: RequestAuthenticator
-    ) -> PlatformModule:
+    ) -> HubFacade:
         self.queries.credentials = credentials
         self.queries.authenticator = authenticator
         return self.queries
@@ -337,8 +337,8 @@ class ApiOnlyPlatformProvider(Provider):
         return reader
 
     @provide(scope=Scope.REQUEST)
-    def identity_module(self) -> IdentityModule:
-        return FakeIdentityModule()
+    def identity_module(self) -> IdentityFacade:
+        return FakeIdentityFacade()
 
     @provide(scope=Scope.REQUEST)
     def request_authenticator(self) -> RequestAuthenticator:

@@ -29,7 +29,7 @@ from api.platform.resources.schemas import (
     ResourceStatus,
     ResourceView,
 )
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.resource_management.delete_database.command import (
     DeleteDatabaseCommand,
 )
@@ -73,7 +73,7 @@ async def request_database(
     request: Request,
     response: Response,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
     idempotency_key: Annotated[
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
@@ -113,7 +113,7 @@ async def request_database(
 async def resources(
     project_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     status: ResourceStatus | None = None,
@@ -143,7 +143,7 @@ async def resources(
 )
 @inject
 async def resource(
-    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
+    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[HubFacade]
 ) -> ResourceView:
     query = GetResourceQuery(resource_id=resource_id)
     result = await module.query(query)
@@ -163,7 +163,7 @@ async def renew(
     resource_id: UUID,
     body: RenewRequest,
     _credentials: TargetCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> ResourceView:
     command = RenewDatabaseCommand(
         resource_id=resource_id,
@@ -192,7 +192,7 @@ async def delete_resource(
     request: Request,
     response: Response,
     _credentials: TargetCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> AcceptedWork:
     command = DeleteDatabaseCommand(resource_id=resource_id)
     result = await module.execute(command)
@@ -222,7 +222,7 @@ async def delete_resource(
 )
 @inject
 async def connection(
-    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
+    resource_id: UUID, _credentials: TargetCredentials, module: FromDishka[HubFacade]
 ) -> ConnectionView:
     query = GetDatabaseConnectionQuery(resource_id=resource_id)
     result = await module.query(query)
@@ -241,7 +241,7 @@ async def connection(
 async def activity(
     project_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
     cursor: str | None = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     event_type: Annotated[str | None, Query(min_length=1, max_length=64)] = None,

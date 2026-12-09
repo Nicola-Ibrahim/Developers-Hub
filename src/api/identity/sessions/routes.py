@@ -30,7 +30,7 @@ from api.identity.sessions.schemas import (
 from api.settings.config import BrowserCookiePolicy
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
@@ -43,7 +43,7 @@ router = APIRouter()
 async def browser_me(
     credentials: BrowserIdentity,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> BrowserIdentityResponse:
     query = AuthenticateSessionQuery(
         session_token=require_cookie_session(credentials),
@@ -68,7 +68,7 @@ async def browser_me(
 async def rotate_browser_csrf(
     credentials: BrowserIdentity,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> BrowserSessionResponse:
     command = RotateCsrfCommand(session_token=require_cookie_session(credentials))
     result = await module.execute(command)
@@ -87,7 +87,7 @@ async def rotate_browser_csrf(
 async def sessions(
     actor: IdentityPrincipal,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
     current: Annotated[bool | None, Query()] = None,
@@ -133,7 +133,7 @@ async def revoke_session(
     actor: IdentityPrincipal,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> Response:
     command = RevokeSessionCommand(
         actor_id=actor.user_id,
@@ -159,7 +159,7 @@ async def change_password(
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
     response: Response,
     cookie_policy: FromDishka[BrowserCookiePolicy],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> Response:
     command = ChangePasswordCommand(
         actor_id=actor.user_id,

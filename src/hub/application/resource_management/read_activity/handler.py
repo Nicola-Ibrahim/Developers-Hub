@@ -5,10 +5,11 @@ from hub.application.interfaces.resources import (
 from hub.application.resource_management.read_activity.query import (
     ListResourceActivityQuery,
 )
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListResourceActivityQueryHandler(QueryHandler[ListResourceActivityQuery]):
+@query_handler(ListResourceActivityQuery)
+class ListResourceActivityQueryHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 

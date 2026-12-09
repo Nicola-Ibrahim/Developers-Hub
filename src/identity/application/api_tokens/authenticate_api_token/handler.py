@@ -7,10 +7,11 @@ from identity.domain.aggregates.api_token import AuthenticatedPrincipal as Domai
 from identity.domain.errors import AuthenticationRejected
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.value_objects.api_token_secret import ApiTokenSecret
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class AuthenticateApiTokenHandler(QueryHandler[AuthenticateApiTokenQuery]):
+@query_handler(AuthenticateApiTokenQuery)
+class AuthenticateApiTokenHandler:
     def __init__(self, repository: ApiTokenRepository, hasher: TokenHasher) -> None:
         self.repository = repository
         self.hasher = hasher

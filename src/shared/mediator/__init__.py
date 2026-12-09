@@ -1,19 +1,20 @@
 """Public command, query, and dispatch types."""
 
+from shared.mediator.decorators import command_handler, query_handler
+from shared.mediator.discovery import HandlerDiscovery
 from shared.mediator.errors import RegistrationError, UnsupportedCommandOrQuery
-from shared.mediator.inspector import HandlerInspector
 from shared.mediator.mediator import Mediator
-from shared.mediator.messages import Command, CommandHandler, Query, QueryHandler
+from shared.mediator.messages import Command, Query
 from shared.mediator.registry import HandlerRegistry
 
 __all__ = [
     "Command",
-    "CommandHandler",
-    "HandlerInspector",
+    "HandlerDiscovery",
     "HandlerRegistry",
     "Mediator",
     "Query",
-    "QueryHandler",
     "RegistrationError",
     "UnsupportedCommandOrQuery",
+    "command_handler",
+    "query_handler",
 ]

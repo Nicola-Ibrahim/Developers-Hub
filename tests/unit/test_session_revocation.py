@@ -4,9 +4,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from dishka import Provider, Scope, make_async_container, provide
+from handler_registries import IDENTITY_HANDLERS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend_composition import (
+from api.composition import (
     IdentityPlatformIntegrationProvider,
 )
 from backend_settings import BackendSettings
@@ -30,7 +31,7 @@ from identity.application.sessions.select_active_project.handler import SelectAc
 from identity.domain.aggregates.session import Session
 from identity.domain.records import SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.infra.providers import IdentityProvider
+from identity.module import IdentityModule
 from shared.authorization.credentials import RequestCredentials
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -182,7 +183,7 @@ def test_action_handlers_get_fresh_sessions_and_share_each_uow_session() -> None
     async def verify() -> None:
         container = make_async_container(
             RootProvider(),
-            IdentityProvider(),
+            IdentityModule(IDENTITY_HANDLERS),
             IdentityPlatformIntegrationProvider(),
             context={PersonalTokenPolicy: PersonalTokenPolicy(("catalog:read",))},
         )

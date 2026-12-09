@@ -28,7 +28,7 @@ from identity.application.api_tokens.create_personal_token.command import Create
 from identity.application.api_tokens.list_personal_tokens.query import ListPersonalTokensQuery
 from identity.application.api_tokens.revoke_personal_token.command import RevokePersonalTokenCommand
 from identity.application.api_tokens.rotate_personal_token.command import RotatePersonalTokenCommand
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.domain.records import PersonalApiToken
 
 router = APIRouter()
@@ -50,7 +50,7 @@ def _view(item: PersonalApiToken) -> PersonalTokenResponse:
 async def list_tokens(
     actor: IdentityPrincipal,
     response: Response,
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
     project_id: Annotated[UUID | None, Query()] = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
@@ -82,7 +82,7 @@ async def create_token(
     actor: IdentityPrincipal,
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> PersonalTokenSecretResponse:
     command = CreatePersonalTokenCommand(
         actor_id=actor.user_id,
@@ -114,7 +114,7 @@ async def rotate_token(
     actor: IdentityPrincipal,
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> PersonalTokenSecretResponse:
     actor_id = actor.user_id
     command = RotatePersonalTokenCommand(actor_id=actor_id, token_id=token_id)
@@ -139,7 +139,7 @@ async def revoke_token(
     actor: IdentityPrincipal,
     response: Response,
     _csrf_token: Annotated[str, Header(alias=CSRF_HEADER)],
-    module: FromDishka[IdentityModule],
+    module: FromDishka[IdentityFacade],
 ) -> Response:
     actor_id = actor.user_id
     command = RevokePersonalTokenCommand(actor_id=actor_id, token_id=token_id)

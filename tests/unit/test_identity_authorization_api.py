@@ -16,7 +16,7 @@ from identity.application.authentication.authenticate_session.query import Authe
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginResult
 from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.interfaces.dispatch import IdentityModule
+from identity.application.interfaces.facade import IdentityFacade
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.application.profile.read_profile.query import ProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
@@ -119,7 +119,7 @@ class Bindings(Provider):
         self.authorizer = authorizer
 
     @provide(scope=Scope.REQUEST)
-    def module(self) -> IdentityModule:
+    def module(self) -> IdentityFacade:
         return self.identity
 
     @provide(scope=Scope.REQUEST)

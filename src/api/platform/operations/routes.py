@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from api.core.dependencies import TargetCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.platform.operations.schemas import OperationView
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
@@ -38,7 +38,7 @@ _TERMINAL_OPERATION_STATUSES = {"succeeded", "failed", "cancelled"}
 )
 @inject
 async def operation(
-    operation_id: UUID, _credentials: TargetCredentials, module: FromDishka[PlatformModule]
+    operation_id: UUID, _credentials: TargetCredentials, module: FromDishka[HubFacade]
 ) -> OperationView:
     query = GetOperationQuery(operation_id=operation_id)
     result = await module.query(query)

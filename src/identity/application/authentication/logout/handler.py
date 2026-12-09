@@ -4,10 +4,11 @@ from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.interfaces.security import TokenHasher
 from identity.application.shared.results import SessionLogout
 from identity.domain.interfaces.session_repository import SessionRepository
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class LogoutHandler(CommandHandler[LogoutCommand]):
+@command_handler(LogoutCommand)
+class LogoutHandler:
     def __init__(
         self,
         sessions: SessionRepository,

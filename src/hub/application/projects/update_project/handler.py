@@ -3,10 +3,11 @@ from hub.application.projects.result import ProjectDetails
 from hub.application.projects.update_project.command import UpdateProjectCommand
 from hub.application.shared.errors import resource_not_found
 from hub.domain.projects.project_identifier import ProjectIdentifier
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class UpdateProjectHandler(CommandHandler[UpdateProjectCommand]):
+@command_handler(UpdateProjectCommand)
+class UpdateProjectHandler:
     def __init__(self, repository: ProjectRepository) -> None:
         self.repository = repository
 

@@ -35,7 +35,7 @@ from hub.application.integrations.list_repository_members.query import ListRepos
 from hub.application.integrations.revoke_repository_access.command import (
     RevokeRepositoryAccessCommand,
 )
-from hub.application.interfaces.module import PlatformModule
+from hub.application.interfaces.facade import HubFacade
 
 router = APIRouter(tags=["integrations"])
 
@@ -51,7 +51,7 @@ async def connect_github(
     project_id: UUID,
     _credentials: ProjectCredentials,
     body: ConnectProviderRequest,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> ConnectorView:
     command = ConnectProviderCommand(
         project_id=project_id,
@@ -67,7 +67,7 @@ async def connect_github(
 @router.get("/projects/{project_id}/connectors", response_model=list[ConnectorView])
 @inject
 async def list_connectors(
-    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
+    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[HubFacade]
 ) -> list[ConnectorView]:
     query = ListConnectorsQuery(project_id=project_id)
     result = await module.query(query)
@@ -87,7 +87,7 @@ async def disconnect_github(
     project_id: UUID,
     connector_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = DisconnectProviderCommand(project_id=project_id, connector_id=connector_id)
     result = await module.execute(command)
@@ -104,7 +104,7 @@ async def available_repositories(
     project_id: UUID,
     connector_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[AvailableRepositoryView]:
     query = ListAvailableRepositoriesQuery(project_id=project_id, connector_id=connector_id)
     result = await module.query(query)
@@ -125,7 +125,7 @@ async def connect_repository(
     project_id: UUID,
     body: ConnectRepositoryRequest,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> RepositoryView:
     command = ConnectRepositoryCommand(
         project_id=project_id,
@@ -141,7 +141,7 @@ async def connect_repository(
 @router.get("/projects/{project_id}/repositories", response_model=list[RepositoryView])
 @inject
 async def list_repositories(
-    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[PlatformModule]
+    project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[HubFacade]
 ) -> list[RepositoryView]:
     query = ListRepositoriesQuery(project_id=project_id)
     result = await module.query(query)
@@ -157,7 +157,7 @@ async def get_repository(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> RepositoryView:
     query = GetRepositoryQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
@@ -176,7 +176,7 @@ async def disconnect_repository(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = DisconnectRepositoryCommand(project_id=project_id, repository_id=repository_id)
     result = await module.execute(command)
@@ -196,7 +196,7 @@ async def grant_repository_access(
     user_id: UUID,
     body: RepositoryAccessRequest,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = GrantRepositoryAccessCommand(
         project_id=project_id,
@@ -220,7 +220,7 @@ async def revoke_repository_access(
     repository_id: UUID,
     user_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> Response:
     command = RevokeRepositoryAccessCommand(
         project_id=project_id,
@@ -241,7 +241,7 @@ async def list_repository_members(
     project_id: UUID,
     repository_id: UUID,
     _credentials: ProjectCredentials,
-    module: FromDishka[PlatformModule],
+    module: FromDishka[HubFacade],
 ) -> list[RepositoryMemberView]:
     query = ListRepositoryMembersQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)

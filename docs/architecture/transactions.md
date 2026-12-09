@@ -78,7 +78,7 @@ config:
 ---
 sequenceDiagram
     participant API as API
-    participant M as IdentityModule
+    participant M as IdentityFacade
     participant H as LoginHandler
     participant U as UnitOfWork
     participant R as Identity Repositories
@@ -129,11 +129,11 @@ This is the successful login path. Each action resolves its own handler and sess
 
 ## Transaction boundaries
 
-- Modules own ordinary action transaction completion; handlers do not receive a transaction manager or AsyncSession.
+- Facades own ordinary action transaction completion; handlers do not receive a transaction manager or AsyncSession.
 - Repositories may flush but must not independently commit an action.
 - State, operations and required outbox records commit atomically.
 - Separate actions cannot be rolled back as one transaction.
 - Worker and relay persistence uses separate short transactions. External Docker effects do not run inside a long-lived state transaction.
 - Current GitHub delivery calls can execute inside an action transaction; reducing that boundary is an architectural improvement, not implemented behavior.
 
-Sources: [SQLAlchemy Session basics](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) · [Transaction manager](../../src/shared/db/unit_of_work.py) · [IdentityModule](../../src/identity/infra/module.py)
+Sources: [SQLAlchemy Session basics](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) · [Transaction manager](../../src/shared/db/unit_of_work.py) · [IdentityFacade](../../src/identity/infra/facade.py)

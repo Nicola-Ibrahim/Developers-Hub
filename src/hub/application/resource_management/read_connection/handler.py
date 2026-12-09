@@ -10,10 +10,11 @@ from hub.application.resource_management.read_connection.query import (
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class GetDatabaseConnectionQueryHandler(QueryHandler[GetDatabaseConnectionQuery]):
+@query_handler(GetDatabaseConnectionQuery)
+class GetDatabaseConnectionQueryHandler:
     def __init__(
         self, repository: ResourceRepository, cipher: ResourceCredentialCipher | None
     ) -> None:

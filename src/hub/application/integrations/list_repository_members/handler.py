@@ -1,9 +1,10 @@
 from hub.application.integrations.list_repository_members.query import ListRepositoryMembersQuery
 from hub.application.interfaces.integrations import IntegrationRepository, RepositoryMember
-from shared.mediator import QueryHandler
+from shared.mediator import query_handler
 
 
-class ListRepositoryMembersHandler(QueryHandler[ListRepositoryMembersQuery]):
+@query_handler(ListRepositoryMembersQuery)
+class ListRepositoryMembersHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 

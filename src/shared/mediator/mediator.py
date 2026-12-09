@@ -39,14 +39,13 @@ class Mediator:
         self, command_or_query: Command[ResponseT] | Query[ResponseT]
     ) -> ResponseT:
         if isinstance(command_or_query, Command):
-            registered = self._registry.commands
             kind = "command"
+            handler_type = self._registry.commands.get(type(command_or_query))
         elif isinstance(command_or_query, Query):
-            registered = self._registry.queries
             kind = "query"
+            handler_type = self._registry.queries.get(type(command_or_query))
         else:
             raise UnsupportedCommandOrQuery("Unsupported command or query")
-        handler_type = registered.get(type(command_or_query))
         if handler_type is None:
             raise UnsupportedCommandOrQuery(f"Unsupported {kind}")
         # The registry stores runtime classes, so the registered pairing supplies the type.

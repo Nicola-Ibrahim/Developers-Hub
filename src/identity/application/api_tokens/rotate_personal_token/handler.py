@@ -6,10 +6,11 @@ from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PersonalTokenRotation
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.records import ApiTokenAuditEvent
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RotatePersonalTokenHandler(CommandHandler[RotatePersonalTokenCommand]):
+@command_handler(RotatePersonalTokenCommand)
+class RotatePersonalTokenHandler:
     def __init__(
         self,
         tokens: ApiTokenRepository,

@@ -20,10 +20,11 @@ from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
-from shared.mediator import CommandHandler
+from shared.mediator import command_handler
 
 
-class RequestTemporaryDatabaseHandler(CommandHandler[RequestTemporaryDatabaseCommand]):
+@command_handler(RequestTemporaryDatabaseCommand)
+class RequestTemporaryDatabaseHandler:
     def __init__(
         self,
         repository: ResourceRepository,
