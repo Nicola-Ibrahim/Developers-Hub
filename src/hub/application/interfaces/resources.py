@@ -133,16 +133,6 @@ class ResourceConnectionSecret:
     key_id: str
 
 
-@dataclass(frozen=True)
-class ResourceActivity:
-    id: UUID
-    actor_id: UUID | None
-    resource_id: UUID
-    operation_id: UUID
-    action: str
-    created_at: datetime
-
-
 class ResourceRepository(ABC):
     """Resource aggregate persistence used by application use cases and queries."""
 
@@ -172,7 +162,6 @@ class ResourceRepository(ABC):
         project_id: UUID,
         actor_id: UUID,
         lifecycle: ResourceLifecycle,
-        admission: ResourceAdmission,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest: ...
@@ -186,31 +175,17 @@ class ResourceRepository(ABC):
     async def current_time(self) -> datetime: ...
 
     @abstractmethod
-    async def save_renewal(
-        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
-    ) -> ResourceSnapshot: ...
+    async def save_renewal(self, lifecycle: ResourceLifecycle) -> ResourceSnapshot: ...
 
     @abstractmethod
     async def save_deletion(
-        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
+        self, lifecycle: ResourceLifecycle, *, now: datetime
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
     async def connection(
-        self, *, project_id: UUID, actor_id: UUID, resource_id: UUID, now: datetime
+        self, *, project_id: UUID, resource_id: UUID
     ) -> ResourceConnectionSecret: ...
-
-    @abstractmethod
-    async def activity(
-        self,
-        project_id: UUID,
-        limit: int,
-        *,
-        after: tuple[datetime, UUID] | None = None,
-        event_type: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> tuple[ResourceActivity, ...]: ...
 
     @abstractmethod
     async def list_resources(

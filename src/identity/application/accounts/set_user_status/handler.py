@@ -42,7 +42,7 @@ class SetUserStatusHandler:
                 current_project_ids=tuple(project_id for project_id, _, _ in facts),
                 membership_facts=facts,
             )
-        await self.users.save_user_status(actor_id=command.actor_id, user=updated, now=now)
+        await self.users.save_user_status(user=updated, now=now)
         if not command.active:
             await self.project_access.demote_admin_memberships(command.user_id)
             await self.sessions.revoke_user_sessions(command.user_id, now)

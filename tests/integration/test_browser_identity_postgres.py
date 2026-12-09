@@ -46,13 +46,13 @@ from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
 from identity.application.sessions.rotate_csrf.handler import RotateCsrfHandler
 from identity.domain.errors import IdentityValidationError
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import (
     LoginThrottleRow,
     SessionRow,
 )
 from identity.infra.persistence.models.user import InternalUserRow, PasswordSetupRow
-from identity.infra.persistence.repositories.sessions import identity_repositories_for_session
+from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
+from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
 from identity.infra.security.jwt import JwtSessionTokens
 from identity.infra.security.opaque_secrets import PepperedTokenHasher, SecureTokenGenerator
 from identity.infra.security.passwords import Argon2idPasswordHasher
@@ -66,18 +66,17 @@ PASSWORD = "local-safe-test-password"
 
 
 def _identity_repositories(session):
-    return identity_repositories_for_session(session, SQLAlchemyProjectAccessRules(session))
+    rules = SQLAlchemyProjectAccessRules(session)
+    users = SQLAlchemyUserRepository(session)
+    return users, SQLAlchemySessionRepository(session, users, rules)
 
 
 def _project_access_repository(session):
     rules = SQLAlchemyProjectAccessRules(session)
-    _, activity = identity_repositories_for_session(session, rules)
     return SQLAlchemyProjectMembershipRepository(
         session=session,
         rules=rules,
         user_row=InternalUserRow,
-        record_activity=activity.record_project_access_activity,
-        validation_error=IdentityValidationError,
     )
 
 
@@ -387,7 +386,6 @@ def test_browser_session_survives_service_restart_and_revokes_on_password_reset(
             assert stored.token_digest != changed.session_token
             assert stored.csrf_digest != changed.csrf_token
             assert throttle is not None and throttle.failures == 0
-            assert session.query(IdentityActivityRow).filter_by(subject_id=user_id).count() >= 4
 
     try:
         asyncio.run(exercise())
@@ -424,17 +422,6 @@ def test_concurrent_password_setup_issuers_leave_one_setup_active(postgres_engin
         assert len(setups) == 2
         assert len(active) == 1
         assert active[0].digest in digests
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(IdentityActivityRow)
-                .where(
-                    IdentityActivityRow.subject_id == user_id,
-                    IdentityActivityRow.action == "password_setup_issued",
-                )
-            )
-            == 2
-        )
 
 
 def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(postgres_engine):
@@ -475,14 +462,6 @@ def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(post
         old_setup = next(setup for setup in setups if setup.digest == service.digest(old_secret))
         active = [setup for setup in setups if setup.consumed_at is None]
         user = session.get(InternalUserRow, user_id)
-        consume_audits = session.scalar(
-            select(func.count())
-            .select_from(IdentityActivityRow)
-            .where(
-                IdentityActivityRow.subject_id == user_id,
-                IdentityActivityRow.action == "password_setup_consumed",
-            )
-        )
         assert old_setup.consumed_at is not None
         assert len(active) == 1
         assert active[0].digest == service.digest(new_secret)
@@ -490,7 +469,6 @@ def test_password_setup_consume_racing_new_setup_invalidation_is_serialized(post
             assert user.password_hash != original_hash
         else:
             assert user.password_hash == original_hash
-        assert consume_audits == int(consumed.completed)
 
 
 def test_password_setup_credential_stays_invalid_after_user_disable_and_reenable(postgres_engine):
@@ -561,9 +539,6 @@ def test_persistent_username_throttle_blocks_retries_without_revealing_account(p
             assert session.query(SessionRow).count() == 0
             unknown_throttle = session.get(LoginThrottleRow, service.digest(unknown_name))
             assert unknown_throttle is not None and unknown_throttle.failures == 1
-            assert (
-                session.query(IdentityActivityRow).filter_by(action="login_rejected").count() == 8
-            )
 
     try:
         asyncio.run(exercise())

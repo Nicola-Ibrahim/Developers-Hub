@@ -1,15 +1,14 @@
 """Aggregate persistence for resource requests and lifecycle transitions."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.resources import (
-    ResourceActivity,
     ResourceConnectionSecret,
     ResourceRepository,
     ResourceSnapshot,
@@ -41,7 +40,6 @@ from hub.infra.persistence.models.resources import (
     QuotaBudget,
     Reservation,
     Resource,
-    ResourceActivityRow,
     ResourceSecret,
 )
 from hub.infra.persistence.outbox import enqueue_resource_operation
@@ -146,9 +144,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
         return now.astimezone(UTC)
 
-    async def save_renewal(
-        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
-    ) -> ResourceSnapshot:
+    async def save_renewal(self, lifecycle: ResourceLifecycle) -> ResourceSnapshot:
         resource = await self._session.scalar(
             select(Resource)
             .where(
@@ -160,27 +156,10 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         if resource is None:
             raise resource_not_found()
         apply_resource_lifecycle(resource, lifecycle)
-        operation = await self._session.scalar(
-            select(Operation)
-            .where(Operation.resource_id == resource.id)
-            .order_by(Operation.created_at)
-            .limit(1)
-        )
-        if operation is not None:
-            self._session.add(
-                ResourceActivityRow(
-                    actor_id=actor_id,
-                    project_id=resource.project_id,
-                    resource_id=resource.id,
-                    operation_id=operation.id,
-                    action="resource_renewed",
-                    created_at=now,
-                )
-            )
         return _snapshot(resource)
 
     async def save_deletion(
-        self, lifecycle: ResourceLifecycle, *, actor_id: UUID, now: datetime
+        self, lifecycle: ResourceLifecycle, *, now: datetime
     ) -> AcceptedResourceRequest:
         resource = await self._session.scalar(
             select(Resource)
@@ -194,14 +173,12 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise resource_not_found()
         apply_resource_lifecycle(resource, lifecycle)
         resource.deletion_reason = "requested"
-        operation = await self.mark_for_deletion(resource, "requested", actor_id, now)
+        operation = await self.mark_for_deletion(resource, "requested", now)
         return AcceptedResourceRequest(
             resource.id, operation.id, cast(OperationStatus, operation.status)
         )
 
-    async def mark_for_deletion(
-        self, resource: Resource, reason: str, actor_id: UUID | None, now: datetime
-    ) -> Operation:
+    async def mark_for_deletion(self, resource: Resource, reason: str, now: datetime) -> Operation:
         lifecycle = resource_lifecycle_from_row(resource).request_deletion()
         apply_resource_lifecycle(resource, lifecycle)
         resource.deletion_reason = reason
@@ -235,16 +212,6 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             self._session.add(operation)
             await self._session.flush()
             should_enqueue = True
-            self._session.add(
-                ResourceActivityRow(
-                    actor_id=actor_id,
-                    project_id=resource.project_id,
-                    resource_id=resource.id,
-                    operation_id=operation.id,
-                    action="resource_deletion_requested",
-                    created_at=now,
-                )
-            )
         elif operation.status in {"failed", "cancelled"}:
             requeued = resource_operation_from_row(operation).requeue(now)
             apply_resource_operation(operation, requeued)
@@ -253,9 +220,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             await enqueue_resource_operation(self._session, operation.id, now)
         return operation
 
-    async def connection(
-        self, *, project_id: UUID, actor_id: UUID, resource_id: UUID, now: datetime
-    ) -> ResourceConnectionSecret:
+    async def connection(self, *, project_id: UUID, resource_id: UUID) -> ResourceConnectionSecret:
         resource = await self._session.scalar(
             select(Resource)
             .where(Resource.id == resource_id, Resource.project_id == project_id)
@@ -268,67 +233,12 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise PlatformRequestError(
                 "resource_not_ready", "Resource access is not available", 409
             )
-        operation = await self._session.scalar(
-            select(Operation)
-            .where(Operation.resource_id == resource.id)
-            .order_by(Operation.created_at)
-            .limit(1)
-        )
-        if operation is not None:
-            self._session.add(
-                ResourceActivityRow(
-                    actor_id=actor_id,
-                    project_id=resource.project_id,
-                    resource_id=resource.id,
-                    operation_id=operation.id,
-                    action="resource_connection_accessed",
-                    created_at=now,
-                )
-            )
         return ResourceConnectionSecret(
             resource_id=resource.id,
             host=str(resource.endpoint["host"]),
             port=int(resource.endpoint["port"]),
             ciphertext=secret.ciphertext,
             key_id=secret.key_id,
-        )
-
-    async def activity(
-        self,
-        project_id: UUID,
-        limit: int,
-        *,
-        after: tuple[datetime, UUID] | None = None,
-        event_type: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> tuple[ResourceActivity, ...]:
-        statement = select(ResourceActivityRow).where(ResourceActivityRow.project_id == project_id)
-        if after is not None:
-            statement = statement.where(
-                tuple_(ResourceActivityRow.created_at, ResourceActivityRow.id) < after
-            )
-        if event_type is not None:
-            statement = statement.where(ResourceActivityRow.action == event_type)
-        if since is not None:
-            statement = statement.where(ResourceActivityRow.created_at >= since)
-        if until is not None:
-            statement = statement.where(ResourceActivityRow.created_at <= until)
-        rows = await self._session.scalars(
-            statement.order_by(
-                ResourceActivityRow.created_at.desc(), ResourceActivityRow.id.desc()
-            ).limit(limit)
-        )
-        return tuple(
-            ResourceActivity(
-                id=row.id,
-                actor_id=row.actor_id,
-                resource_id=row.resource_id,
-                operation_id=row.operation_id,
-                action=row.action,
-                created_at=row.created_at,
-            )
-            for row in rows
         )
 
     async def list_resources(
@@ -409,7 +319,6 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         project_id: UUID,
         actor_id: UUID,
         lifecycle: ResourceLifecycle,
-        admission: ResourceAdmission,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest:
@@ -442,12 +351,6 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     cast(OperationStatus, operation.status),
                 )
 
-            if (
-                admission.project_id != project_id
-                or admission.environment_id != requested_resource.environment_id
-                or admission.target_id != requested_resource.specification.target_id
-            ):
-                raise resource_not_found()
             state = requested_resource
             now = state.created_at
             resource_id, operation_id = state.id, uuid4()
@@ -476,16 +379,22 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 created_at=now,
                 expires_at=state.lease.expires_at,
             )
-            operation = Operation(
-                id=operation_id,
+            requested_operation = ResourceOperation.provisioning_requested(
+                operation_id=operation_id,
                 resource_id=resource_id,
-                resource_revision=1,
-                action="provision",
-                status="pending",
-                attempts=0,
-                next_attempt_at=now,
-                deadline_at=now + timedelta(minutes=5),
-                provider_outcome_uncertain=False,
+                revision=state.generation,
+                now=now,
+            )
+            operation = Operation(
+                id=requested_operation.id,
+                resource_id=requested_operation.resource_id,
+                resource_revision=requested_operation.resource_revision,
+                action=requested_operation.action,
+                status=requested_operation.status,
+                attempts=requested_operation.attempts,
+                next_attempt_at=requested_operation.next_attempt_at,
+                deadline_at=requested_operation.deadline_at,
+                provider_outcome_uncertain=requested_operation.provider_outcome_uncertain,
                 created_at=now,
             )
             # Explicit parent flushes keep insertion order independent of ORM
@@ -511,14 +420,6 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                         request_hash=request_hash,
                         resource_id=resource_id,
                         operation_id=operation_id,
-                        created_at=now,
-                    ),
-                    ResourceActivityRow(
-                        actor_id=actor_id,
-                        project_id=state.project_id,
-                        resource_id=resource_id,
-                        operation_id=operation_id,
-                        action="resource_requested",
                         created_at=now,
                     ),
                 ]

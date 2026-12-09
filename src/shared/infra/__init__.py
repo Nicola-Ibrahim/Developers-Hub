@@ -1,1 +1,1 @@
-"""Neutral database, audit and readiness infrastructure."""
+"""Neutral database and readiness infrastructure."""

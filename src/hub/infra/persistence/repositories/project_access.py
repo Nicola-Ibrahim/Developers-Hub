@@ -1,12 +1,5 @@
-"""Project access writes and member projections on a caller-owned transaction.
+"""Project membership persistence and scoped member projections."""
 
-The user ORM row, audit callback, and validation error factory are supplied by Identity at
-composition time. Identity still owns account records and audit semantics; this
-adapter owns project membership SQL and uses the existing session and rule query.
-"""
-
-from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -22,9 +15,6 @@ from hub.infra.persistence.models.project_access import (
 )
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.infra.persistence.models.user import InternalUserRow
-
-AuditActivity = Callable[[UUID | None, UUID, UUID | None, str, str, datetime], Awaitable[None]]
-ValidationErrorFactory = Callable[[str], Exception]
 
 
 async def _project_ids_for_member(session: AsyncSession, user_id: UUID) -> tuple[UUID, ...]:
@@ -137,14 +127,10 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
         user_row: type[Any],
-        record_activity: AuditActivity,
-        validation_error: ValidationErrorFactory,
     ) -> None:
         self._session = session
         self._rules = rules
         self._user = user_row
-        self._record_activity = record_activity
-        self._validation_error = validation_error
 
     async def membership_state(
         self, *, user_id: UUID, project_id: UUID
@@ -165,12 +151,9 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
     async def save_membership(
         self,
         *,
-        actor_id: UUID | None,
         membership: ProjectMembership | None,
         user_id: UUID,
         project_id: UUID,
-        now: datetime,
-        activity_action: str = "membership_changed",
     ) -> None:
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
@@ -188,9 +171,6 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
             )
         else:
             row.role = membership.role.value
-        await self._record_activity(
-            actor_id, user_id, project_id, activity_action, "succeeded", now
-        )
 
     async def lock_project_membership_admin_scope(self, project_id: UUID) -> bool:
         project = await self._session.scalar(

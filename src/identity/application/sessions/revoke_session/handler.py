@@ -8,10 +8,7 @@ from shared.mediator import command_handler
 
 @command_handler(RevokeSessionCommand)
 class RevokeSessionHandler:
-    def __init__(
-        self,
-        sessions: SessionRepository,
-    ) -> None:
+    def __init__(self, sessions: SessionRepository) -> None:
         self.sessions = sessions
 
     async def execute(self, command: RevokeSessionCommand) -> SessionRevocation:

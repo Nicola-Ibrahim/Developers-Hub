@@ -45,7 +45,6 @@ from migrations.metadata import registered_metadata
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
-from shared.infra.persistence.audit import AuditEvent
 
 pytestmark = pytest.mark.postgres
 PEPPER = "test-only-token-pepper-" * 3
@@ -229,6 +228,13 @@ def test_migrations_roundtrip_and_metadata_match(postgres_engine):
         assert set(inspect(connection).get_table_names()) == {"alembic_version"}
         command.upgrade(migration_config(connection), "head")
         assert compare_metadata(MigrationContext.configure(connection), registered_metadata()) == []
+        command.downgrade(migration_config(connection), "3c719e4a6b22")
+        historical_tables = set(inspect(connection).get_table_names())
+        assert {"audit_events", "identity_activity", "resource_activity"} <= historical_tables
+        command.upgrade(migration_config(connection), "head")
+        migrated_tables = set(inspect(connection).get_table_names())
+        assert not {"audit_events", "identity_activity", "resource_activity"} & migrated_tables
+        assert compare_metadata(MigrationContext.configure(connection), registered_metadata()) == []
 
 
 def test_issue_authenticate_and_revoke(postgres_engine, capsys):
@@ -237,7 +243,6 @@ def test_issue_authenticate_and_revoke(postgres_engine, capsys):
         record = session.get(ApiAccessTokenRow, token_id)
         assert record.digest != token
         assert token not in record.digest
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 1
     with client_for(postgres_engine) as client:
         assert client.get("/health/ready").status_code == 200
         headers = {"Authorization": "Bearer " + token}
@@ -307,7 +312,6 @@ def test_failed_commit_rolls_back_new_token(postgres_engine):
         assert session.scalar(select(func.count()).select_from(InternalUserRow)) == 1
         assert session.scalar(select(func.count()).select_from(ProjectMembershipRow)) == 1
         assert session.scalar(select(func.count()).select_from(ApiAccessTokenRow)) == 0
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
 
 
 def test_readiness_requires_expected_migration(postgres_engine):
@@ -453,7 +457,6 @@ def test_disabled_account_cannot_receive_token_for_current_membership(postgres_e
         # Project registration is already committed independently of identity token issuance.
         assert session.scalar(select(func.count()).select_from(ProjectRow)) == 2
         assert session.scalar(select(func.count()).select_from(ProjectMembershipRow)) == 2
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 1
 
 
 @pytest.mark.parametrize("account_exists", [False, True])
@@ -501,19 +504,16 @@ def test_token_issuance_does_not_create_missing_account_or_membership(
         )
         assert session.scalar(select(func.count()).select_from(ProjectMembershipRow)) == 0
         assert session.scalar(select(func.count()).select_from(ApiAccessTokenRow)) == 0
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
 
 
-def test_revoke_is_idempotent_and_does_not_duplicate_audit(postgres_engine):
+def test_revoke_is_idempotent(postgres_engine):
     token_id, _ = issue(postgres_engine)
     assert revoke(postgres_engine, token_id)
     assert revoke(postgres_engine, token_id)
     assert not revoke(postgres_engine, uuid4())
-    with Session(postgres_engine) as session:
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 2
 
 
-def test_concurrent_token_revocation_preserves_first_timestamp_and_single_audit(postgres_engine):
+def test_concurrent_token_revocation_preserves_first_timestamp(postgres_engine):
     token_id, _ = issue(postgres_engine)
     database = async_engine_for(postgres_engine)
     sessions = async_sessionmaker(database, expire_on_commit=False)
@@ -544,9 +544,6 @@ def test_concurrent_token_revocation_preserves_first_timestamp_and_single_audit(
                     async def revoke_api_token(self, token_id, revoked_at):
                         first_revocation_times.append(revoked_at)
                         await repository.revoke_api_token(token_id, revoked_at)
-
-                    async def record_token_audit(self, event):
-                        await repository.record_token_audit(event)
 
                 return await unit.run(lambda: action(PausingRepository()), lambda result: result)
 
@@ -616,26 +613,7 @@ def test_concurrent_token_revocation_preserves_first_timestamp_and_single_audit(
         token = session.get(ApiAccessTokenRow, token_id)
         assert first_revocation_times == [token.revoked_at]
         persisted_revocation = token.revoked_at
-        revocation_audits = session.scalars(
-            select(AuditEvent).where(
-                AuditEvent.action == "token_revoked",
-                AuditEvent.request_id == token_id,
-            )
-        ).all()
-        assert len(revocation_audits) == 1
-        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 2
 
     assert revoke(postgres_engine, token_id)
     with Session(postgres_engine) as session:
         assert session.get(ApiAccessTokenRow, token_id).revoked_at == persisted_revocation
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(AuditEvent)
-                .where(
-                    AuditEvent.action == "token_revoked",
-                    AuditEvent.request_id == token_id,
-                )
-            )
-            == 1
-        )

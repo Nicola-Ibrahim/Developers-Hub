@@ -15,9 +15,10 @@ class RevokePersonalTokenHandler:
         locked_token = await self.tokens.lock_personal_token(command.token_id)
         if locked_token is None or locked_token.user_id != command.actor_id:
             return PersonalTokenRevocation(command.token_id, revoked=False)
+        now = datetime.now(UTC)
         revoked = await self.tokens.revoke_personal_token(
             user_id=command.actor_id,
             token_id=command.token_id,
-            now=datetime.now(UTC),
+            now=now,
         )
         return PersonalTokenRevocation(command.token_id, revoked=revoked)

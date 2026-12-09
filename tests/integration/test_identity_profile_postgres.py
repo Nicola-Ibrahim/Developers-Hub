@@ -15,10 +15,8 @@ from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.interfaces.facade import IdentityFacade
 from identity.application.profile.read_profile.query import ProfileQuery
-from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.infra.persistence.models.activity import IdentityActivityRow
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import InternalUserRow
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
@@ -27,7 +25,7 @@ from shared.db.settings import DatabaseSettings
 pytestmark = pytest.mark.postgres
 
 
-def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back(
+def test_profile_is_user_owned_and_csrf_failure_rolls_back(
     postgres_engine,
 ):
     first_user_id, _first_project_id, first_user_name = seed_user(postgres_engine)
@@ -94,27 +92,6 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
                 )
                 assert second_profile_after_change.display_name is None
 
-                first_history = await dispatch_browser(
-                    identity.query,
-                    credentials,
-                    SessionCredentials(first_login.session_token),
-                    SecurityHistoryQuery(actor_id=first_user_id),
-                )
-                second_history = await dispatch_browser(
-                    identity.query,
-                    credentials,
-                    SessionCredentials(second_login.session_token),
-                    SecurityHistoryQuery(actor_id=second_user_id),
-                )
-                assert any(
-                    item.action == "profile_updated" and item.outcome == "succeeded"
-                    for item in first_history
-                )
-                assert all(item.action != "profile_updated" for item in second_history)
-                assert {item.id for item in first_history}.isdisjoint(
-                    item.id for item in second_history
-                )
-
                 with pytest.raises(SessionAuthenticationRejected):
                     await dispatch_browser(
                         identity.execute,
@@ -153,14 +130,7 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
                     SessionCredentials(fresh_login.session_token),
                     ProfileQuery(actor_id=first_user_id),
                 )
-                after_rejection = await dispatch_browser(
-                    identity.query,
-                    credentials,
-                    SessionCredentials(fresh_login.session_token),
-                    SecurityHistoryQuery(actor_id=first_user_id),
-                )
                 assert persisted.display_name == "First User Display"
-                assert sum(item.action == "profile_updated" for item in after_rejection) == 1
         finally:
             await container.close()
             await database.dispose()
@@ -170,15 +140,3 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
     with Session(postgres_engine) as session:
         assert session.get(InternalUserRow, first_user_id).display_name == "First User Display"
         assert session.get(InternalUserRow, second_user_id).display_name is None
-        assert (
-            session.query(IdentityActivityRow)
-            .filter_by(subject_id=first_user_id, action="profile_updated", outcome="succeeded")
-            .count()
-            == 1
-        )
-        assert (
-            session.query(IdentityActivityRow)
-            .filter_by(subject_id=second_user_id, action="profile_updated")
-            .count()
-            == 0
-        )

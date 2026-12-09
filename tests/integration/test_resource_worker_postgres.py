@@ -17,6 +17,7 @@ from hub.application.interfaces.resources import (
     ProviderFailure,
 )
 from hub.domain.resource_management.lease import LeasePolicy
+from hub.domain.resource_management.operation import OperationRetryPolicy
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
@@ -166,6 +167,7 @@ def queue_for(engine, installation_id):
         installation_id,
         FernetResourceCredentialCipher(KEY, "test-key"),
         "test-key",
+        OperationRetryPolicy(),
     )
     return database, queue
 

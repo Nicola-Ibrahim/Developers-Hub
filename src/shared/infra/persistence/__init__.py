@@ -1,1 +1,1 @@
-"""Neutral metadata, database connections and audit records shared by contexts."""
+"""Neutral database metadata and connections shared by contexts."""

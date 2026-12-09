@@ -1,7 +1,7 @@
 """SQLAlchemy repository for browser session state."""
 
 import hmac
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select, tuple_, update
@@ -14,11 +14,7 @@ from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import MembershipDetails, SessionPrincipal
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.infra.persistence.activity import record_identity_activity
 from identity.infra.persistence.models.session import SessionRow
-from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
-
-_IDLE_WINDOW = timedelta(minutes=30)
 
 
 class SQLAlchemySessionRepository(SessionRepository):
@@ -45,6 +41,7 @@ class SQLAlchemySessionRepository(SessionRepository):
             SessionExpiry(row.idle_expires_at, row.absolute_expires_at),
             row.revoked_at,
             row.credential_version,
+            row.selected_project_id,
         )
 
     async def _memberships(self, user_id: UUID) -> tuple[MembershipDetails, ...]:
@@ -61,7 +58,8 @@ class SQLAlchemySessionRepository(SessionRepository):
         csrf_digest: str,
         now: datetime,
     ) -> tuple[SessionPrincipal, UUID, datetime]:
-        expires_at = now + timedelta(hours=8)
+        expiry = SessionExpiry.from_login(now)
+        expires_at = expiry.absolute_at
         row = SessionRow(
             user_id=user_id,
             token_digest=token_digest,
@@ -69,12 +67,11 @@ class SQLAlchemySessionRepository(SessionRepository):
             credential_version=credential_version,
             created_at=now,
             last_seen_at=now,
-            idle_expires_at=now + _IDLE_WINDOW,
+            idle_expires_at=expiry.idle_at,
             absolute_expires_at=expires_at,
         )
         self._session.add(row)
         await self._session.flush()
-        await self._record_activity(user_id, user_id, None, "browser_login", "succeeded", now)
         memberships = await self._memberships(user_id)
         principal = principal_for_project(
             user_id=user_id,
@@ -115,9 +112,11 @@ class SQLAlchemySessionRepository(SessionRepository):
             item.project_id == selected_project_id for item in memberships
         ):
             return None
-        if now - row.last_seen_at >= timedelta(minutes=5):
-            row.last_seen_at = now
-            row.idle_expires_at = min(now + _IDLE_WINDOW, row.absolute_expires_at)
+        current_session = self._domain_session(row)
+        refreshed = current_session.touch(now)
+        if refreshed is not current_session:
+            row.last_seen_at = refreshed.last_seen_at
+            row.idle_expires_at = refreshed.expiry.idle_at
         principal = principal_for_project(
             user_id=user.user_id,
             user_name=user.user_name,
@@ -182,9 +181,11 @@ class SQLAlchemySessionRepository(SessionRepository):
         ):
             return None
         memberships = await self._memberships(user.user_id)
-        if now - row.last_seen_at >= timedelta(minutes=5):
-            row.last_seen_at = now
-            row.idle_expires_at = min(now + _IDLE_WINDOW, row.absolute_expires_at)
+        current_session = self._domain_session(row)
+        refreshed = current_session.touch(now)
+        if refreshed is not current_session:
+            row.last_seen_at = refreshed.last_seen_at
+            row.idle_expires_at = refreshed.expiry.idle_at
         return principal_for_project(
             user_id=user.user_id,
             user_name=user.user_name,
@@ -238,9 +239,10 @@ class SQLAlchemySessionRepository(SessionRepository):
         if not await self._project_access.project_membership_role(user.user_id, project_id):
             return None
         memberships = await self._memberships(user.user_id)
-        row.selected_project_id = project_id
-        row.last_seen_at = now
-        row.idle_expires_at = min(now + _IDLE_WINDOW, row.absolute_expires_at)
+        selected_session = self._domain_session(row).select_project(project_id, now)
+        row.selected_project_id = selected_session.selected_project_id
+        row.last_seen_at = selected_session.last_seen_at
+        row.idle_expires_at = selected_session.expiry.idle_at
         return principal_for_project(
             user_id=user.user_id,
             user_name=user.user_name,
@@ -275,14 +277,6 @@ class SQLAlchemySessionRepository(SessionRepository):
         if row is None or row.revoked_at is not None:
             return None
         row.revoked_at = now
-        await self._record_activity(
-            row.user_id,
-            row.user_id,
-            row.selected_project_id,
-            "browser_logout",
-            "succeeded",
-            now,
-        )
         return row.id
 
     async def logout_all(self, user_id: UUID, now: datetime) -> int:
@@ -292,9 +286,6 @@ class SQLAlchemySessionRepository(SessionRepository):
             .values(revoked_at=now)
         )
         count = int(getattr(result, "rowcount", 0) or 0)
-        await self._record_activity(
-            user_id, user_id, None, "all_browser_sessions_revoked", "succeeded", now
-        )
         return count
 
     async def revoke_user_sessions(self, user_id: UUID, now: datetime) -> None:
@@ -353,42 +344,3 @@ class SQLAlchemySessionRepository(SessionRepository):
         if row.revoked_at is not None or session.revoked_at is None:
             raise ValueError("A revocation save must represent the first revocation transition.")
         row.revoked_at = session.revoked_at
-        await self._record_activity(
-            session.user_id,
-            session.user_id,
-            row.selected_project_id,
-            "browser_session_revoked",
-            "succeeded",
-            session.revoked_at,
-        )
-
-    async def _record_activity(
-        self,
-        actor_id: UUID | None,
-        subject_id: UUID | None,
-        project_id: UUID | None,
-        action: str,
-        outcome: str,
-        now: datetime,
-    ) -> None:
-        record_identity_activity(
-            self._session, actor_id, subject_id, project_id, action, outcome, now
-        )
-
-    async def record_project_access_activity(
-        self,
-        actor_id: UUID | None,
-        subject_id: UUID,
-        project_id: UUID | None,
-        action: str,
-        outcome: str,
-        now: datetime,
-    ) -> None:
-        await self._record_activity(actor_id, subject_id, project_id, action, outcome, now)
-
-
-def identity_repositories_for_session(
-    session: AsyncSession, project_access: IdentityProjectAccess
-) -> tuple[SQLAlchemyUserRepository, SQLAlchemySessionRepository]:
-    users = SQLAlchemyUserRepository(session)
-    return users, SQLAlchemySessionRepository(session, users, project_access)

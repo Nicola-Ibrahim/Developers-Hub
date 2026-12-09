@@ -161,16 +161,13 @@ class FakePlatformLedgerRepository:
             NOW,
         )
 
-    async def accept_database_request(
-        self, *, project_id, actor_id, lifecycle, admission, key, request_hash
-    ):
+    async def accept_database_request(self, *, project_id, actor_id, lifecycle, key, request_hash):
         self.calls.append(
             (
                 "accept_database_request",
                 project_id,
                 actor_id,
                 lifecycle,
-                admission,
                 key,
                 request_hash,
             )
@@ -207,7 +204,6 @@ def _command(**overrides) -> DatabaseRequest:
 
 class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     def test_project_rejects_duplicate_environments(self) -> None:
-
         with self.assertRaises(DomainError):
             Project(
                 PROJECT_ID,

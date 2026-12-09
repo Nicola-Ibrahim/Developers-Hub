@@ -13,9 +13,6 @@ from hub.application.projects.bootstrap_project_admin.command import BootstrapPr
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
 )
-from hub.application.resource_management.read_activity.handler import (
-    ListResourceActivityQueryHandler,
-)
 from hub.application.resource_management.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
@@ -50,7 +47,6 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
                     RequestTemporaryDatabaseHandler,
                     RenewDatabaseLeaseHandler,
                     GetDatabaseConnectionQueryHandler,
-                    ListResourceActivityQueryHandler,
                     ReadResourcesHandler,
                 ):
                     assert (await scope.get(handler)).repository is repository

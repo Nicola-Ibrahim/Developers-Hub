@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 from identity.application.api_tokens.revoke_api_token.command import RevokeApiTokenCommand
 from identity.application.shared.results import ApiTokenRevocation
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from identity.domain.records import ApiTokenAuditEvent
 from shared.mediator import command_handler
 
 
@@ -25,13 +24,4 @@ class RevokeApiTokenHandler:
         if token.revoked_at is None:
             revoked_at = datetime.now(UTC)
             await repository.revoke_api_token(token_id, revoked_at)
-            await repository.record_token_audit(
-                ApiTokenAuditEvent(
-                    actor_id=token.user_id,
-                    project_id=token.project_id,
-                    action="token_revoked",
-                    outcome="succeeded",
-                    request_id=token.token_id,
-                )
-            )
         return ApiTokenRevocation(token_id, revoked=True)

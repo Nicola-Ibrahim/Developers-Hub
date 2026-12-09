@@ -24,5 +24,6 @@ class CreateUserHandler:
         user = User.register(uuid4(), user_name, password)
         encoded = await asyncio.to_thread(self.passwords.hash, password.value)
 
-        user_id = await self.users.create_user(user, encoded, command.actor_id, datetime.now(UTC))
+        now = datetime.now(UTC)
+        user_id = await self.users.create_user(user, encoded, now)
         return UserCreated(user_id, user.user_name.value)

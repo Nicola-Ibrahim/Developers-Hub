@@ -265,9 +265,9 @@ def test_source_import_contracts():
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
-    assert not (SRC / "platform.py").exists(), (
-        "src/platform.py would shadow Python's platform module"
-    )
+    assert not (
+        SRC / "platform.py"
+    ).exists(), "src/platform.py would shadow Python's platform module"
     import platform
 
     assert SRC not in Path(platform.__file__).resolve().parents
@@ -451,6 +451,7 @@ def test_initial_migration_is_explicit_snapshot():
         "47e65e985b56_add_transactional_outbox.py",
         "8d72ac019e40_platform_integrations.py",
         "3c719e4a6b22_external_delivery.py",
+        "71e63b29f0c4_remove_persistent_activity.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

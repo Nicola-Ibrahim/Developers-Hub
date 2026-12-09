@@ -1,7 +1,6 @@
 """Project persistence contracts grouped by project use cases."""
 
 from abc import ABC, abstractmethod
-from datetime import datetime
 from uuid import UUID
 
 from hub.application.projects.list_project_members.query import ProjectMemberDetails
@@ -38,12 +37,9 @@ class ProjectMembershipRepository(ABC):
     async def save_membership(
         self,
         *,
-        actor_id: UUID | None,
         membership: ProjectMembership | None,
         user_id: UUID,
         project_id: UUID,
-        now: datetime,
-        activity_action: str = "membership_changed",
     ) -> None: ...
 
     @abstractmethod

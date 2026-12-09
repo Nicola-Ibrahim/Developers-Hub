@@ -28,3 +28,8 @@ class SessionExpiry:
     @classmethod
     def from_login(cls, now: datetime) -> "SessionExpiry":
         return cls(now + _IDLE, now + _ABSOLUTE)
+
+    def renew_idle(self, now: datetime) -> "SessionExpiry":
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise IdentityValidationError("Session touch time must be timezone-aware")
+        return SessionExpiry(min(now + _IDLE, self.absolute_at), self.absolute_at)

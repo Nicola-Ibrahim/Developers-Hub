@@ -34,7 +34,6 @@ from identity.application.interfaces.facade import ActionPrecondition
 from identity.application.interfaces.facade import IdentityFacade as IdentityFacadeContract
 from identity.application.interfaces.security import TokenHasher
 from identity.application.profile.read_profile.query import ProfileQuery
-from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
@@ -148,7 +147,7 @@ class IdentityFacade(IdentityFacadeContract):
                 ),
             )
         if isinstance(outcome, LoginRejected):
-            # The rejected attempt and its audit/throttle changes are committed before translating
+            # The rejected attempt's throttle changes are committed before translating
             # the outcome to the public authentication failure.
             raise SessionAuthenticationRejected()
         return outcome
@@ -279,9 +278,7 @@ class IdentityFacade(IdentityFacadeContract):
             project_id = principal.project_id
             role = principal.role
             denied = AuthorizationDenied()
-            if isinstance(
-                command_or_query, ProfileQuery | SecurityHistoryQuery | UpdateProfileCommand
-            ):
+            if isinstance(command_or_query, ProfileQuery | UpdateProfileCommand):
                 kind = "profile"
             if isinstance(
                 command_or_query,

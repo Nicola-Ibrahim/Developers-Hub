@@ -9,17 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.application.shared.errors import IdentityUnavailable
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
-from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
 from identity.domain.interfaces.project_access import IdentityProjectAccess
-from identity.domain.records import (
-    ApiTokenAuditEvent,
-    ApiTokenStatus,
-    PersonalApiToken,
-)
+from identity.domain.records import ApiTokenStatus, PersonalApiToken
 from identity.infra.persistence.models.api_token import ApiAccessTokenRow
 from identity.infra.persistence.models.user import InternalUserRow
-from shared.infra.persistence.audit import AuditEvent
 
 
 class SQLAlchemyApiTokenRepository(ApiTokenRepository):
@@ -28,6 +22,7 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
     def __init__(self, session: AsyncSession, project_access: IdentityProjectAccess) -> None:
         self._session = session
         self._project_access = project_access
+        self._rotation_rows: dict[UUID, ApiAccessTokenRow] = {}
 
     async def find_token_credential(self, digest: str) -> ApiTokenAuthenticationDetails | None:
         try:
@@ -117,10 +112,6 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
         expires_at: datetime,
     ) -> UUID:
         try:
-            if not await self._project_access.lock_project_membership_role(
-                user_id, project_id, shared=False
-            ):
-                raise IdentityValidationError("Current project membership is required")
             row = ApiAccessTokenRow(
                 user_id=user_id,
                 project_id=project_id,
@@ -140,11 +131,41 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
     async def rotate_personal_token(
         self,
         *,
-        user_id: UUID,
-        token_id: UUID,
+        previous: PersonalApiToken,
+        replacement: PersonalApiToken,
         digest: str,
-        now: datetime,
-        allowed_scopes: tuple[str, ...],
+    ) -> None:
+        try:
+            row = self._rotation_rows.pop(previous.token_id, None)
+            if (
+                row is None
+                or row.project_id != previous.project_id
+                or row.name != previous.name
+                or tuple(row.scopes) != previous.scopes
+                or row.expires_at != previous.expires_at
+                or row.revoked_at != previous.revoked_at
+                or row.project_id != replacement.project_id
+                or replacement.token_id == previous.token_id
+            ):
+                raise RuntimeError("Token must be loaded for rotation by this repository")
+            row.revoked_at = previous.revoked_at
+            replacement_row = ApiAccessTokenRow(
+                id=replacement.token_id,
+                user_id=row.user_id,
+                project_id=replacement.project_id,
+                name=replacement.name,
+                digest=digest,
+                scopes=list(replacement.scopes),
+                created_at=replacement.created_at,
+                expires_at=replacement.expires_at,
+                revoked_at=None,
+            )
+            self._session.add(replacement_row)
+        except SQLAlchemyError as exc:
+            raise IdentityUnavailable() from exc
+
+    async def load_personal_token_for_rotation(
+        self, *, user_id: UUID, token_id: UUID
     ) -> PersonalApiToken | None:
         try:
             row = await self._session.scalar(
@@ -154,7 +175,8 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
             )
             if row is None:
                 return None
-            token = PersonalApiToken(
+            self._rotation_rows[row.id] = row
+            return PersonalApiToken(
                 row.id,
                 row.name,
                 row.project_id,
@@ -162,34 +184,6 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
                 row.expires_at,
                 row.revoked_at,
                 created_at=row.created_at,
-            )
-            if not token.can_rotate(now=now, allowed_scopes=allowed_scopes):
-                return None
-            if not await self._project_access.lock_project_membership_role(
-                user_id, row.project_id, shared=False
-            ):
-                return None
-            row.revoked_at = now
-            replacement = ApiAccessTokenRow(
-                user_id=user_id,
-                project_id=row.project_id,
-                name=row.name,
-                digest=digest,
-                scopes=list(row.scopes),
-                created_at=now,
-                expires_at=row.expires_at,
-                revoked_at=None,
-            )
-            self._session.add(replacement)
-            await self._session.flush()
-            return PersonalApiToken(
-                replacement.id,
-                replacement.name,
-                replacement.project_id,
-                tuple(replacement.scopes),
-                replacement.expires_at,
-                None,
-                created_at=replacement.created_at,
             )
         except SQLAlchemyError as exc:
             raise IdentityUnavailable() from exc
@@ -219,31 +213,12 @@ class SQLAlchemyApiTokenRepository(ApiTokenRepository):
                 return False
             if row.revoked_at is None:
                 row.revoked_at = now
-                await self.record_token_audit(
-                    ApiTokenAuditEvent(
-                        user_id, row.project_id, "token_revoked", "succeeded", token_id
-                    )
-                )
             return True
         except SQLAlchemyError as exc:
             raise IdentityUnavailable() from exc
 
-    async def record_token_audit(self, event: ApiTokenAuditEvent) -> None:
-        try:
-            self._session.add(
-                AuditEvent(
-                    actor_id=event.actor_id,
-                    project_id=event.project_id,
-                    action=event.action,
-                    outcome=event.outcome,
-                    request_id=event.request_id,
-                )
-            )
-        except SQLAlchemyError as exc:
-            raise IdentityUnavailable() from exc
-
     async def find_api_token(self, token_id: UUID) -> ApiTokenStatus | None:
-        """Lock the token through the revocation decision and its audit write."""
+        """Load a token row under lock for transactional revocation."""
         try:
             token = await self._session.get(
                 ApiAccessTokenRow, token_id, with_for_update=True, populate_existing=True

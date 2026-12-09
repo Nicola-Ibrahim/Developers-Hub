@@ -35,4 +35,4 @@ class RenewDatabaseLeaseHandler:
                     "revision_conflict", "Resource changed; refresh before retrying", 409
                 ) from error
             raise PlatformRequestError("invalid_lease", error.message, 409) from error
-        return await self.repository.save_renewal(renewed, actor_id=command.actor_id, now=now)
+        return await self.repository.save_renewal(renewed)

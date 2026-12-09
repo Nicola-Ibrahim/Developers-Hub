@@ -24,6 +24,10 @@ class User:
     def accepts_credentials(self, *, password_matches: bool) -> bool:
         return self.active and password_matches
 
+    def require_password_setup_eligibility(self) -> None:
+        if not self.active:
+            raise IdentityValidationError("User does not exist or is disabled")
+
     def change_credentials(self, password: Password) -> "User":
         if not self.active:
             raise IdentityValidationError("A disabled account cannot change credentials")

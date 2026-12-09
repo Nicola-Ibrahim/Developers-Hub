@@ -43,6 +43,36 @@ class ResourceOperation:
             deadline_at=now + timedelta(days=1),
         )
 
+    @classmethod
+    def provisioning_requested(
+        cls, *, operation_id: UUID, resource_id: UUID, revision: int, now: datetime
+    ) -> "ResourceOperation":
+        return cls(
+            id=operation_id,
+            resource_id=resource_id,
+            resource_revision=revision,
+            action="provision",
+            status="pending",
+            attempts=0,
+            next_attempt_at=now,
+            deadline_at=now + timedelta(minutes=5),
+        )
+
+    @classmethod
+    def reconciliation_requested(
+        cls, *, operation_id: UUID, resource_id: UUID, revision: int, now: datetime
+    ) -> "ResourceOperation":
+        return cls(
+            id=operation_id,
+            resource_id=resource_id,
+            resource_revision=revision,
+            action="reconcile",
+            status="pending",
+            attempts=0,
+            next_attempt_at=now,
+            deadline_at=now + timedelta(minutes=5),
+        )
+
     def __post_init__(self) -> None:
         if self.resource_revision < 1 or self.attempts < 0:
             raise DomainError("Operation revision and attempt count are invalid.")
@@ -60,6 +90,25 @@ class ResourceOperation:
             self.status == "running"
             and self.claim_expires_at is not None
             and self.claim_expires_at <= now
+        )
+
+    def can_initialize_credentials(self, *, resource_status: str) -> bool:
+        return (
+            self.action == "provision"
+            and self.attempts == 0
+            and resource_status in {"pending", "provisioning"}
+        )
+
+    def requeue_reconciliation(self, now: datetime) -> "ResourceOperation":
+        if self.action != "reconcile" or self.status not in {"succeeded", "failed"}:
+            raise TransitionViolation("Only a completed reconciliation can be requeued.")
+        return replace(
+            self,
+            status="pending",
+            next_attempt_at=now,
+            deadline_at=now + timedelta(minutes=5),
+            error_code=None,
+            completed_at=None,
         )
 
     def claim(self, *, token: UUID, now: datetime, duration: timedelta) -> "ResourceOperation":

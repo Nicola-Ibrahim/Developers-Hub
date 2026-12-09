@@ -90,6 +90,12 @@ class RequestTemporaryDatabaseHandler:
                 admission.resource_id, admission.operation_id, admission.status
             )
         try:
+            admission.require_matches(lifecycle)
+        except DomainError as error:
+            raise PlatformRequestError(
+                "resource_scope_invalid", "Resource request is outside the project scope", 404
+            ) from error
+        try:
             admission.require_available(
                 Capacity(
                     1,
@@ -107,7 +113,6 @@ class RequestTemporaryDatabaseHandler:
             project_id=command.project_id,
             actor_id=command.actor_id,
             lifecycle=lifecycle,
-            admission=admission,
             key=idempotency_key,
             request_hash=request_hash,
         )

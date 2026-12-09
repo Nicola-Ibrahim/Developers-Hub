@@ -26,7 +26,7 @@ class HandlerDiscovery:
             for value in vars(module).values():
                 if not isinstance(value, type) or value.__module__ != entry.name:
                     continue
-                if value not in (Command, Query) and issubclass(value, (Command, Query)):
+                if value not in (Command, Query) and issubclass(value, Command | Query):
                     messages.add(value)
                 metadata = vars(value).get(HANDLER_METADATA)
                 if metadata is None:

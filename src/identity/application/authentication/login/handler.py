@@ -89,7 +89,6 @@ class LoginHandler:
             now=now,
         )
         if state.throttle.is_locked(now):
-            await self.users.record_login_rejected(state.user_id, now)
             return LoginRejected()
 
         version_revalidated = (
@@ -107,7 +106,6 @@ class LoginHandler:
         )
         if not credentials_accepted:
             await self.users.save_login_throttle(state.throttle.reject(now, self.throttle_policy))
-            await self.users.record_login_rejected(state.user_id, now)
             return LoginRejected()
         if state.user_id is None or state.credential_version is None:
             return LoginRejected()
@@ -123,7 +121,6 @@ class LoginHandler:
                 await self.users.save_login_throttle(
                     state.throttle.reject(now, self.throttle_policy)
                 )
-                await self.users.record_login_rejected(state.user_id, now)
                 return LoginRejected()
 
         result = await self._issue_credentials(

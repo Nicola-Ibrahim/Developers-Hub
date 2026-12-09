@@ -11,9 +11,8 @@ from identity.domain.records import (
     AccountProfile,
     AccountSessionDetails,
     LoginAttemptState,
-    SecurityActivity,
+    PasswordSetup,
 )
-from identity.domain.value_objects.password import Password
 
 
 class UserRepository(ABC):
@@ -22,29 +21,19 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def update_profile(
-        self, *, user_id: UUID, display_name: str | None, now: datetime
+        self, *, user_id: UUID, display_name: str | None
     ) -> AccountProfile | None: ...
 
     @abstractmethod
-    async def list_security_history(
-        self,
-        user_id: UUID,
-        *,
-        limit: int,
-        before: tuple[datetime, UUID] | None = None,
-        action: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> tuple[SecurityActivity, ...]: ...
+    async def load_user_for_password_setup(self, user_id: UUID) -> User | None: ...
 
     @abstractmethod
     async def issue_password_setup(
         self,
         *,
-        user_id: UUID,
+        user: User,
         digest: str,
         expires_at: datetime,
-        actor_id: UUID,
         now: datetime,
     ) -> None: ...
 
@@ -62,9 +51,6 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save_login_throttle(self, throttle: LoginThrottle) -> None: ...
-
-    @abstractmethod
-    async def record_login_rejected(self, user_id: UUID | None, now: datetime) -> None: ...
 
     @abstractmethod
     async def replace_login_password_hash(
@@ -87,17 +73,26 @@ class UserRepository(ABC):
     ) -> bool: ...
 
     @abstractmethod
-    async def create_user(
-        self, user: User, password_hash: str, actor_id: UUID | None, now: datetime
-    ) -> UUID: ...
+    async def create_user(self, user: User, password_hash: str, now: datetime) -> UUID: ...
 
     @abstractmethod
     async def load_user_for_status_change(self, user_id: UUID) -> User | None: ...
 
     @abstractmethod
-    async def save_user_status(self, *, actor_id: UUID, user: User, now: datetime) -> None: ...
+    async def save_user_status(self, *, user: User, now: datetime) -> None: ...
 
     @abstractmethod
-    async def consume_password_setup(
-        self, *, digest: str, password: Password, password_hash: str, now: datetime
-    ) -> UUID | None: ...
+    async def load_password_setup_for_update(
+        self, digest: str
+    ) -> tuple[User, PasswordSetup] | None: ...
+
+    @abstractmethod
+    async def save_password_setup(
+        self,
+        *,
+        digest: str,
+        setup: PasswordSetup,
+        user: User,
+        password_hash: str,
+        now: datetime,
+    ) -> None: ...

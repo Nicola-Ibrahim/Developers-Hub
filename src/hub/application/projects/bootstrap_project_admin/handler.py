@@ -28,11 +28,8 @@ class BootstrapProjectAdminHandler:
             ) from error
         membership = ProjectMembership(command.user_id, command.project_id, ProjectRole("admin"))
         await self.repository.save_membership(
-            actor_id=None,
             membership=membership,
             user_id=command.user_id,
             project_id=command.project_id,
-            now=command.now,
-            activity_action="first_project_admin_bootstrapped",
         )
         return membership

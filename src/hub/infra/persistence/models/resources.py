@@ -157,19 +157,6 @@ class ResourceSecret(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
-class ResourceActivityRow(Base):
-    __tablename__ = "resource_activity"
-    __table_args__ = (Index("ix_resource_activity_time", "resource_id", "created_at"),)
-
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
-    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id"))
-    resource_id: Mapped[UUID] = mapped_column(ForeignKey("resources.id"))
-    operation_id: Mapped[UUID] = mapped_column(ForeignKey("operations.id"))
-    action: Mapped[str] = mapped_column(String(80))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-
 class ProviderOrphanRow(Base):
     __tablename__ = "provider_orphans"
     resource_id: Mapped[UUID] = mapped_column(primary_key=True)

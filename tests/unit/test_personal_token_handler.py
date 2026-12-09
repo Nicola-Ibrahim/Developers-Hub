@@ -18,6 +18,11 @@ from identity.domain.errors import IdentityValidationError
 from identity.domain.records import ApiTokenStatus, PasswordSetup, PersonalApiToken
 
 
+class ProjectAccess:
+    async def lock_project_membership_role(self, *_args, **_kwargs):
+        return "admin"
+
+
 def test_token_rotation_and_password_setup_rules_are_domain_behavior():
     now = datetime.now(UTC)
     token = PersonalApiToken(
@@ -56,9 +61,6 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
             )
             return token_id
 
-        async def record_token_audit(self, _event):
-            return None
-
         async def list_personal_tokens(self, user_id, project_id, **_page):
             assert user_id == owner
             return tuple(
@@ -79,6 +81,7 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
         hasher,
         Generator(),
         PersonalTokenPolicy(("catalog:read", "resources:read")),
+        ProjectAccess(),
     )
     reader = PersonalTokenQueryHandler(tokens)
     issued = asyncio.run(
@@ -112,15 +115,25 @@ def test_create_and_list_personal_tokens_are_scoped_to_user_project_and_allowed_
         )
 
 
-def test_rotation_locks_token_before_owner_check():
+def test_rotation_load_is_scoped_to_owner_before_membership_check():
     owner, project, token_id = uuid4(), uuid4(), uuid4()
 
     class Tokens:
         locked = False
 
-        async def lock_personal_token(self, _token_id):
+        async def load_personal_token_for_rotation(self, *, user_id, token_id):
             self.locked = True
-            return ApiTokenStatus(token_id, owner, project, None)
+            if user_id != owner:
+                return None
+            return PersonalApiToken(
+                token_id,
+                "deploy",
+                project,
+                ("catalog:read",),
+                datetime.now(UTC) + timedelta(hours=1),
+                None,
+                datetime.now(UTC),
+            )
 
     class Hasher:
         def digest(self, value):
@@ -132,7 +145,11 @@ def test_rotation_locks_token_before_owner_check():
 
     tokens = Tokens()
     handler = RotatePersonalTokenHandler(
-        tokens, Hasher(), Generator(), PersonalTokenPolicy(("catalog:read",))
+        tokens,
+        Hasher(),
+        Generator(),
+        PersonalTokenPolicy(("catalog:read",)),
+        ProjectAccess(),
     )
     assert not asyncio.run(
         handler.execute(RotatePersonalTokenCommand(actor_id=uuid4(), token_id=token_id))
@@ -141,7 +158,7 @@ def test_rotation_locks_token_before_owner_check():
 
 
 def test_rotation_keeps_expiry_and_scope_ceiling():
-    owner, project, old_id, new_id = uuid4(), uuid4(), uuid4(), uuid4()
+    owner, project, old_id = uuid4(), uuid4(), uuid4()
     current = datetime.now(UTC)
     old = PersonalApiToken(
         old_id,
@@ -149,28 +166,19 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
         project,
         ("catalog:read",),
         current + timedelta(minutes=5),
-        current,
+        None,
         created_at=current - timedelta(hours=1),
     )
 
     class Tokens:
-        async def lock_personal_token(self, _token_id):
-            return ApiTokenStatus(old_id, owner, project, None)
+        async def load_personal_token_for_rotation(self, *, user_id, token_id):
+            assert (user_id, token_id) == (owner, old_id)
+            return old
 
         async def rotate_personal_token(self, **kwargs):
-            assert kwargs["allowed_scopes"] == ("catalog:read",)
-            return PersonalApiToken(
-                new_id,
-                old.name,
-                project,
-                old.scopes,
-                old.expires_at,
-                None,
-                created_at=kwargs["now"],
-            )
-
-        async def record_token_audit(self, _event):
-            return None
+            assert kwargs["previous"].token_id == old_id
+            assert kwargs["replacement"].scopes == ("catalog:read",)
+            self.replacement = kwargs["replacement"]
 
     class Hasher:
         def digest(self, _value):
@@ -181,14 +189,18 @@ def test_rotation_keeps_expiry_and_scope_ceiling():
             return "replacement-secret"
 
     handler = RotatePersonalTokenHandler(
-        Tokens(), Hasher(), Generator(), PersonalTokenPolicy(("catalog:read",))
+        Tokens(),
+        Hasher(),
+        Generator(),
+        PersonalTokenPolicy(("catalog:read",)),
+        ProjectAccess(),
     )
     rotation = asyncio.run(
         handler.execute(RotatePersonalTokenCommand(actor_id=owner, token_id=old_id))
     )
     assert rotation.secret == "replacement-secret"
     assert rotation.token is not None
-    assert rotation.token.token_id == new_id
+    assert rotation.token.token_id != old_id
     assert rotation.token.expires_at == old.expires_at
     assert rotation.token.scopes == old.scopes
 

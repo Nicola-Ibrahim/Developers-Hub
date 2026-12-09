@@ -32,6 +32,35 @@ class PersonalApiToken:
             and set(self.scopes) <= set(allowed_scopes)
         )
 
+    def rotate(
+        self,
+        *,
+        token_id: UUID,
+        now: datetime,
+        allowed_scopes: tuple[str, ...],
+    ) -> tuple["PersonalApiToken", "PersonalApiToken"] | None:
+        if not self.can_rotate(now=now, allowed_scopes=allowed_scopes):
+            return None
+        revoked = PersonalApiToken(
+            self.token_id,
+            self.name,
+            self.project_id,
+            self.scopes,
+            self.expires_at,
+            now,
+            self.created_at,
+        )
+        replacement = PersonalApiToken(
+            token_id,
+            self.name,
+            self.project_id,
+            self.scopes,
+            self.expires_at,
+            None,
+            now,
+        )
+        return revoked, replacement
+
 
 @dataclass(frozen=True)
 class PasswordSetup:
@@ -42,14 +71,10 @@ class PasswordSetup:
     def can_be_consumed(self, *, now: datetime, user_active: bool) -> bool:
         return user_active and self.consumed_at is None and self.expires_at > now
 
-
-@dataclass(frozen=True)
-class ApiTokenAuditEvent:
-    actor_id: UUID | None
-    project_id: UUID
-    action: str
-    outcome: str
-    request_id: UUID
+    def consume(self, *, now: datetime, user_active: bool) -> "PasswordSetup | None":
+        if not self.can_be_consumed(now=now, user_active=user_active):
+            return None
+        return PasswordSetup(self.user_id, self.expires_at, now)
 
 
 @dataclass(frozen=True)
@@ -91,14 +116,6 @@ class AccountProfile:
     user_id: UUID
     user_name: str
     display_name: str | None
-
-
-@dataclass(frozen=True)
-class SecurityActivity:
-    id: UUID
-    action: str
-    outcome: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)

@@ -22,6 +22,7 @@ from backend_settings import BackendSettings
 from hub.application.resource_management.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
+from hub.domain.resource_management.operation import OperationRetryPolicy
 from hub.infra.persistence.models.resources import (
     Operation,
     QuotaBudget,
@@ -79,7 +80,11 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
     provider = DockerPostgresProvider(socket, "postgres:16")
     daemon = docker.DockerClient(base_url=socket)
     queue = SqlAlchemyProvisioningQueue(
-        async_sessionmaker(database, expire_on_commit=False), installation, cipher, "acceptance"
+        async_sessionmaker(database, expire_on_commit=False),
+        installation,
+        cipher,
+        "acceptance",
+        OperationRetryPolicy(),
     )
     job = None
     try:
@@ -125,6 +130,7 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
                 installation,
                 cipher,
                 "acceptance",
+                OperationRetryPolicy(),
             )
             restarted = ResourceWorkerHandler(
                 restarted_queue, provider, PostgresResourceEffectGuard(database)

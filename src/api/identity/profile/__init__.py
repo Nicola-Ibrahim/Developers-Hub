@@ -1,1 +1,1 @@
-"""Self-service profile and security history routes."""
+"""Self-service profile routes."""

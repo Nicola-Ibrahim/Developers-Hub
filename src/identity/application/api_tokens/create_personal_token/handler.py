@@ -6,7 +6,8 @@ from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PersonalTokenIssued
 from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.api_token_repository import ApiTokenRepository
-from identity.domain.records import ApiTokenAuditEvent, PersonalApiToken
+from identity.domain.interfaces.project_access import IdentityProjectAccess
+from identity.domain.records import PersonalApiToken
 from identity.domain.value_objects.personal_token_name import PersonalTokenName
 from identity.domain.value_objects.token_lifetime import TokenLifetime
 from identity.domain.value_objects.token_scopes import TokenScopes
@@ -21,10 +22,12 @@ class CreatePersonalTokenHandler:
         hasher: TokenHasher,
         generator: TokenGenerator,
         token_policy: PersonalTokenPolicy,
+        project_access: IdentityProjectAccess,
     ) -> None:
         self.tokens = tokens
         self.hasher, self.generator = hasher, generator
         self.token_policy = token_policy
+        self.project_access = project_access
 
     async def execute(self, command: CreatePersonalTokenCommand) -> PersonalTokenIssued:
         project_id = command.project_id
@@ -39,6 +42,10 @@ class CreatePersonalTokenHandler:
         ).values
         now = datetime.now(UTC)
         expires_at = now + timedelta(hours=lifetime.hours)
+        if not await self.project_access.lock_project_membership_role(
+            command.actor_id, project_id, shared=False
+        ):
+            raise IdentityValidationError("Current project membership is required")
         secret = self.generator.generate()
         token_id = await self.tokens.create_personal_token(
             user_id=command.actor_id,
@@ -48,9 +55,6 @@ class CreatePersonalTokenHandler:
             scopes=scopes,
             created_at=now,
             expires_at=expires_at,
-        )
-        await self.tokens.record_token_audit(
-            ApiTokenAuditEvent(command.actor_id, project_id, "token_issued", "succeeded", token_id)
         )
         token = PersonalApiToken(
             token_id, name, project_id, scopes, expires_at, None, created_at=now

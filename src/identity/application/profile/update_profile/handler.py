@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import AccountProfile
@@ -18,9 +16,7 @@ class UpdateProfileHandler:
             DisplayName(command.display_name).value if command.display_name is not None else None
         )
         profile = await self.users.update_profile(
-            user_id=command.actor_id,
-            display_name=display_name,
-            now=datetime.now(UTC),
+            user_id=command.actor_id, display_name=display_name
         )
         if profile is None:
             raise SessionAuthenticationRejected()

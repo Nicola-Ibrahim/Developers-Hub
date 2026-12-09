@@ -6,7 +6,6 @@ from uuid import UUID
 
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
 from identity.domain.records import (
-    ApiTokenAuditEvent,
     ApiTokenStatus,
     PersonalApiToken,
 )
@@ -19,11 +18,8 @@ class ApiTokenRepository(ABC):
     async def find_token_credential(self, digest: str) -> ApiTokenAuthenticationDetails | None: ...
 
     @abstractmethod
-    async def record_token_audit(self, event: ApiTokenAuditEvent) -> None: ...
-
-    @abstractmethod
     async def find_api_token(self, token_id: UUID) -> ApiTokenStatus | None:
-        """Read the token under a lock held through revocation and its audit write."""
+        """Read the token under lock for transactional revocation."""
         ...
 
     @abstractmethod
@@ -57,11 +53,14 @@ class ApiTokenRepository(ABC):
     async def rotate_personal_token(
         self,
         *,
-        user_id: UUID,
-        token_id: UUID,
+        previous: PersonalApiToken,
+        replacement: PersonalApiToken,
         digest: str,
-        now: datetime,
-        allowed_scopes: tuple[str, ...],
+    ) -> None: ...
+
+    @abstractmethod
+    async def load_personal_token_for_rotation(
+        self, *, user_id: UUID, token_id: UUID
     ) -> PersonalApiToken | None: ...
 
     @abstractmethod

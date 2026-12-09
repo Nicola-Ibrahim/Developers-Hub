@@ -213,9 +213,6 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
         async def save_login_throttle(self, throttle):
             events.append(("save_throttle", throttle.failures))
 
-        async def record_login_rejected(self, user_id, now):
-            events.append(("login_rejected", user_id))
-
         async def select_project(self, **values):
             raise AssertionError("rejected login cannot select a project")
 
@@ -249,7 +246,6 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
         ("find", "alice"),
         ("lock_login_state", "alice"),
         ("save_throttle", 1),
-        ("login_rejected", None),
     ]
 
 

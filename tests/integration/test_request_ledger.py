@@ -38,7 +38,6 @@ from hub.infra.persistence.models.resources import (
     QuotaBudget,
     Reservation,
     Resource,
-    ResourceActivityRow,
 )
 from hub.infra.persistence.repositories.projects import (
     SQLAlchemyProjectRepository,
@@ -180,6 +179,7 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
     )
     if not isinstance(admission, ResourceAdmission):
         return admission
+    admission.require_matches(lifecycle)
     requested = Capacity(
         1,
         lifecycle.resource.specification.cpu_millis,
@@ -197,7 +197,6 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
         project_id=project_id,
         actor_id=user_id,
         lifecycle=accepted_lifecycle,
-        admission=admission,
         key=key,
         request_hash=digest,
     )
@@ -309,7 +308,6 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
             assert session.scalar(select(func.count()).select_from(Operation)) == 1
             assert session.scalar(select(func.count()).select_from(Reservation)) == 1
             assert session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 1
-            assert session.scalar(select(func.count()).select_from(ResourceActivityRow)) == 1
             outbox_message = session.scalar(select(OutboxMessage))
             assert outbox_message is not None
             assert outbox_message.topic == "devops_platform.resources.process_operation"
@@ -706,7 +704,6 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
                 Operation,
                 Reservation,
                 IdempotencyRecord,
-                ResourceActivityRow,
                 OutboxMessage,
             ):
                 assert session.scalar(select(func.count()).select_from(model)) == 0

@@ -4,7 +4,13 @@ from uuid import uuid4
 import pytest
 
 from hub.domain.errors import TransitionViolation
+from hub.domain.resource_management.lease import ResourceLease
 from hub.domain.resource_management.operation import OperationRetryPolicy, ResourceOperation
+from hub.domain.resource_management.resource import Resource
+from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource_name import ResourceName
+from hub.domain.resource_management.resource_spec import ResourceSpec
+from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
 
 
 def operation(action="provision", now=None) -> ResourceOperation:
@@ -85,3 +91,57 @@ def test_failed_operation_requeue_clears_claim_and_completion_state():
     assert pending.error_code is None
     assert pending.completed_at is None
     assert pending.claim_token is None
+
+
+def test_operation_credential_initialization_is_restricted_to_first_provision_attempt():
+    pending = operation()
+    assert pending.can_initialize_credentials(resource_status="pending")
+    assert not pending.can_initialize_credentials(resource_status="ready")
+    claimed = pending.claim(
+        token=uuid4(), now=pending.next_attempt_at, duration=timedelta(seconds=30)
+    )
+    assert not claimed.can_initialize_credentials(resource_status="provisioning")
+
+
+def test_reconciliation_creation_and_requeue_use_domain_policy():
+    now = datetime.now(UTC)
+    requested = ResourceOperation.reconciliation_requested(
+        operation_id=uuid4(), resource_id=uuid4(), revision=1, now=now
+    )
+    assert requested.action == "reconcile"
+    assert requested.deadline_at == now + timedelta(minutes=5)
+    completed = requested.claim(token=uuid4(), now=now, duration=timedelta(seconds=30)).complete(
+        now
+    )
+    requeued = completed.requeue_reconciliation(now + timedelta(minutes=1))
+    assert requeued.status == "pending"
+    assert requeued.next_attempt_at == now + timedelta(minutes=1)
+
+
+def test_lifecycle_centralizes_worker_generation_expiry_and_reconcile_decisions():
+    now = datetime.now(UTC)
+    resource_id, project_id, user_id = uuid4(), uuid4(), uuid4()
+    lifecycle = ResourceLifecycle(
+        Resource(
+            id=resource_id,
+            project_id=project_id,
+            environment_id=uuid4(),
+            owner_id=user_id,
+            installation_id=uuid4(),
+            name=ResourceName("test-db"),
+            specification=ResourceSpec("postgres", "16", "local", "small"),
+            lease=ResourceLease(now - timedelta(minutes=1), now + timedelta(hours=1), 7200),
+            desired_state=DesiredState.RUNNING,
+            status=ResourceStatus.READY,
+            revision=1,
+            generation=3,
+            created_at=now - timedelta(minutes=1),
+        )
+    )
+    assert lifecycle.operation_cancellation_reason(operation_revision=3, now=now) is None
+    assert lifecycle.operation_cancellation_reason(operation_revision=2, now=now) == "cancelled"
+    assert lifecycle.can_reconcile
+    assert (
+        lifecycle.operation_cancellation_reason(operation_revision=3, now=now + timedelta(hours=2))
+        == "expired"
+    )

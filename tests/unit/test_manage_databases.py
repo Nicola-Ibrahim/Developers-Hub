@@ -79,7 +79,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
         async def connection(self, **kwargs):
             assert kwargs["resource_id"] == resource_id
             assert kwargs["project_id"] == project_id
-            assert kwargs["now"] == now
+            assert "now" not in kwargs
             return ResourceConnectionSecret(resource_id, "::1", 5432, b"encrypted", "key-1")
 
     class Cipher:

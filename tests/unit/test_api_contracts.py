@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -244,6 +245,7 @@ def test_http_exception_headers_are_preserved():
 
 
 def test_unexpected_error_log_is_request_correlated_and_secret_safe(caplog):
+    caplog.set_level(logging.INFO, logger="api.core.middlewares.request_boundary")
     app = configured_app()
 
     @app.get("/test-secret-error")
@@ -258,6 +260,14 @@ def test_unexpected_error_log_is_request_correlated_and_secret_safe(caplog):
     )
     assert record.request_id == response.headers["x-request-id"]
     assert record.exception_type == "RuntimeError"
+    request_record = next(
+        record for record in caplog.records if record.message == "HTTP request completed"
+    )
+    assert request_record.request_id == response.headers["x-request-id"]
+    assert request_record.method == "GET"
+    assert request_record.route == "/test-secret-error"
+    assert request_record.status_code == 500
+    assert request_record.duration_ms >= 0
     assert "database-password-secret" not in caplog.text
 
 

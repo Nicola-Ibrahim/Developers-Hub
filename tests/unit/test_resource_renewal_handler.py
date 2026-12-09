@@ -62,9 +62,7 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
     )
-    repository.save_renewal.assert_awaited_once_with(
-        renewed, actor_id=user_id, now=now + timedelta(minutes=5)
-    )
+    repository.save_renewal.assert_awaited_once_with(renewed)
 
 
 def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
@@ -111,4 +109,4 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     assert deleting.resource.desired_state.value == "deleted"
     assert deleting.resource.status.value == "deleting"
     assert deleting.resource.revision == lifecycle.resource.revision + 1
-    repository.save_deletion.assert_awaited_once_with(deleting, actor_id=actor_id, now=now)
+    repository.save_deletion.assert_awaited_once_with(deleting, now=now)

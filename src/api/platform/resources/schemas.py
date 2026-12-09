@@ -84,17 +84,3 @@ class ConnectionView(Contract):
     database: str
     user: str
     instructions: str
-
-
-class ActivityView(Contract):
-    id: UUID
-    actor_id: UUID | None
-    resource_id: UUID
-    operation_id: UUID
-    action: str
-    created_at: AwareDatetime
-
-
-class ActivityPage(Contract):
-    items: list[ActivityView]
-    next_cursor: str | None

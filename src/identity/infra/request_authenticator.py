@@ -39,7 +39,7 @@ class IdentityRequestAuthenticator:
             raise AuthenticationRequired()
         if result.is_fail:
             error = result.failure.error
-            if isinstance(error, (AuthenticationRejected, SessionAuthenticationRejected)):
+            if isinstance(error, AuthenticationRejected | SessionAuthenticationRejected):
                 raise AuthenticationRequired() from error
             if isinstance(error, IdentityUnavailable):
                 raise AuthorizationUnavailable("Identity authentication is unavailable") from error

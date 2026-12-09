@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from identity.application.accounts.start_password_setup.command import StartPasswordSetupCommand
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.shared.results import PasswordSetupStarted
+from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.user_repository import UserRepository
 from shared.mediator import command_handler
 
@@ -21,12 +22,15 @@ class StartPasswordSetupHandler:
 
     async def execute(self, command: StartPasswordSetupCommand) -> PasswordSetupStarted:
         secret, now = self.generator.generate(), datetime.now(UTC)
+        user = await self.users.load_user_for_password_setup(command.user_id)
+        if user is None:
+            raise IdentityValidationError("User does not exist or is disabled")
+        user.require_password_setup_eligibility()
 
         await self.users.issue_password_setup(
-            user_id=command.user_id,
+            user=user,
             digest=self.hasher.digest(secret),
             expires_at=now + timedelta(hours=1),
-            actor_id=command.actor_id,
             now=now,
         )
         return PasswordSetupStarted(command.user_id, secret)

@@ -21,10 +21,8 @@ from hub.infra.persistence.repositories.project_access import (
 from hub.module import HubModule
 from identity import application as identity_application
 from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
-from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.infra.persistence.models.user import InternalUserRow
-from identity.infra.persistence.repositories.sessions import identity_repositories_for_session
 from identity.module import IdentityModule
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
@@ -52,13 +50,10 @@ class IdentityPlatformIntegrationProvider(Provider):
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
     ) -> SQLAlchemyProjectMembershipRepository:
-        _, activity = identity_repositories_for_session(session, rules)
         return SQLAlchemyProjectMembershipRepository(
             session=session,
             rules=rules,
             user_row=InternalUserRow,
-            record_activity=activity.record_project_access_activity,
-            validation_error=IdentityValidationError,
         )
 
 

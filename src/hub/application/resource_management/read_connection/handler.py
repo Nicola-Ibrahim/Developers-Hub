@@ -38,10 +38,7 @@ class GetDatabaseConnectionQueryHandler:
                 "resource_not_ready", "Resource access is not available", 409
             ) from error
         secret = await self.repository.connection(
-            project_id=query.project_id,
-            actor_id=query.actor_id,
-            resource_id=query.resource_id,
-            now=now,
+            project_id=query.project_id, resource_id=query.resource_id
         )
         credentials = self.cipher.decrypt(secret.resource_id, secret.ciphertext, secret.key_id)
         hostpart = f"[{secret.host}]" if ":" in secret.host else secret.host

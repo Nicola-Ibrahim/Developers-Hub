@@ -26,6 +26,6 @@ class DeleteTemporaryDatabaseHandler:
         except DomainError as error:
             raise PlatformRequestError("invalid_resource_transition", error.message, 409) from error
         accepted = await self.repository.save_deletion(
-            deleting, actor_id=command.actor_id, now=await self.repository.current_time()
+            deleting, now=await self.repository.current_time()
         )
         return AcceptedDatabaseRequest(accepted.resource_id, accepted.operation_id, accepted.status)

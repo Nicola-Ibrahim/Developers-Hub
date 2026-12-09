@@ -8,7 +8,6 @@ read_actions := {
 	"resources.list",
 	"resources.get",
 	"resources.operations.get",
-	"resources.activity.list",
 }
 
 target_read_actions := {

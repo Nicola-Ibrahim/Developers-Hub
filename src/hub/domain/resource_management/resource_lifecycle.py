@@ -110,6 +110,25 @@ class ResourceLifecycle:
     def requires_deletion(self, now: datetime) -> bool:
         return self.resource.desired_state is DesiredState.DELETED or self.lease_expired(now)
 
+    def operation_cancellation_reason(
+        self, *, operation_revision: int, now: datetime
+    ) -> str | None:
+        if self.lease_expired(now):
+            return "expired"
+        if (
+            self.resource.desired_state is DesiredState.DELETED
+            or operation_revision != self.resource.generation
+        ):
+            return "cancelled"
+        return None
+
+    @property
+    def can_reconcile(self) -> bool:
+        return (
+            self.resource.status is ResourceStatus.READY
+            and self.resource.desired_state is DesiredState.RUNNING
+        )
+
     def reopen_cleanup(self) -> "ResourceLifecycle":
         resource = self.resource
         if (

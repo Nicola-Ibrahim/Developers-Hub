@@ -83,7 +83,6 @@ class ChangePasswordHandler:
     async def persist_password_change(
         self, command: ChangePasswordCommand, prepared: PreparedPasswordChange
     ) -> PasswordChanged:
-
         now = datetime.now(UTC)
         if not await self.users.change_password(
             account=prepared.user,

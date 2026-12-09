@@ -21,7 +21,7 @@ from hub.application.interfaces.resources import (
     ResourceCredentialCipher,
 )
 from hub.domain.errors import TransitionViolation
-from hub.domain.resource_management.operation import OperationRetryPolicy
+from hub.domain.resource_management.operation import OperationRetryPolicy, ResourceOperation
 from hub.domain.resource_management.statuses import ResourceStatus
 from hub.infra.persistence.models.resources import (
     Operation,
@@ -40,8 +40,6 @@ from hub.infra.persistence.resource_mapping import (
     resource_lifecycle_from_row,
     resource_operation_from_row,
 )
-
-_OPERATION_RETRY_POLICY = OperationRetryPolicy()
 
 
 def _set_resource_status(
@@ -72,11 +70,13 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
         installation_id: UUID,
         cipher: ResourceCredentialCipher,
         key_id: str,
+        retry_policy: OperationRetryPolicy,
     ) -> None:
         self.sessions = sessions
         self.installation_id = installation_id
         self.cipher = cipher
         self.key_id = key_id
+        self.retry_policy = retry_policy
 
     async def claim(self, operation_id: UUID | None = None) -> ProvisioningJob | None:
         async with self.sessions() as session, session.begin():
@@ -111,27 +111,26 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             if operation is None:
                 return None
             lifecycle = resource_lifecycle_from_row(resource)
-            expired = lifecycle.lease_expired(now)
-            if operation.action != "delete" and (
-                lifecycle.requires_deletion(now)
-                or operation.resource_revision != resource.generation
-            ):
-                cancelled = resource_operation_from_row(operation).cancel(
+            operation_state = resource_operation_from_row(operation)
+            cancellation_reason = lifecycle.operation_cancellation_reason(
+                operation_revision=operation_state.resource_revision, now=now
+            )
+            if operation.action != "delete" and cancellation_reason is not None:
+                cancelled = operation_state.cancel(
                     now,
                     provider_outcome_uncertain=False if operation.attempts == 0 else None,
                 )
                 apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
-                    "expired" if expired else "cancelled",
-                    None,
+                    cancellation_reason,
                     now,
                 )
                 return None
             stored = await session.get(ResourceSecret, resource.id)
             if operation.action == "provision" and stored is None:
-                if resource.status not in {"pending", "provisioning"} or operation.attempts > 0:
-                    failed = resource_operation_from_row(operation).reject_before_execution(
+                if not operation_state.can_initialize_credentials(resource_status=resource.status):
+                    failed = operation_state.reject_before_execution(
                         now=now, error_code="credential_missing"
                     )
                     apply_resource_operation(operation, failed)
@@ -156,7 +155,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             else:
                 credentials = DatabaseCredentials("", "", "", "")
             claim_token = uuid4()
-            claimed = resource_operation_from_row(operation).claim(
+            claimed = operation_state.claim(
                 token=claim_token, now=now, duration=timedelta(seconds=30)
             )
             apply_resource_operation(operation, claimed)
@@ -249,21 +248,22 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 return False
             assert operation is not None
             now = datetime.now(UTC)
-            if job.action != "delete" and (
-                resource.desired_state == "deleted"
-                or resource.expires_at <= now
-                or resource.generation != job.generation
-            ):
+            lifecycle = resource_lifecycle_from_row(resource)
+            cancellation_reason = lifecycle.operation_cancellation_reason(
+                operation_revision=job.generation, now=now
+            )
+            if job.action != "delete" and cancellation_reason is not None:
                 cancelled = resource_operation_from_row(operation).cancel(now)
                 apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
-                    "expired" if resource.expires_at <= now else "cancelled",
-                    None,
+                    cancellation_reason,
                     now,
                 )
                 return False
-            return resource.generation == job.generation
+            return resource.generation == job.generation and (
+                job.action == "delete" or cancellation_reason is None
+            )
 
     async def ready(self, job: ProvisioningJob, endpoint: DatabaseEndpoint) -> None:
         async with self.sessions() as session, session.begin():
@@ -273,17 +273,15 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             assert operation is not None
             now = datetime.now(UTC)
             operation.provider_outcome_uncertain = False
-            if (
-                resource.desired_state == "deleted"
-                or resource.expires_at <= now
-                or resource.generation != job.generation
-            ):
+            cancellation_reason = resource_lifecycle_from_row(
+                resource
+            ).operation_cancellation_reason(operation_revision=job.generation, now=now)
+            if cancellation_reason is not None:
                 cancelled = resource_operation_from_row(operation).cancel(now)
                 apply_resource_operation(operation, cancelled)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
                     resource,
-                    "expired" if resource.expires_at <= now else "cancelled",
-                    None,
+                    cancellation_reason,
                     now,
                 )
                 return
@@ -366,7 +364,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 now=now,
                 error_code=code,
                 uncertain=error.uncertain,
-                retry_policy=_OPERATION_RETRY_POLICY,
+                retry_policy=self.retry_policy,
             )
             apply_resource_operation(operation, failed)
             if job.action == "reconcile":
@@ -382,7 +380,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             else:
                 _set_resource_status(resource, ResourceStatus.FAILED, failure_code=code)
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource, "provision_failed", None, now
+                    resource, "provision_failed", now
                 )
 
     async def sweep(self) -> None:
@@ -402,7 +400,7 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
             )
             for resource in resources:
                 await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                    resource, "expired", None, now
+                    resource, "expired", now
                 )
 
     async def reconcile(self, resource_ids: tuple[UUID, ...]) -> None:
@@ -446,10 +444,11 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                 if lifecycle != current_lifecycle:
                     apply_resource_lifecycle(resource, lifecycle)
                     await SQLAlchemyResourceRepository(session).mark_for_deletion(
-                        resource, "requested", None, now
+                        resource, "requested", now
                     )
             for resource in known.values():
-                if resource.status != "ready" or resource.desired_state != "running":
+                lifecycle = resource_lifecycle_from_row(resource)
+                if not lifecycle.can_reconcile:
                     continue
                 reconcile_operation = await session.scalar(
                     select(Operation).where(
@@ -459,21 +458,29 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                     )
                 )
                 if reconcile_operation is None:
-                    reconcile_operation = Operation(
-                        id=uuid4(),
+                    requested = ResourceOperation.reconciliation_requested(
+                        operation_id=uuid4(),
                         resource_id=resource.id,
-                        resource_revision=resource.generation,
-                        action="reconcile",
-                        status="pending",
-                        next_attempt_at=now,
-                        deadline_at=now + timedelta(minutes=5),
+                        revision=resource.generation,
+                        now=now,
+                    )
+                    reconcile_operation = Operation(
+                        id=requested.id,
+                        resource_id=requested.resource_id,
+                        resource_revision=requested.resource_revision,
+                        action=requested.action,
+                        status=requested.status,
+                        attempts=requested.attempts,
+                        next_attempt_at=requested.next_attempt_at,
+                        deadline_at=requested.deadline_at,
                     )
                     session.add(reconcile_operation)
                     await enqueue_resource_operation(session, reconcile_operation.id, now)
                 elif reconcile_operation.status in {"succeeded", "failed"}:
-                    reconcile_operation.status = "pending"
-                    reconcile_operation.next_attempt_at = now
-                    reconcile_operation.deadline_at = now + timedelta(minutes=5)
+                    requeued = resource_operation_from_row(
+                        reconcile_operation
+                    ).requeue_reconciliation(now)
+                    apply_resource_operation(reconcile_operation, requeued)
                     await enqueue_resource_operation(session, reconcile_operation.id, now)
 
 

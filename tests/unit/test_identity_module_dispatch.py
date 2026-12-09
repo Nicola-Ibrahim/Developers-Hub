@@ -35,7 +35,6 @@ from identity.application.authentication.logout.command import LogoutCommand
 from identity.application.authentication.logout.handler import LogoutHandler
 from identity.application.interfaces.security import TokenHasher
 from identity.application.profile.read_profile.query import ProfileQuery
-from identity.application.profile.security_history.query import SecurityHistoryQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
@@ -91,7 +90,6 @@ def test_identity_messages_have_explicit_complete_registrations() -> None:
         AuthenticateSessionQuery,
         ListSessionsQuery,
         ProfileQuery,
-        SecurityHistoryQuery,
         ListPersonalTokensQuery,
     }
     assert IDENTITY_HANDLERS.commands[CompletePasswordSetupCommand] is CompletePasswordSetupHandler

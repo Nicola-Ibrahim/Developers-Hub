@@ -76,9 +76,6 @@ class FakeApiTokenRepository:
     async def find_token_credential(self, digest: str) -> ApiTokenAuthenticationDetails | None:
         return self.credential
 
-    async def record_token_audit(self, event) -> None:
-        return None
-
     async def find_api_token(self, token_id) -> ApiTokenStatus | None:
         return None
 

@@ -6,22 +6,18 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Header, Query, Request, Response
-from pydantic import AwareDatetime
+from fastapi import APIRouter, Header, Request, Response
 
 from api.core.dependencies import ProjectCredentials, TargetCredentials
-from api.core.errors import APIError, error_responses, raise_application_error
+from api.core.errors import error_responses, raise_application_error
 from api.core.pagination import (
     DEFAULT_PAGE_SIZE,
     PageLimit,
     decode_cursor,
     encode_cursor,
-    parse_cursor_timestamp,
 )
 from api.platform.resources.schemas import (
     AcceptedWork,
-    ActivityPage,
-    ActivityView,
     ConnectionView,
     RenewRequest,
     ResourcePage,
@@ -38,9 +34,6 @@ from hub.application.resource_management.get_resource.query import (
 )
 from hub.application.resource_management.list_resources.query import (
     ListResourcesQuery,
-)
-from hub.application.resource_management.read_activity.query import (
-    ListResourceActivityQuery,
 )
 from hub.application.resource_management.read_connection.query import (
     GetDatabaseConnectionQuery,
@@ -228,45 +221,4 @@ async def connection(
     result = await module.query(query)
     return result.on_match(
         lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
-    )
-
-
-@router.get(
-    "/projects/{project_id}/activity",
-    response_model=ActivityPage,
-    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
-    tags=["resources"],
-)
-@inject
-async def activity(
-    project_id: UUID,
-    _credentials: ProjectCredentials,
-    module: FromDishka[HubFacade],
-    cursor: str | None = None,
-    limit: PageLimit = DEFAULT_PAGE_SIZE,
-    event_type: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
-    since: AwareDatetime | None = None,
-    until: AwareDatetime | None = None,
-) -> ActivityPage:
-    if since is not None and until is not None and since > until:
-        raise APIError(422, "invalid_time_range", "since must be at or before until")
-    query = ListResourceActivityQuery(
-        project_id=project_id,
-        limit=limit,
-        after=decode_cursor(cursor, parse_cursor_timestamp, UUID),
-        event_type=event_type,
-        since=since,
-        until=until,
-    )
-    result = await module.query(query)
-    return result.on_match(
-        lambda rows: ActivityPage(
-            items=[ActivityView.model_validate(asdict(row)) for row in rows[:limit]],
-            next_cursor=encode_cursor(
-                rows[limit - 1].created_at.isoformat(), str(rows[limit - 1].id)
-            )
-            if len(rows) > limit
-            else None,
-        ),
-        raise_application_error,
     )

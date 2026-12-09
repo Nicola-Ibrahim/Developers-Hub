@@ -29,9 +29,6 @@ class FakeRepository:
         self.calls.append(("find_token_credential", digest))
         return self.credential
 
-    async def record_token_audit(self, event):
-        self.calls.append(("record_token_audit", event))
-
     async def find_api_token(self, token_id):
         self.calls.append(("find_api_token", token_id))
         return self.token
@@ -108,7 +105,7 @@ def test_authenticate_api_token_rejects_invalid_repository_snapshot(changes):
         )
 
 
-def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
+def test_revoke_api_token_is_idempotent():
     token_id = uuid4()
     missing = FakeRepository(token=None)
     assert not asyncio.run(
@@ -121,12 +118,7 @@ def test_revoke_api_token_is_idempotent_and_audits_only_first_revoke():
     assert asyncio.run(
         RevokeApiTokenHandler(repository).execute(RevokeApiTokenCommand(token_id=token_id))
     ).revoked
-    assert [call[0] for call in repository.calls] == [
-        "find_api_token",
-        "revoke_api_token",
-        "record_token_audit",
-    ]
-    assert repository.calls[-1][1].action == "token_revoked"
+    assert [call[0] for call in repository.calls] == ["find_api_token", "revoke_api_token"]
 
     repository.calls.clear()
     repository.token = ApiTokenStatus(token_id, existing.user_id, existing.project_id, NOW)

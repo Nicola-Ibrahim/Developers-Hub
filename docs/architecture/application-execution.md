@@ -96,7 +96,7 @@ sequenceDiagram
     M-->>API: Result.ok(value)
 ```
 
-Queries can retrieve projections without loading aggregates. Delivery queries may read from GitHub instead of PostgreSQL. Some security-related reads also update audit or session state.
+Queries can retrieve projections without loading aggregates. Delivery queries may read from GitHub instead of PostgreSQL. Session authentication refreshes idle expiry as part of session state management.
 
 ## Domain-driven example — Lease renewal
 

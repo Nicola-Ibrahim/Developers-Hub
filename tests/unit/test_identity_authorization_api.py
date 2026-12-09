@@ -142,7 +142,6 @@ def test_protected_http_reads_and_writes_use_guarded_dispatch():
     container = make_async_container(Bindings(identity), FastapiProvider())
     cases = [
         ("GET", "/api/v1/me/profile", None),
-        ("GET", "/api/v1/me/security-history", None),
         ("GET", "/api/v1/me/sessions", None),
         ("GET", "/api/v1/me/tokens", None),
         ("GET", "/api/v1/me/browser", None),

@@ -21,7 +21,6 @@ allow if {
 	input.action in {
 		"identity.sessions.list",
 		"identity.profile.get",
-		"identity.security_history.list",
 		"identity.csrf.rotate",
 		"identity.sessions.logout",
 		"identity.sessions.revoke_all",

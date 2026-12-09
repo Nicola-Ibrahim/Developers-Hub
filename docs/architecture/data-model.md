@@ -92,8 +92,6 @@ erDiagram
     resources ||--o{ operations : tracks
     resources ||--o| reservations : reserves
     resources ||--o| resource_secrets : protects
-    resources ||--o{ resource_activity : records
-    operations ||--o{ resource_activity : produces
     resources ||--o{ idempotency_records : references
     operations ||--o{ idempotency_records : references
     resources {

@@ -47,10 +47,8 @@ class ManageProjectMembershipHandler:
         except DomainError as error:
             raise PlatformRequestError("membership_change_rejected", error.message, 409) from error
         await self.repository.save_membership(
-            actor_id=command.actor_id,
             membership=membership,
             user_id=command.user_id,
             project_id=command.project_id,
-            now=command.now,
         )
         return ProjectMembershipChanged(command.project_id, command.user_id, role)

@@ -12,6 +12,7 @@ from hub.application.interfaces.resources import (
 from hub.application.resource_management.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
+from hub.domain.resource_management.operation import OperationRetryPolicy
 from hub.infra.persistence.repositories.worker_queue import (
     PostgresResourceEffectGuard,
     SqlAlchemyProvisioningQueue,
@@ -26,6 +27,7 @@ class ResourceWorkerProvider(Provider):
         sessions: async_sessionmaker[AsyncSession],
         settings: BackendSettings,
         cipher: ResourceCredentialCipher | None,
+        retry_policy: OperationRetryPolicy,
     ) -> ProvisioningQueue:
         if (
             not settings.local_provider_enabled
@@ -34,8 +36,12 @@ class ResourceWorkerProvider(Provider):
         ):
             raise RuntimeError("Local resource provisioning is not configured")
         return SqlAlchemyProvisioningQueue(
-            sessions, settings.installation_id, cipher, settings.resource_key_id
+            sessions, settings.installation_id, cipher, settings.resource_key_id, retry_policy
         )
+
+    @provide(scope=Scope.APP)
+    def operation_retry_policy(self) -> OperationRetryPolicy:
+        return OperationRetryPolicy()
 
     @provide(scope=Scope.APP)
     def local_database_provider(self, settings: BackendSettings) -> LocalDatabaseProvider:
