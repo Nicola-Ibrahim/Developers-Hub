@@ -70,6 +70,8 @@ class IdentityProvider(Provider):
     ) -> RequestIdentityModule:
         return RequestIdentityModule(container, credentials)
 
-    @provide(scope=Scope.REQUEST, provides=RequestAuthenticator)
-    def request_authenticator(self, identity: IdentityModule) -> RequestAuthenticator:
-        return IdentityRequestAuthenticator(identity)
+    request_authenticator = provide(
+        IdentityRequestAuthenticator,
+        provides=RequestAuthenticator,
+        scope=Scope.REQUEST,
+    )

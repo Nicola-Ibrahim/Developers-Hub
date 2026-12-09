@@ -1,17 +1,18 @@
 """HTTP-only dependencies contributed by the API process."""
 
 from dishka import Provider, Scope, from_context, provide
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.health.metrics import OperationalMetrics
 from api.health.metrics_adapter import DatabaseOperationalMetrics
 from api.settings.config import APISettings, BrowserCookiePolicy
-from backend_settings import BackendSettings
 from shared.authorization.credentials import RequestCredentials
 
 
 class APISettingsProvider(Provider):
-    api_settings = from_context(APISettings, scope=Scope.APP)
+    def __init__(self) -> None:
+        super().__init__(scope=Scope.APP)
+
+    api_settings = from_context(APISettings)
 
 
 class APIProvider(Provider):
@@ -19,14 +20,11 @@ class APIProvider(Provider):
     def request_credentials(self) -> RequestCredentials:
         return RequestCredentials()
 
-    @provide(scope=Scope.APP, provides=OperationalMetrics)
-    def operational_metrics(
-        self,
-        sessions: async_sessionmaker[AsyncSession],
-        api_settings: APISettings,
-        backend_settings: BackendSettings,
-    ) -> DatabaseOperationalMetrics:
-        return DatabaseOperationalMetrics(sessions, api_settings, backend_settings)
+    operational_metrics = provide(
+        DatabaseOperationalMetrics,
+        provides=OperationalMetrics,
+        scope=Scope.APP,
+    )
 
     @provide(scope=Scope.APP)
     def browser_cookie_policy(self, settings: APISettings) -> BrowserCookiePolicy:

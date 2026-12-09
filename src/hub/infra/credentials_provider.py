@@ -8,7 +8,10 @@ from hub.infra.security.credentials import FernetResourceCredentialCipher
 
 
 class ResourceCredentialProvider(Provider):
-    @provide(scope=Scope.APP)
+    def __init__(self) -> None:
+        super().__init__(scope=Scope.APP)
+
+    @provide
     def resource_credential_cipher(
         self, settings: BackendSettings
     ) -> ResourceCredentialCipher | None:

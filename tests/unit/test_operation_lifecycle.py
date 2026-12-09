@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from api.app import create_app
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from identity.application.interfaces.dispatch import IdentityModule
 from identity.domain.aggregates.api_token import ApiTokenAuthenticationDetails
@@ -302,9 +302,7 @@ def test_container_scopes_bind_fresh_sessions_and_ready_identity_query(scope_kin
             sessions.append(result)
             return cast(AsyncSession, result)
 
-    container = BackendContainer(
-        *settings(), engine=engine, overrides=(SessionOverride(),)
-    ).combined()
+    container = make_api_container(*settings(), engine=engine, overrides=(SessionOverride(),))
 
     async def resolve_request():
         async with container() as scope:
@@ -362,7 +360,7 @@ def test_http_commit_failure_returns_503_without_success_response_start(monkeypa
     engine: AsyncEngine = create_async_engine(
         "postgresql+psycopg://localhost:1/devops_hub_test", poolclass=NullPool
     )
-    container = BackendContainer(*settings(), engine=engine, overrides=(Overrides(),)).combined()
+    container = make_api_container(*settings(), engine=engine, overrides=(Overrides(),))
     capture = CapturedResponses(configured_app(container=container))
     try:
         with TestClient(capture) as client:
@@ -398,7 +396,7 @@ def test_http_lifespan_disposes_only_host_owned_database(monkeypatch, ownership)
         )
         container = None
         if ownership == "caller_container":
-            container = BackendContainer(*settings()).combined()
+            container = make_api_container(*settings())
             app = configured_app(container=container)
         elif ownership == "caller_engine":
             app = configured_app(engine=engine)

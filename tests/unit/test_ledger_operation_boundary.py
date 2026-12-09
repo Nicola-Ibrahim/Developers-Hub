@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from test_operation_lifecycle import CapturedResponses, FakeSession
 
 from api.app import create_app
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.resource_management.list_resources.handler import (
     ReadResourcesHandler,
@@ -31,7 +31,7 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
     database_settings = DatabaseSettings(
         database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
-    container = BackendContainer(backend_settings, database_settings).combined()
+    container = make_api_container(backend_settings, database_settings)
 
     async def run():
         try:
@@ -129,7 +129,7 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
     database_settings = DatabaseSettings(
         database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
-    container = BackendContainer(
+    container = make_api_container(
         backend_settings,
         database_settings,
         overrides=(
@@ -137,7 +137,7 @@ def test_http_ledger_authentication_and_commit_precede_success(outcome, monkeypa
             ActionOverride(),
             AuthorizationOverride(),
         ),
-    ).combined()
+    )
     capture = CapturedResponses(create_app(container=container))
     try:
         with TestClient(capture) as client:

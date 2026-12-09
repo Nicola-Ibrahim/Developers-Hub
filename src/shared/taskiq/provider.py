@@ -11,17 +11,20 @@ from shared.taskiq.settings import TaskiqSettings
 
 
 class TaskiqRuntimeProvider(Provider):
-    @provide(scope=Scope.APP)
+    def __init__(self) -> None:
+        super().__init__(scope=Scope.APP)
+
+    @provide
     def settings(self) -> TaskiqSettings:
         return TaskiqSettings()  # type: ignore[call-arg]
 
-    @provide(scope=Scope.APP)
+    @provide
     def outbox_publisher(self) -> TaskiqOutboxPublisher:
         from shared.taskiq.broker import broker
 
         return TaskiqOutboxPublisher(broker.find_task)
 
-    @provide(scope=Scope.APP)
+    @provide
     def outbox_relay(
         self,
         sessions: async_sessionmaker[AsyncSession],

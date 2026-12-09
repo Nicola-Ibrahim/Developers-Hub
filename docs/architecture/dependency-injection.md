@@ -4,7 +4,15 @@
 
 Dishka manages dependency lifetimes. A scope defines the lifetime of an instance; a transaction defines atomicity. Developers-Hub primarily uses APP, REQUEST and ACTION.
 
-API and worker composition are separate roots. The API root registers Identity, Hub, OPA, HTTP, and cross-context access adapters. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. A combined container is retained for integration tests that need to inspect both contexts together.
+API and worker composition are separate roots. The API root registers Identity, Hub, OPA, HTTP, and cross-context access adapters. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. API tests compose the API graph; worker tests compose the worker graph.
+
+Identity and Hub handler registries are discovered from typed `CommandHandler` and
+`QueryHandler` declarations in each application package. Their providers register
+those discovered handler classes in `Scope.ACTION`; adding a normal use case does
+not require a second manual handler binding. Repository interfaces, external
+clients, and resource lifecycle dependencies keep explicit bindings. Providers
+whose entire graph has one lifetime set a provider-level default scope; mixed
+providers declare the scope on each binding.
 
 ## Scope hierarchy
 

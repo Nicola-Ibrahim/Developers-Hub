@@ -10,7 +10,7 @@ from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
 from api.settings.config import APISettings
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.interfaces.dispatch import IdentityModule
@@ -40,9 +40,9 @@ def test_profile_and_security_history_are_user_owned_and_csrf_failure_rolls_back
     api_settings = APISettings(allowed_origins=(ORIGIN,), cookie_secure=False)
 
     async def exercise() -> None:
-        container = BackendContainer(
+        container = make_api_container(
             backend_settings, database_settings, api_settings=api_settings, engine=database
-        ).combined()
+        )
         try:
             async with container() as scope:
                 identity = await scope.get(IdentityModule)

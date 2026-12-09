@@ -3,7 +3,6 @@
 from uuid import UUID
 
 from dishka import Provider, Scope, provide
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from backend_settings import BackendSettings
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
@@ -28,7 +27,6 @@ from hub.infra.persistence.repositories.projects import SQLAlchemyProjectReposit
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
-from shared.db.settings import DatabaseSettings
 from shared.infra.dispatch import register_handlers
 
 
@@ -37,14 +35,11 @@ class PlatformProvider(Provider):
 
     platform = provide(PlatformModule, provides=PlatformModuleContract, scope=Scope.REQUEST)
 
-    @provide(scope=Scope.REQUEST)
-    def operation_progress_reader(
-        self,
-        module: PlatformModuleContract,
-        engine: AsyncEngine,
-        settings: DatabaseSettings,
-    ) -> OperationProgressReader:
-        return CurrentOperationProgressReader(module, engine, settings)
+    operation_progress_reader = provide(
+        CurrentOperationProgressReader,
+        provides=OperationProgressReader,
+        scope=Scope.REQUEST,
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -87,11 +82,11 @@ class PlatformProvider(Provider):
     def github_provider(self, settings: BackendSettings) -> GitHubProvider:
         return GitHubProviderAdapter(settings.github_api_url)
 
-    @provide(scope=Scope.ACTION)
-    def integration_repository(
-        self, session: AsyncSession, cipher: ProviderCredentialCipher | None
-    ) -> IntegrationRepository:
-        return SQLAlchemyIntegrationRepository(session, cipher)
+    integration_repository = provide(
+        SQLAlchemyIntegrationRepository,
+        provides=IntegrationRepository,
+        scope=Scope.ACTION,
+    )
 
     project_directory = provide(
         SQLAlchemyProjectDirectory, provides=ProjectDirectory, scope=Scope.ACTION

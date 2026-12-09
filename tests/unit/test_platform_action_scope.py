@@ -9,7 +9,7 @@ from uuid import uuid4
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.module import PlatformModule
 from hub.application.interfaces.resources import ResourceRepository
@@ -147,7 +147,7 @@ def _container(sessions: _SessionFactory, reads: _ResourceReadTracker) -> AsyncC
     database_settings = DatabaseSettings(
         database_url="postgresql+psycopg://localhost:1/devops_hub_test"
     )
-    return BackendContainer(
+    return make_api_container(
         backend_settings,
         database_settings,
         overrides=(
@@ -156,7 +156,7 @@ def _container(sessions: _SessionFactory, reads: _ResourceReadTracker) -> AsyncC
             _AuthorizerOverride(),
             _IdentityOverride(),
         ),
-    ).combined()
+    )
 
 
 def test_platform_dispatch_uses_same_session_for_unit_and_repository(monkeypatch) -> None:

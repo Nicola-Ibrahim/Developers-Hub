@@ -17,14 +17,17 @@ from identity.infra.persistence.repositories.sessions import identity_repositori
 class IdentityPlatformIntegrationProvider(Provider):
     """Bind the project access contract shared by Identity and Developer Platform."""
 
-    @provide(scope=Scope.ACTION)
+    def __init__(self) -> None:
+        super().__init__(scope=Scope.ACTION)
+
+    @provide
     def project_access_rules(
         self,
         session: AsyncSession,
     ) -> AnyOf[SQLAlchemyProjectAccessRules, IdentityProjectAccess]:
         return SQLAlchemyProjectAccessRules(session)
 
-    @provide(scope=Scope.ACTION, provides=ProjectMembershipRepository)
+    @provide(provides=ProjectMembershipRepository)
     def project_access_repository(
         self,
         session: AsyncSession,

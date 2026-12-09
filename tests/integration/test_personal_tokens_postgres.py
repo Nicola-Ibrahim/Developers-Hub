@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for, dispatch_browser
 
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
@@ -202,9 +202,7 @@ def test_personal_tokens_use_one_action_session_and_preserve_scope_project_and_e
         ) == (created_b,)
 
     async def exercise():
-        container = BackendContainer(
-            backend_settings, database_settings, engine=database
-        ).combined()
+        container = make_api_container(backend_settings, database_settings, engine=database)
         try:
             async with container() as scope:
                 await use_module(

@@ -244,7 +244,7 @@ def test_packaged_stack():
 import asyncio, json
 from datetime import UTC, datetime
 from pathlib import Path
-from backend import BackendContainer
+from backend import make_api_container
 from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.bootstrap_project_admin.command import (
     BootstrapProjectAdminCommand,
@@ -259,7 +259,7 @@ from shared.db.settings import DatabaseSettings
 
 
 async def seed():
-    container = BackendContainer(BackendSettings(), DatabaseSettings()).combined()
+    container = make_api_container(BackendSettings(), DatabaseSettings())
     try:
         async with container() as request_scope:
             module = await request_scope.get(PlatformModule)

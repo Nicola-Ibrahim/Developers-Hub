@@ -28,26 +28,27 @@ class Mediator:
     async def execute[ResponseT](self, command: Command[ResponseT]) -> ResponseT:
         if not isinstance(command, Command):
             raise UnsupportedCommandOrQuery("Unsupported command")
-        handler = await self.resolve(command)
-        return await handler.execute(command)
+        return await self.dispatch(command)
 
     async def query[ResponseT](self, query: Query[ResponseT]) -> ResponseT:
         if not isinstance(query, Query):
             raise UnsupportedCommandOrQuery("Unsupported query")
-        handler = await self.resolve(query)
-        return await handler.execute(query)
+        return await self.dispatch(query)
 
-    async def resolve[ResponseT](
+    async def dispatch[ResponseT](
         self, command_or_query: Command[ResponseT] | Query[ResponseT]
-    ) -> _Handler[ResponseT]:
-        registered = (
-            self._registry.commands
-            if isinstance(command_or_query, Command)
-            else self._registry.queries
-        )
+    ) -> ResponseT:
+        if isinstance(command_or_query, Command):
+            registered = self._registry.commands
+            kind = "command"
+        elif isinstance(command_or_query, Query):
+            registered = self._registry.queries
+            kind = "query"
+        else:
+            raise UnsupportedCommandOrQuery("Unsupported command or query")
         handler_type = registered.get(type(command_or_query))
         if handler_type is None:
-            kind = "command" if isinstance(command_or_query, Command) else "query"
             raise UnsupportedCommandOrQuery(f"Unsupported {kind}")
         # The registry stores runtime classes, so the registered pairing supplies the type.
-        return cast(_Handler[ResponseT], await self._resolve(handler_type))
+        handler = cast(_Handler[ResponseT], await self._resolve(handler_type))
+        return await handler.execute(command_or_query)

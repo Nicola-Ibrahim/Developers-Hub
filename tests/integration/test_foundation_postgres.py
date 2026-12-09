@@ -18,7 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from api.app import create_app
 from api.core.errors import APIError
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.module import PlatformModule
 from hub.application.projects.create_project.command import (
@@ -103,7 +103,7 @@ async def dispatch_browser(dispatch, credentials, session, command_or_query):
 async def issue_with_container(
     database: AsyncEngine, config, actor_id, project_id, session_token, csrf_token, **kwargs
 ):
-    container = BackendContainer(*config, engine=database).combined()
+    container = make_api_container(*config, engine=database)
     try:
         async with container() as scope:
             module = await scope.get(IdentityModule)
@@ -126,7 +126,7 @@ async def issue_with_container(
 
 
 async def create_project_with_container(database: AsyncEngine, config, project):
-    container = BackendContainer(*config, engine=database).combined()
+    container = make_api_container(*config, engine=database)
     try:
         async with container() as scope:
             module = await scope.get(PlatformModule)
@@ -202,7 +202,7 @@ def issue(sync_engine, user="developer", project="project", **kwargs):
 
 
 async def revoke_with_container(database: AsyncEngine, token_id, config):
-    container = BackendContainer(*config, engine=database).combined()
+    container = make_api_container(*config, engine=database)
     try:
         async with container() as scope:
             service = await scope.get(RevokeApiTokenHandler)

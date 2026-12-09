@@ -5,7 +5,6 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend_settings import BackendSettings
-from hub.infra.worker_provider import ResourceWorkerProvider
 from shared.backend.composition import make_worker_container
 from shared.db.providers import ExternalDatabase
 from shared.db.settings import DatabaseSettings
@@ -32,6 +31,7 @@ class WorkerBackendRuntime:
         if container is None:
             from dishka.integrations.taskiq import TaskiqProvider
 
+            from hub.infra.worker_provider import ResourceWorkerProvider
             from shared.taskiq.provider import TaskiqRuntimeProvider
 
             settings = backend_settings or WorkerBackendSettings()  # type: ignore[call-arg]

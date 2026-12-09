@@ -8,6 +8,9 @@ from shared.db.settings import DatabaseSettings
 
 
 class RuntimeContext(Provider):
-    backend_settings = from_context(BackendSettings, scope=Scope.APP)
-    database_settings = from_context(DatabaseSettings, scope=Scope.APP)
-    database = from_context(ExternalDatabase, scope=Scope.APP)
+    def __init__(self) -> None:
+        super().__init__(scope=Scope.APP)
+
+    backend_settings = from_context(BackendSettings)
+    database_settings = from_context(DatabaseSettings)
+    database = from_context(ExternalDatabase)

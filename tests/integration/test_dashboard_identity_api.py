@@ -11,7 +11,7 @@ from test_foundation_postgres import async_engine_for, client_for
 
 from api.app import create_app
 from api.settings.config import APISettings
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
@@ -184,13 +184,13 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
 
     engine = async_engine_for(postgres_engine)
     backend_settings, database_settings, api_settings = config()
-    container = BackendContainer(
+    container = make_api_container(
         backend_settings,
         database_settings,
         api_settings=api_settings,
         engine=engine,
         overrides=(Bindings(),),
-    ).api()
+    )
     try:
         with TestClient(
             create_app(

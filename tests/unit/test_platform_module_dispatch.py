@@ -5,7 +5,7 @@ import asyncio
 from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend import BackendContainer
+from backend import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
@@ -44,7 +44,7 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
     )
 
     async def verify() -> None:
-        container = BackendContainer(backend_settings, database_settings).combined()
+        container = make_api_container(backend_settings, database_settings)
         try:
             async with container() as request_scope, request_scope(scope=Scope.ACTION) as scope:
                 repository = await scope.get(ResourceRepository)

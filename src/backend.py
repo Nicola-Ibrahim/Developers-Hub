@@ -1,76 +1,58 @@
 """API and test composition root for the modular backend."""
 
-from dishka import AsyncContainer, Provider
+import asyncio
+from collections.abc import Sequence
+
+from dishka import AsyncContainer, Provider, make_async_container
 from dishka.integrations.fastapi import FastapiProvider
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from api.core.providers import APIProvider, APISettingsProvider
 from api.settings.config import APISettings, get_api_settings
+from backend_composition import IdentityPlatformIntegrationProvider
 from backend_settings import BackendSettings
-from shared.backend.composition import make_api_container
-from shared.db.providers import ExternalDatabase
+from hub.authorization import ALL_SCOPES
+from hub.infra.credentials_provider import ResourceCredentialProvider
+from hub.infra.providers import PlatformProvider
+from identity.application.api_tokens.personal_token_policy import PersonalTokenPolicy
+from identity.infra.providers import IdentityProvider
+from shared.backend.providers import RuntimeContext
+from shared.db.providers import DatabaseProvider, ExternalDatabase
 from shared.db.settings import DatabaseSettings
+from shared.infra.authorization.provider import AuthorizationProvider
 
 
-class BackendContainer:
-    """Build API or combined containers from supplied dependencies.
-
-    Process-neutral providers live in ``shared.backend``. This class only adds
-    process-specific providers, so the HTTP process does not import Taskiq and
-    the Taskiq worker can use ``WorkerBackendRuntime`` without importing this API
-    composition root.
-    """
-
-    def __init__(
-        self,
-        backend_settings: BackendSettings,
-        database_settings: DatabaseSettings,
-        *,
-        api_settings: APISettings | None = None,
-        engine: AsyncEngine | None = None,
-        overrides: tuple[Provider, ...] = (),
-    ) -> None:
-        self._backend_settings = backend_settings
-        self._database_settings = database_settings
-        self._api_settings = api_settings
-        self._database = ExternalDatabase(engine)
-        self._overrides = overrides
-
-    def api(self) -> AsyncContainer:
-        api_settings = self._api_settings or get_api_settings()
-        return self._compose(
-            APISettingsProvider(),
-            APIProvider(),
-            FastapiProvider(),
-            api_settings=api_settings,
-        )
-
-    def combined(self) -> AsyncContainer:
-        from hub.infra.worker_provider import ResourceWorkerProvider
-
-        api_settings = self._api_settings or get_api_settings()
-        return self._compose(
-            APISettingsProvider(),
-            APIProvider(),
-            FastapiProvider(),
-            ResourceWorkerProvider(),
-            api_settings=api_settings,
-        )
-
-    def _compose(
-        self, *host_providers: Provider, api_settings: APISettings | None = None
-    ) -> AsyncContainer:
-        context: dict[type[object], object] = {}
-        if api_settings is not None:
-            context[APISettings] = api_settings
-        return make_api_container(
-            self._backend_settings,
-            self._database_settings,
-            self._database,
-            host_providers=host_providers,
-            overrides=self._overrides,
-            extra_context=context,
-        )
+def make_api_container(
+    backend_settings: BackendSettings,
+    database_settings: DatabaseSettings,
+    *,
+    api_settings: APISettings | None = None,
+    engine: AsyncEngine | None = None,
+    overrides: Sequence[Provider] = (),
+) -> AsyncContainer:
+    """Compose the API process graph without loading worker dependencies."""
+    context: dict[type[object], object] = {
+        BackendSettings: backend_settings,
+        DatabaseSettings: database_settings,
+        ExternalDatabase: ExternalDatabase(engine),
+        PersonalTokenPolicy: PersonalTokenPolicy(tuple(ALL_SCOPES)),
+        APISettings: api_settings or get_api_settings(),
+    }
+    return make_async_container(
+        RuntimeContext(),
+        DatabaseProvider(),
+        AuthorizationProvider(),
+        ResourceCredentialProvider(),
+        PlatformProvider(),
+        IdentityProvider(),
+        IdentityPlatformIntegrationProvider(),
+        APISettingsProvider(),
+        APIProvider(),
+        FastapiProvider(),
+        *overrides,
+        context=context,
+        lock_factory=asyncio.Lock,
+    )
 
 
 class BackendRuntime:
@@ -89,13 +71,12 @@ class BackendRuntime:
             self.container = container
             self._owns_container = False
         else:
-            containers = BackendContainer(
+            self.container = make_api_container(
                 backend_settings or BackendSettings(),  # type: ignore[call-arg]
                 database_settings or DatabaseSettings(),  # type: ignore[call-arg]
                 api_settings=api_settings,
                 engine=engine,
             )
-            self.container = containers.api()
             self._owns_container = True
 
     async def start(self) -> None:
