@@ -12,4 +12,4 @@ class ListProviderIntegrationsQuery(BaseModel, Query[tuple[ProviderIntegrationDe
     authorization_action: ClassVar[str] = "integrations.provider.list"
     authorization_resource: ClassVar[str] = "repository"
 
-    project_id: UUID | None = None
+    project_id: UUID

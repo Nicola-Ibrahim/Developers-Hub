@@ -8,6 +8,7 @@ from identity.application.users.complete_password_setup.command import (
     CompletePasswordSetupCommand,
 )
 from identity.domain.authentication.password_setup import PasswordSetup
+from identity.domain.errors import IdentityValidationError
 from identity.domain.user.password import NewPassword
 from shared.mediator import command_handler
 
@@ -39,11 +40,11 @@ class CompletePasswordSetupHandler:
         digest = self.hasher.digest(command.secret)
         loaded = await self.users.load_password_setup_for_update(digest)
         if loaded is None:
-            return None
+            raise IdentityValidationError("Password setup credential is invalid or expired")
         user, setup = loaded
         consumed_setup: PasswordSetup | None = setup.consume(now=now, user=user)
         if consumed_setup is None:
-            return None
+            raise IdentityValidationError("Password setup credential is invalid or expired")
         updated_user = user.credentials_changed()
         await self.users.consume_password_setup(
             setup=consumed_setup,

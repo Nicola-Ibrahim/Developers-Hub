@@ -13,7 +13,6 @@ class GrantRepositoryAccessHandler:
         self.repository = repository
 
     async def execute(self, command: GrantRepositoryAccessCommand) -> RepositoryAccess:
-        assert command.project_id is not None
         role = RepositoryRole.parse(command.role)
         access = RepositoryAccess(command.repository_id, command.user_id, role)
         if not await self.repository.project_member_exists(

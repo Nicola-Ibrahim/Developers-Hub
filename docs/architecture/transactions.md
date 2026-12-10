@@ -120,7 +120,7 @@ sequenceDiagram
     M-->>API: Result.ok(LoginResult)
 ```
 
-This is the successful login path. The first ACTION reads the account and closes its transaction before password verification. The second ACTION rechecks the security version and persists the throttle outcome and session together. Project selection is managed by the client and is not stored in Identity sessions. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
+This is the successful login path. The first ACTION reads the account and closes its transaction before password verification. The second ACTION rechecks the security version and persists the throttle outcome and session together. Project selection is managed by the client and is not stored in Identity sessions. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction. Credential persistence changes only the password hash and security version, preserving profile changes made while hashing.
 
 ## Transaction boundaries
 

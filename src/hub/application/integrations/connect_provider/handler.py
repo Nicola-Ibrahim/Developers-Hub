@@ -31,13 +31,11 @@ class ConnectProviderHandler:
         return await self.persist_external(command, connector)
 
     async def prepare_external(self, command: ConnectProviderCommand) -> None:
-        assert command.project_id is not None
         return None
 
     async def execute_external(
         self, command: ConnectProviderCommand, _prepared: object
     ) -> ProviderIntegration:
-        assert command.project_id is not None
         token = command.access_token.get_secret_value()
         account = await self.github.account(token)
         return ProviderIntegration(
@@ -47,7 +45,6 @@ class ConnectProviderHandler:
     async def persist_external(
         self, command: ConnectProviderCommand, provider_result: object
     ) -> ProviderIntegrationDetails:
-        assert command.project_id is not None
         if not isinstance(provider_result, ProviderIntegration):
             raise TypeError("Provider connection requires a verified connector account.")
         return await self.repository.connect_provider(

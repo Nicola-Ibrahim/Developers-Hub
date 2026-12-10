@@ -16,9 +16,7 @@ from hub.application.interfaces.resources import (
     DeletionObservation,
     ProviderFailure,
 )
-from hub.domain.resources.lease import LeasePolicy
 from hub.domain.resources.operation import OperationRetryPolicy
-from hub.domain.resources.resource import DesiredState, ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (
@@ -279,14 +277,7 @@ def test_renewal_changes_lease_revision_but_does_not_fence_provision_generation(
         assert job is not None
         with Session(postgres_engine) as session, session.begin():
             resource = session.get(Resource, resource_id)
-            resource.expires_at = LeasePolicy(max_lifetime_seconds=7200).renewal_expiry(
-                created_at=created_at,
-                current_expiry=resource.expires_at.astimezone(UTC),
-                requested_expiry=created_at + timedelta(hours=2),
-                now=datetime.now(UTC),
-                desired_state=DesiredState(resource.desired_state),
-                status=ResourceStatus.PROVISIONING,
-            )
+            resource.expires_at = created_at + timedelta(hours=2)
             resource.revision += 1
         assert asyncio.run(queue.should_execute(job)) is True
     finally:

@@ -21,13 +21,12 @@ class GetDatabaseConnectionQueryHandler:
         self.repository, self.cipher = repository, cipher
 
     async def execute(self, query: GetDatabaseConnectionQuery) -> DatabaseConnection:
-        assert query.project_id is not None
         if self.cipher is None:
             raise PlatformRequestError(
                 "credentials_unavailable", "Resource access is unavailable", 503
             )
         resource = await self.repository.get_for_update(
-            project_id=query.project_id, resource_id=query.resource_id, shared_lock=True
+            resource_id=query.resource_id, shared_lock=True
         )
         now = await self.repository.current_time()
         try:
@@ -36,9 +35,7 @@ class GetDatabaseConnectionQueryHandler:
             raise PlatformRequestError(
                 "resource_not_ready", "Resource access is not available", 409
             ) from error
-        secret = await self.repository.connection(
-            project_id=query.project_id, resource_id=query.resource_id
-        )
+        secret = await self.repository.connection(resource_id=query.resource_id)
         credentials = self.cipher.decrypt(secret.resource_id, secret.ciphertext, secret.key_id)
         hostpart = f"[{secret.host}]" if ":" in secret.host else secret.host
         return DatabaseConnection(

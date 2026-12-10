@@ -1,18 +1,19 @@
 """Membership relationships, project roles, and administrator invariants."""
 
 from dataclasses import dataclass
+from enum import StrEnum
 from uuid import UUID
 
 from hub.domain.errors import DomainError, InvalidProjectRole
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectRole:
-    value: str
+class ProjectRole(StrEnum):
+    DEVELOPER = "developer"
+    ADMIN = "admin"
 
-    def __post_init__(self) -> None:
-        if self.value not in {"developer", "admin"}:
-            raise InvalidProjectRole()
+    @classmethod
+    def _missing_(cls, value: object) -> "ProjectRole":
+        raise InvalidProjectRole()
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ from handler_registries import HUB_HANDLERS
 
 from hub.application.delivery.list_workflows.query import ListWorkflowsQuery
 from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
+from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
 from hub.application.projects.get_project.handler import ReadProjectHandler
 from hub.application.projects.get_project.query import GetProjectQuery
 from hub.infra.facade import HubFacade
@@ -188,6 +189,43 @@ def test_authorized_query_dispatches_with_trusted_actor_inside_action():
     assert authorizer.requests[0].action == "projects.get"
     assert authorizer.requests[0].role == "admin"
     assert container.commits == 1
+
+
+def test_repository_visibility_is_propagated_only_from_opa_decision():
+    user_id, project_id = uuid4(), uuid4()
+    identity = _Identity(Result.ok(AuthenticatedPrincipal(user_id, uuid4())))
+    reader = _Reader(user_id, project_id)
+
+    class VisibilityAuthorizer(_Authorizer):
+        async def evaluate(self, request):
+            await super().evaluate(request)
+            return AuthorizationDecision(True, "unit-test", visibility="assigned")
+
+    authorizer = VisibilityAuthorizer(True)
+    calls = []
+
+    class Handler:
+        async def execute(self, query):
+            calls.append(query)
+            return ()
+
+    registry = HandlerRegistry(queries=((ListRepositoriesQuery, Handler),), commands=())
+    container = _Container(reader, authorizer, Handler(), Handler)
+    reader.container = authorizer.container = container
+    facade = HubFacade(
+        container,
+        identity,
+        RequestCredentials(SessionCredentials("browser-jwt")),
+        registry,
+    )
+
+    result = asyncio.run(
+        facade.query(ListRepositoriesQuery(project_id=project_id, visibility="all"))
+    )
+
+    assert result.is_ok
+    assert len(calls) == 1
+    assert calls[0].visibility == "assigned"
 
 
 def test_external_provider_execution_happens_after_action_session_closes():

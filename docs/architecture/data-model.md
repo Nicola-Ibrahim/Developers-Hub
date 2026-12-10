@@ -16,6 +16,7 @@ erDiagram
     projects ||--o{ memberships : contains
     teams o|--o{ projects : owns
     users ||--o{ sessions : opens
+    users ||--o{ password_setups : receives
     users {
         uuid id PK
         string username UK
@@ -50,6 +51,14 @@ erDiagram
         int failed_attempts
         datetime window_started_at
         datetime locked_until
+    }
+    password_setups {
+        uuid id PK
+        uuid user_id FK
+        datetime created_at
+        datetime expires_at
+        datetime consumed_at
+        datetime invalidated_at
     }
 ```
 
@@ -112,6 +121,9 @@ erDiagram
         string desired_state
         int revision
         int generation
+        datetime created_at
+        datetime expires_at
+        json configuration
     }
     operations {
         uuid id PK
@@ -125,6 +137,8 @@ erDiagram
 ```
 
 Quota budgets, resource secrets, idempotency records, and worker recovery state are omitted for clarity. Password hashes and CSRF digests are intentionally omitted from the diagram. Persistent audit and activity history, and personal API tokens, are not part of the current schema.
+
+In the domain model, `Resource.created_at` is derived from `ResourceLease.created_at`. The accepted maximum lease lifetime is stored with resource configuration and reconstructed as the lease's immutable limit, so later catalog changes do not alter existing resources. Password setup issuance, successful consumption, expiry, and invalidation are distinct lifecycle states. Migration `8c41d7a2e650` moves legacy post-expiry `consumed_at` values to `invalidated_at`; downgrade removes invalidated credentials instead of mislabeling them as consumed.
 
 ## Outbox reference
 

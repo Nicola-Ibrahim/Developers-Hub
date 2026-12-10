@@ -12,5 +12,5 @@ class ListRepositoryMembersQuery(BaseModel, Query[tuple[RepositoryMember, ...]])
     authorization_action: ClassVar[str] = "integrations.repository_access.list"
     authorization_resource: ClassVar[str] = "repository"
 
-    project_id: UUID | None = None
+    project_id: UUID
     repository_id: UUID

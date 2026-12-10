@@ -112,24 +112,6 @@ class ProvisioningQueue(ABC):
 
 
 @dataclass(frozen=True)
-class ResourceSnapshot:
-    id: UUID
-    project_id: UUID
-    environment_id: UUID | None
-    owner_id: UUID
-    display_name: str
-    template_id: str
-    target_id: str
-    size_id: str
-    desired_state: str
-    status: str
-    revision: int
-    created_at: datetime
-    expires_at: datetime
-    failure_code: str | None
-
-
-@dataclass(frozen=True)
 class ResourceConnectionSecret:
     resource_id: UUID
     host: str
@@ -172,15 +154,13 @@ class ResourceRepository(ABC):
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
-    async def get_for_update(
-        self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
-    ) -> Resource: ...
+    async def get_for_update(self, *, resource_id: UUID, shared_lock: bool = False) -> Resource: ...
 
     @abstractmethod
     async def current_time(self) -> datetime: ...
 
     @abstractmethod
-    async def save_renewal(self, resource: Resource) -> ResourceSnapshot: ...
+    async def save_renewal(self, resource: Resource) -> ResourceDetails: ...
 
     @abstractmethod
     async def load_deletion_operation(
@@ -193,9 +173,7 @@ class ResourceRepository(ABC):
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
-    async def connection(
-        self, *, project_id: UUID, resource_id: UUID
-    ) -> ResourceConnectionSecret: ...
+    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret: ...
 
     @abstractmethod
     async def list_resources(
@@ -208,11 +186,7 @@ class ResourceRepository(ABC):
     ) -> tuple[ResourceDetails, ...]: ...
 
     @abstractmethod
-    async def find_resource(
-        self, project_id: UUID, resource_id: UUID
-    ) -> ResourceDetails | None: ...
+    async def find_resource(self, resource_id: UUID) -> ResourceDetails | None: ...
 
     @abstractmethod
-    async def find_operation(
-        self, project_id: UUID, operation_id: UUID
-    ) -> OperationDetails | None: ...
+    async def find_operation(self, operation_id: UUID) -> OperationDetails | None: ...

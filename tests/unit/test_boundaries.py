@@ -68,7 +68,7 @@ HUB_IDENTITY_PRINCIPAL_IMPORTS = {
     "hub.application.integrations.list_repositories.handler",
     "hub.application.projects.list_projects.handler",
     "hub.application.projects.manage_project_membership.handler",
-    "hub.application.resources.submit_database_request.handler",
+    "hub.application.resources.request_database.handler",
 }
 
 # These Taskiq modules are worker-process composition points. They connect the
@@ -288,9 +288,9 @@ def test_source_import_contracts():
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
-    assert not (SRC / "platform.py").exists(), (
-        "src/platform.py would shadow Python's platform module"
-    )
+    assert not (
+        SRC / "platform.py"
+    ).exists(), "src/platform.py would shadow Python's platform module"
     import platform
 
     assert SRC not in Path(platform.__file__).resolve().parents
@@ -478,6 +478,7 @@ def test_initial_migration_is_explicit_snapshot():
         "91dc3a7b2f10_remove_selected_project_from_sessions.py",
         "4f7c92d18a63_identity_vocabulary.py",
         "5b91e430c2a1_rename_operation_revision_to_generation.py",
+        "8c41d7a2e650_password_setup_invalidation.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

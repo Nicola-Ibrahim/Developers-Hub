@@ -18,7 +18,6 @@ class ManageProjectMembershipHandler:
         self.repository, self.principal = repository, principal
 
     async def execute(self, command: ManageProjectMembershipCommand) -> ProjectMembershipChanged:
-        assert command.project_id is not None
         role = ProjectRole(command.role) if command.role is not None else None
         active, current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id,

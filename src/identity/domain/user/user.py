@@ -19,6 +19,8 @@ class User:
     created_at: datetime
 
     def __post_init__(self) -> None:
+        if not isinstance(self.is_active, bool):
+            raise IdentityValidationError("User account status must be boolean")
         if (
             isinstance(self.security_version, bool)
             or not isinstance(self.security_version, int)

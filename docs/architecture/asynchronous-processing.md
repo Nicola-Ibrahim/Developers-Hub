@@ -12,7 +12,7 @@ config:
   theme: dark
 ---
 flowchart TB
-    API["FastAPI"] --> M["HubFacade"] --> D["Mediator"] --> H["RequestTemporaryDatabaseHandler"]
+    API["FastAPI"] --> M["HubFacade"] --> D["Mediator"] --> H["RequestDatabaseHandler"]
     H -->|Construct aggregate| Domain["ResourceLifecycle"]
     H -->|Accept request| R["SQLAlchemyResourceRepository"]
     R -->|Enqueue resource operation| O["Outbox Helper"]
@@ -239,4 +239,4 @@ These are allowed observed-state transitions defined by the domain. Desired stat
 
 Local Docker provisioning is implemented. Operation progress is read through the API; SSE progress streaming and cloud resource provisioning are not implemented.
 
-Sources: [Request handler](../../src/hub/application/resources/submit_database_request/handler.py) · [Resource repository](../../src/hub/infra/persistence/repositories/resource.py) · [Relay](../../src/shared/outbox/relay.py) · [Resource worker](../../src/hub/application/resources/workers/resource_operations/handler.py) · [Lifecycle](../../src/hub/domain/resources/resource.py)
+Sources: [Request handler](../../src/hub/application/resources/request_database/handler.py) · [Resource repository](../../src/hub/infra/persistence/repositories/resource.py) · [Relay](../../src/shared/outbox/relay.py) · [Resource worker](../../src/hub/application/resources/workers/resource_operations/handler.py) · [Lifecycle](../../src/hub/domain/resources/resource.py)

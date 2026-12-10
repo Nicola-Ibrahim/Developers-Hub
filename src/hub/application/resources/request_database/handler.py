@@ -7,24 +7,24 @@ from hub.application.resources.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
-    RequestTemporaryDatabaseCommand,
+from hub.application.resources.request_database.command import (  # noqa: E501
+    RequestDatabaseCommand,
 )
-from hub.application.resources.submit_database_request.result import (
+from hub.application.resources.request_database.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.errors import DomainError
+from hub.domain.errors import DomainError, ResourceScopeMismatch
 from hub.domain.resources.capacity import ResourceAdmission
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import command_handler
 
 
-@command_handler(RequestTemporaryDatabaseCommand)
-class RequestTemporaryDatabaseHandler:
+@command_handler(RequestDatabaseCommand)
+class RequestDatabaseHandler:
     def __init__(
         self,
         repository: ResourceRepository,
@@ -39,8 +39,7 @@ class RequestTemporaryDatabaseHandler:
         self.installation_id = installation_id
         self.principal = principal
 
-    async def execute(self, command: RequestTemporaryDatabaseCommand) -> AcceptedDatabaseRequest:
-        assert command.project_id is not None
+    async def execute(self, command: RequestDatabaseCommand) -> AcceptedDatabaseRequest:
         actor_id = self.principal.user_id
         idempotency_key = IdempotencyKey(command.idempotency_key)
         request = command.request
@@ -58,6 +57,7 @@ class RequestTemporaryDatabaseHandler:
             raise PlatformRequestError(
                 "installation_not_configured", "Platform installation is not configured", 503
             )
+        now = await self.repository.current_time()
         resource = Resource.request(
             resource_id=uuid4(),
             project_id=command.project_id,
@@ -65,7 +65,7 @@ class RequestTemporaryDatabaseHandler:
             owner_id=actor_id,
             installation_id=self.installation_id,
             name=ResourceName(request.display_name),
-            specification=ResourceSpec(
+            specification=ResourceSpecification(
                 request.template_id,
                 request.version,
                 request.target_id,
@@ -73,11 +73,11 @@ class RequestTemporaryDatabaseHandler:
                 option.size.cpu_millis,
                 option.size.memory_bytes,
                 option.size.storage_bytes,
-                option.max_lifetime_seconds,
                 option.size.storage_enforcement,
             ),
-            now=command.now,
+            now=now,
             ttl_seconds=request.ttl_seconds,
+            max_lifetime_seconds=option.max_lifetime_seconds,
         )
         admission = await self.repository.lock_admission(
             project_id=command.project_id,
@@ -91,13 +91,11 @@ class RequestTemporaryDatabaseHandler:
                 admission.resource_id, admission.operation_id, admission.status
             )
         try:
-            admission.require_matches(resource)
-        except DomainError as error:
+            admission.require_admissible(resource)
+        except ResourceScopeMismatch as error:
             raise PlatformRequestError(
                 "resource_scope_invalid", "Resource request is outside the project scope", 404
             ) from error
-        try:
-            admission.require_available(resource.specification.capacity)
         except DomainError as error:
             raise PlatformRequestError(
                 "quota_exceeded", "Resource request exceeds configured capacity", 409

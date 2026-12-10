@@ -28,7 +28,6 @@ class ListAvailableRepositoriesHandler:
     async def prepare_external(
         self, query: ListAvailableRepositoriesQuery
     ) -> ProviderIntegrationCredential:
-        assert query.project_id is not None
         credential = await self.repository.get_provider_integration_credential(
             project_id=query.project_id, connector_id=query.connector_id
         )

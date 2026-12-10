@@ -7,7 +7,7 @@ from hub.domain.resources.capacity import Capacity
 
 
 @dataclass(frozen=True, slots=True)
-class ResourceSpec:
+class ResourceSpecification:
     template_id: str
     version: str
     target_id: str
@@ -15,7 +15,6 @@ class ResourceSpec:
     cpu_millis: int = 0
     memory_bytes: int = 0
     storage_bytes: int = 0
-    max_lifetime_seconds: int = 86400
     storage_enforcement: str = "reservation_only"
 
     @property
@@ -34,9 +33,6 @@ class ResourceSpec:
                 isinstance(value, bool) or not isinstance(value, int) or value < 0
                 for value in capacities
             )
-            or isinstance(self.max_lifetime_seconds, bool)
-            or not isinstance(self.max_lifetime_seconds, int)
-            or self.max_lifetime_seconds <= 0
             or self.storage_enforcement != "reservation_only"
         ):
             raise DomainError("Resource capacity is invalid.")

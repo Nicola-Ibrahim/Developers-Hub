@@ -10,7 +10,7 @@ from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.project import Project, ProjectName, TeamName
-from hub.domain.resources.capacity import ProjectQuotaPolicy
+from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from shared.mediator import command_handler
 
 
@@ -21,7 +21,7 @@ class CreateProjectHandler:
         directory: ProjectDirectory,
         repository: ProjectRepository,
         resources: ResourceRepository,
-        quota_policy: ProjectQuotaPolicy,
+        quota_policy: ProjectQuotaConfiguration,
     ) -> None:
         self.directory, self.repository, self.resources = directory, repository, resources
         self.quota_policy = quota_policy
@@ -51,7 +51,10 @@ class CreateProjectHandler:
         else:
             configured = current.configure(project)
             if not current.has_same_configuration(configured):
-                await self.repository.save(configured)
+                if not await self.repository.save(configured):
+                    raise PlatformRequestError(
+                        "project_registration_failed", "Project could not be updated", 409
+                    )
         await self.resources.initialize_project_quota(
             project.id, self.quota_policy.default_capacity
         )

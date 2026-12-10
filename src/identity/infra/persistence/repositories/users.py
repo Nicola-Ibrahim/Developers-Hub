@@ -150,7 +150,9 @@ class SQLAlchemyUserRepository(UserRepository):
         ):
             return False
         self._locked_users[user.id] = row
-        self._apply_user(row, user)
+        # Credentials were prepared from a snapshot before password hashing. Only
+        # update credential state so concurrent profile changes survive.
+        row.security_version = user.security_version
         row.password_hash = password_hash
         return True
 
@@ -164,6 +166,7 @@ class SQLAlchemyUserRepository(UserRepository):
                 expires_at=setup.expires_at,
                 created_at=setup.issued_at,
                 consumed_at=setup.consumed_at,
+                invalidated_at=setup.invalidated_at,
             )
         )
 
@@ -187,13 +190,7 @@ class SQLAlchemyUserRepository(UserRepository):
             return None
         self._locked_users[user_id] = user_row
         self._locked_password_setups[setup_row.id] = setup_row
-        return self._to_user(user_row), PasswordSetup(
-            setup_row.id,
-            setup_row.user_id,
-            setup_row.created_at,
-            setup_row.expires_at,
-            setup_row.consumed_at,
-        )
+        return self._to_user(user_row), self._to_password_setup(setup_row)
 
     async def consume_password_setup(
         self, *, setup: PasswordSetup, user: User, password_hash: str
@@ -205,26 +202,51 @@ class SQLAlchemyUserRepository(UserRepository):
             or user_row is None
             or setup_row.user_id != user.id
             or setup_row.id != setup.id
+            or not user_row.is_active
+            or user_row.security_version + 1 != user.security_version
             or setup.consumed_at is None
+            or setup.invalidated_at is not None
+            or setup.consumed_at >= setup.expires_at
+            or setup_row.consumed_at is not None
+            or setup_row.invalidated_at is not None
         ):
             raise RuntimeError("Password setup must be loaded before persistence")
         setup_row.consumed_at = setup.consumed_at
-        self._apply_user(user_row, user)
+        user_row.security_version = user.security_version
         user_row.password_hash = password_hash
         await self.invalidate_password_setups(user.id, setup.consumed_at)
 
     async def invalidate_password_setups(self, user_id: UUID, now: datetime) -> None:
-        await self._session.execute(
-            update(PasswordSetupRow)
-            .where(PasswordSetupRow.user_id == user_id, PasswordSetupRow.consumed_at.is_(None))
-            .values(consumed_at=now)
+        rows = await self._session.scalars(
+            select(PasswordSetupRow)
+            .where(
+                PasswordSetupRow.user_id == user_id,
+                PasswordSetupRow.consumed_at.is_(None),
+                PasswordSetupRow.invalidated_at.is_(None),
+            )
+            .with_for_update()
         )
+        for row in rows:
+            setup = self._to_password_setup(row)
+            invalidated = setup.invalidate(now=max(now, setup.issued_at))
+            row.invalidated_at = invalidated.invalidated_at
 
     @classmethod
     def _credentials(cls, row: UserRow | None) -> UserCredentials | None:
         if row is None or row.password_hash is None:
             return None
         return UserCredentials(cls._to_user(row), row.password_hash)
+
+    @staticmethod
+    def _to_password_setup(row: PasswordSetupRow) -> PasswordSetup:
+        return PasswordSetup(
+            row.id,
+            row.user_id,
+            row.created_at,
+            row.expires_at,
+            row.consumed_at,
+            row.invalidated_at,
+        )
 
     @staticmethod
     def _row_from_user(user: User) -> UserRow:

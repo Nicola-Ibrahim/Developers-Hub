@@ -12,5 +12,5 @@ class DisconnectProviderCommand(BaseModel, Command[ProviderDisconnected]):
     authorization_action: ClassVar[str] = "integrations.provider.disconnect"
     authorization_resource: ClassVar[str] = "repository"
 
-    project_id: UUID | None = None
+    project_id: UUID
     connector_id: UUID

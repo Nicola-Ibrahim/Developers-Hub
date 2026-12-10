@@ -14,7 +14,6 @@ class BootstrapProjectAdminHandler:
         self.repository = repository
 
     async def execute(self, command: BootstrapProjectAdminCommand) -> ProjectMembership:
-        assert command.project_id is not None
         active, _current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id, project_id=command.project_id
         )

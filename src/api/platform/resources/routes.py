@@ -1,7 +1,6 @@
 """Database request, inventory and lifecycle routes."""
 
 from dataclasses import asdict
-from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -39,11 +38,11 @@ from hub.application.resources.read_connection.query import (
     GetDatabaseConnectionQuery,
 )
 from hub.application.resources.renew_lease.command import (
-    RenewDatabaseCommand,
+    RenewDatabaseLeaseCommand,
 )
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.request_database.command import (  # noqa: E501
     DatabaseRequest,
-    RequestTemporaryDatabaseCommand,
+    RequestDatabaseCommand,
 )
 
 router = APIRouter()
@@ -71,11 +70,10 @@ async def request_database(
         str, Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
     ],
 ) -> AcceptedWork:
-    command = RequestTemporaryDatabaseCommand(
+    command = RequestDatabaseCommand(
         project_id=project_id,
-        request=DatabaseRequest(project_id=project_id, **body.model_dump()),
+        request=DatabaseRequest(**body.model_dump()),
         idempotency_key=idempotency_key,
-        now=datetime.now(UTC),
     )
     result = await module.execute(command)
 
@@ -158,7 +156,7 @@ async def renew(
     _credentials: TargetCredentials,
     module: FromDishka[HubFacade],
 ) -> ResourceView:
-    command = RenewDatabaseCommand(
+    command = RenewDatabaseLeaseCommand(
         resource_id=resource_id,
         expected_revision=body.expected_revision,
         expires_at=body.expires_at,

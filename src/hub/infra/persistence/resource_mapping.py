@@ -11,7 +11,7 @@ from hub.domain.resources.operation import (
 )
 from hub.domain.resources.resource import DesiredState, ResourceName, ResourceStatus
 from hub.domain.resources.resource import Resource as DomainResource
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 from hub.infra.persistence.models.resources import Operation
 from hub.infra.persistence.models.resources import Resource as ResourceRow
 
@@ -76,7 +76,7 @@ def resource_from_row(resource: ResourceRow) -> DomainResource:
         owner_id=resource.owner_id,
         installation_id=resource.installation_id,
         name=ResourceName(resource.display_name),
-        specification=ResourceSpec(
+        specification=ResourceSpecification(
             resource.template_id,
             str(resource.configuration.get("version", "unknown")),
             resource.target_id,
@@ -84,7 +84,6 @@ def resource_from_row(resource: ResourceRow) -> DomainResource:
             int(resource.configuration.get("cpu_millis", 0)),
             int(resource.configuration.get("memory_bytes", 0)),
             int(resource.configuration.get("storage_bytes", 0)),
-            maximum,
             str(resource.configuration.get("storage_enforcement", "reservation_only")),
         ),
         lease=ResourceLease(
@@ -96,7 +95,6 @@ def resource_from_row(resource: ResourceRow) -> DomainResource:
         status=ResourceStatus(resource.status),
         revision=resource.revision,
         generation=resource.generation,
-        created_at=resource.created_at.astimezone(UTC),
         failure_code=resource.failure_code,
     )
 

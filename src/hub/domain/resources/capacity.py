@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from hub.domain.errors import DomainError
+from hub.domain.errors import DomainError, ResourceScopeMismatch
 
 if TYPE_CHECKING:
     from hub.domain.resources.resource import Resource
@@ -56,19 +56,17 @@ class ResourceAdmission:
         if self.accepted_at.tzinfo is None or self.accepted_at.utcoffset() is None:
             raise DomainError("Resource admission time must be timezone-aware.")
 
-    def require_available(self, requested: Capacity) -> None:
-        self.project_usage.require_available(self.project_limit, requested)
-        self.target_usage.require_available(self.target_limit, requested)
-
-    def require_matches(self, resource: "Resource") -> None:
+    def require_admissible(self, resource: "Resource") -> None:
         if (
             resource.project_id != self.project_id
             or resource.environment_id != self.environment_id
             or resource.specification.target_id != self.target_id
         ):
-            raise DomainError("Resource admission facts do not match the requested resource.")
+            raise ResourceScopeMismatch("Resource admission facts do not match the request.")
+        self.project_usage.require_available(self.project_limit, resource.specification.capacity)
+        self.target_usage.require_available(self.target_limit, resource.specification.capacity)
 
 
 @dataclass(frozen=True, slots=True)
-class ProjectQuotaPolicy:
+class ProjectQuotaConfiguration:
     default_capacity: Capacity = Capacity(3, 2000, 2147483648, 5368709120)

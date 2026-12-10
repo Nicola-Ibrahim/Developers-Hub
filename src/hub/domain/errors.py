@@ -23,6 +23,12 @@ class TransitionViolation(DomainError):
     code = "invalid_resource_transition"
 
 
+class ResourceScopeMismatch(DomainError):
+    """An admission snapshot belongs to another project, environment, or target."""
+
+    code = "resource_scope_mismatch"
+
+
 class InvalidProjectRole(DomainError):
     """A membership was assigned a role outside the supported project roles."""
 

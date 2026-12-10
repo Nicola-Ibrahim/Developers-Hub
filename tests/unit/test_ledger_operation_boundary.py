@@ -6,8 +6,8 @@ from dishka import Scope
 from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.application.resources.list_resources.handler import ReadResourcesHandler
-from hub.application.resources.submit_database_request.handler import (  # noqa: E501
-    RequestTemporaryDatabaseHandler,
+from hub.application.resources.request_database.handler import (  # noqa: E501
+    RequestDatabaseHandler,
 )
 from identity.contracts import AuthenticatedPrincipal
 from shared.db.settings import DatabaseSettings
@@ -34,7 +34,7 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
                         scope=Scope.ACTION,
                         context={AuthenticatedPrincipal: principal},
                     ) as action_scope:
-                        request = await action_scope.get(RequestTemporaryDatabaseHandler)
+                        request = await action_scope.get(RequestDatabaseHandler)
                         read = await action_scope.get(ReadResourcesHandler)
                         unit = await action_scope.get(SqlAlchemyUnitOfWork)
                         assert request.repository._session is read.repository._session

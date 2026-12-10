@@ -14,5 +14,4 @@ class ReadCatalogQueryHandler:
         self.catalog = catalog
 
     async def execute(self, query: ListCatalogQuery) -> CatalogResult:
-        assert query.project_id is not None
         return CatalogResult(project_id=query.project_id, templates=self.catalog.options)

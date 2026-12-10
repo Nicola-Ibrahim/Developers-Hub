@@ -12,14 +12,12 @@ class UpdateProjectHandler:
         self.repository = repository
 
     async def execute(self, command: UpdateProjectCommand) -> ProjectDetails:
-        assert command.project_id is not None
-        if command.project_id != command.project_id:
-            raise resource_not_found()
         current = await self.repository.get(command.project_id)
         if current is None:
             raise resource_not_found()
         project = current.rename(ProjectName(command.name))
-        await self.repository.save(project)
+        if not await self.repository.save(project):
+            raise resource_not_found()
         details = await self.repository.get_project(project.id)
         if details is None:
             raise resource_not_found()

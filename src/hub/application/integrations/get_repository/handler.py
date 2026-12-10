@@ -10,7 +10,6 @@ class GetRepositoryHandler:
         self.repository = repository
 
     async def execute(self, query: GetRepositoryQuery) -> RepositoryDetails:
-        assert query.project_id is not None
         repository = await self.repository.get_repository(
             project_id=query.project_id,
             repository_id=query.repository_id,

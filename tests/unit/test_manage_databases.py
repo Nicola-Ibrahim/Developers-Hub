@@ -19,7 +19,7 @@ from hub.application.resources.read_connection.query import (
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.resource import DesiredState, Resource, ResourceName, ResourceStatus
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 
 def test_connection_handler_requires_cipher_before_sensitive_read():
@@ -27,12 +27,12 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
         async def connection(self, **_kwargs):
             raise AssertionError("Unauthorized connection read reached persistence")
 
-    project_id, resource_id = uuid4(), uuid4()
+    _project_id, resource_id = uuid4(), uuid4()
 
     with pytest.raises(PlatformRequestError) as error:
         asyncio.run(
             GetDatabaseConnectionQueryHandler(Repository(), None).execute(
-                GetDatabaseConnectionQuery(project_id=project_id, resource_id=resource_id)
+                GetDatabaseConnectionQuery(resource_id=resource_id)
             )
         )
     assert error.value.code == "credentials_unavailable"
@@ -48,19 +48,17 @@ def test_connection_encodes_credential_components_without_exposing_repr():
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName("feature-db"),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         lease=ResourceLease(now - timedelta(minutes=5), now + timedelta(hours=1), 7200),
         desired_state=DesiredState.RUNNING,
         status=ResourceStatus.READY,
         revision=1,
         generation=1,
-        created_at=now - timedelta(minutes=5),
     )
 
     class Repository:
         async def get_for_update(self, **kwargs):
             assert kwargs == {
-                "project_id": project_id,
                 "resource_id": resource_id,
                 "shared_lock": True,
             }
@@ -71,7 +69,6 @@ def test_connection_encodes_credential_components_without_exposing_repr():
 
         async def connection(self, **kwargs):
             assert kwargs["resource_id"] == resource_id
-            assert kwargs["project_id"] == project_id
             assert "now" not in kwargs
             return ResourceConnectionSecret(resource_id, "::1", 5432, b"encrypted", "key-1")
 
@@ -87,7 +84,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
 
     result = asyncio.run(
         GetDatabaseConnectionQueryHandler(Repository(), Cipher()).execute(
-            GetDatabaseConnectionQuery(project_id=project_id, resource_id=resource_id)
+            GetDatabaseConnectionQuery(resource_id=resource_id)
         )
     )
     assert result.connection_string == ("postgresql://user%40name:pass%3Aword@[::1]:5432/db%2Fname")

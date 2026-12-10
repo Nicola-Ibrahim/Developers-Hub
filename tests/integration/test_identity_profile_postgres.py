@@ -1,10 +1,12 @@
 """PostgreSQL integration coverage for self-service identity profile behavior."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, dispatch_browser
@@ -17,8 +19,13 @@ from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.contracts import IdentityFacade
 from identity.domain.errors import SessionAuthenticationRejected
+from identity.domain.session.session import Session as BrowserSession
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 from identity.infra.persistence.models.session import SessionRow
-from identity.infra.persistence.models.user import UserRow
+from identity.infra.persistence.models.user import PasswordSetupRow, UserRow
+from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
+from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.db.settings import DatabaseSettings
 
@@ -149,3 +156,162 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
     with Session(postgres_engine) as session:
         assert session.get(UserRow, first_user_id).display_name == "First User Display"
         assert session.get(UserRow, second_user_id).display_name is None
+
+
+def test_password_persistence_preserves_profile_changed_after_password_preparation(
+    postgres_engine,
+):
+    user_id, _project_id, _username = seed_user(postgres_engine)
+    database = async_engine_for(postgres_engine)
+
+    async def prepare_and_persist() -> None:
+        try:
+            async with AsyncSession(database) as session:
+                async with session.begin():
+                    snapshot = await SQLAlchemyUserRepository(session).get_for_session(user_id)
+                    assert snapshot is not None
+                    updated = snapshot.credentials_changed()
+
+            with Session(postgres_engine) as session, session.begin():
+                row = session.get(UserRow, user_id)
+                assert row is not None
+                row.display_name = "Updated during password hashing"
+
+            async with AsyncSession(database) as session, session.begin():
+                repository = SQLAlchemyUserRepository(session)
+                assert await repository.save_credentials(
+                    user=updated,
+                    expected_version=snapshot.security_version,
+                    password_hash="replacement-hash",
+                )
+        finally:
+            await database.dispose()
+
+    asyncio.run(prepare_and_persist())
+    with Session(postgres_engine) as session:
+        row = session.get(UserRow, user_id)
+        assert row is not None
+        assert row.display_name == "Updated during password hashing"
+        assert row.password_hash == "replacement-hash"
+        assert row.security_version == 2
+
+
+def test_stale_concurrent_password_change_loses_security_version_compare_and_set(postgres_engine):
+    user_id, _project_id, _username = seed_user(postgres_engine)
+    database = async_engine_for(postgres_engine)
+
+    async def change_twice_from_one_snapshot() -> None:
+        try:
+            async with AsyncSession(database) as session:
+                original = await SQLAlchemyUserRepository(session).get_for_session(user_id)
+                assert original is not None
+                prepared = original.credentials_changed()
+            async with AsyncSession(database) as session, session.begin():
+                repository = SQLAlchemyUserRepository(session)
+                assert await repository.save_credentials(
+                    user=prepared, expected_version=1, password_hash="first-password-hash"
+                )
+            async with AsyncSession(database) as session, session.begin():
+                repository = SQLAlchemyUserRepository(session)
+                assert not await repository.save_credentials(
+                    user=prepared, expected_version=1, password_hash="stale-password-hash"
+                )
+        finally:
+            await database.dispose()
+
+    asyncio.run(change_twice_from_one_snapshot())
+    with Session(postgres_engine) as session:
+        row = session.get(UserRow, user_id)
+        assert row is not None
+        assert row.security_version == 2
+        assert row.password_hash == "first-password-hash"
+
+
+def test_session_refresh_updates_are_monotonic_and_cannot_overwrite_revocation(postgres_engine):
+    user_id, _project_id, _username = seed_user(postgres_engine)
+    now = datetime.now(UTC)
+    user = User.register(user_id, Username("session-refresh-test"), now)
+    browser_session = BrowserSession.start(uuid4(), user, now)
+    with Session(postgres_engine) as session, session.begin():
+        session.add(
+            SessionRow(
+                id=browser_session.id,
+                user_id=user_id,
+                token_digest="a" * 64,
+                csrf_digest="b" * 64,
+                security_version=user.security_version,
+                created_at=browser_session.created_at,
+                last_seen_at=browser_session.last_seen_at,
+                idle_expires_at=browser_session.expiry.idle_at,
+                absolute_expires_at=browser_session.expiry.absolute_at,
+            )
+        )
+
+    older_refresh = browser_session.refresh(user=user, at=now + timedelta(minutes=6))
+    newer_refresh = browser_session.refresh(user=user, at=now + timedelta(minutes=12))
+    database = async_engine_for(postgres_engine)
+
+    async def persist_out_of_order() -> None:
+        try:
+            async with AsyncSession(database) as session, session.begin():
+                await SQLAlchemySessionRepository(session, SQLAlchemyUserRepository(session)).save(
+                    newer_refresh
+                )
+            async with AsyncSession(database) as session, session.begin():
+                await SQLAlchemySessionRepository(session, SQLAlchemyUserRepository(session)).save(
+                    older_refresh
+                )
+            async with AsyncSession(database) as session, session.begin():
+                await SQLAlchemySessionRepository(
+                    session, SQLAlchemyUserRepository(session)
+                ).revoke_all(user_id, now + timedelta(minutes=13))
+            async with AsyncSession(database) as session, session.begin():
+                await SQLAlchemySessionRepository(session, SQLAlchemyUserRepository(session)).save(
+                    older_refresh
+                )
+        finally:
+            await database.dispose()
+
+    asyncio.run(persist_out_of_order())
+    with Session(postgres_engine) as session:
+        persisted = session.get(SessionRow, browser_session.id)
+        assert persisted is not None
+        assert persisted.last_seen_at == newer_refresh.last_seen_at
+        assert persisted.idle_expires_at == newer_refresh.expiry.idle_at
+        assert persisted.revoked_at == now + timedelta(minutes=13)
+
+
+def test_invalidated_password_setup_can_be_reconstructed_after_expiration(postgres_engine):
+    user_id, _project_id, _username = seed_user(postgres_engine)
+    now = datetime.now(UTC)
+    setup_id = uuid4()
+    digest = "c" * 64
+    with Session(postgres_engine) as session, session.begin():
+        session.add(
+            PasswordSetupRow(
+                id=setup_id,
+                user_id=user_id,
+                digest=digest,
+                created_at=now - timedelta(hours=2),
+                expires_at=now - timedelta(hours=1),
+                consumed_at=None,
+                invalidated_at=now,
+            )
+        )
+    database = async_engine_for(postgres_engine)
+
+    async def load_setup() -> None:
+        try:
+            async with AsyncSession(database) as session, session.begin():
+                loaded = await SQLAlchemyUserRepository(session).load_password_setup_for_update(
+                    digest
+                )
+                assert loaded is not None
+                _user, setup = loaded
+                assert setup.invalidated_at == now
+                assert setup.consumed_at is None
+                assert setup.consume(now=now, user=_user) is None
+        finally:
+            await database.dispose()
+
+    asyncio.run(load_setup())

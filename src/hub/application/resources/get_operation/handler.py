@@ -13,8 +13,7 @@ class ReadOperationHandler:
         self.repository = repository
 
     async def execute(self, query: GetOperationQuery) -> OperationDetails:
-        assert query.project_id is not None
-        operation = await self.repository.find_operation(query.project_id, query.operation_id)
+        operation = await self.repository.find_operation(query.operation_id)
         if operation is None:
             raise resource_not_found()
         return operation

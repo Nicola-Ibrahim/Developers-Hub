@@ -10,13 +10,13 @@ from hub.application.resources.delete_database.command import DeleteDatabaseComm
 from hub.application.resources.delete_database.handler import (
     DeleteDatabaseHandler,
 )
-from hub.application.resources.renew_lease.command import RenewDatabaseCommand
+from hub.application.resources.renew_lease.command import RenewDatabaseLeaseCommand
 from hub.application.resources.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resources.resource import Resource, ResourceName, ResourceRevision
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 
 def _lifecycle(now: datetime) -> Resource:
@@ -27,9 +27,10 @@ def _lifecycle(now: datetime) -> Resource:
         owner_id=uuid4(),
         installation_id=uuid4(),
         name=ResourceName("feature-db"),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         now=now,
         ttl_seconds=1800,
+        max_lifetime_seconds=7200,
     )
 
 
@@ -40,8 +41,7 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     repository.get_for_update.return_value = lifecycle
     repository.current_time.return_value = now + timedelta(minutes=5)
     repository.save_renewal.return_value = "saved-snapshot"
-    command = RenewDatabaseCommand(
-        project_id=lifecycle.project_id,
+    command = RenewDatabaseLeaseCommand(
         resource_id=lifecycle.id,
         expected_revision=1,
         expires_at=now + timedelta(hours=1),
@@ -54,7 +54,6 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     assert renewed.revision == 2
     assert renewed.lease.expires_at == now + timedelta(hours=1)
     repository.get_for_update.assert_awaited_once_with(
-        project_id=lifecycle.project_id,
         resource_id=lifecycle.id,
     )
     repository.save_renewal.assert_awaited_once_with(renewed)
@@ -66,8 +65,7 @@ def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
     repository = AsyncMock()
     repository.get_for_update.return_value = lifecycle
     repository.current_time.return_value = now
-    command = RenewDatabaseCommand(
-        project_id=lifecycle.project_id,
+    command = RenewDatabaseLeaseCommand(
         resource_id=lifecycle.id,
         expected_revision=ResourceRevision(2).value,
         expires_at=now + timedelta(hours=1),
@@ -89,7 +87,6 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     repository.load_deletion_operation.return_value = None
     repository.save_deletion.return_value = AcceptedResourceRequest(lifecycle.id, operation_id)
     command = DeleteDatabaseCommand(
-        project_id=lifecycle.project_id,
         resource_id=lifecycle.id,
     )
 

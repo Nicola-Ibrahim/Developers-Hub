@@ -12,7 +12,6 @@ class RevokeRepositoryAccessHandler:
         self.repository = repository
 
     async def execute(self, command: RevokeRepositoryAccessCommand) -> RepositoryAccessRevoked:
-        assert command.project_id is not None
         await self.repository.revoke_repository_access(
             project_id=command.project_id,
             repository_id=command.repository_id,

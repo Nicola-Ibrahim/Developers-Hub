@@ -18,7 +18,7 @@ from hub.application.resources.catalog.models import (
     ResourceSize,
 )
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.request_database.command import (  # noqa: E501
     DatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
@@ -28,7 +28,7 @@ from hub.domain.projects.project import Project, ProjectName, TeamName
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
@@ -69,9 +69,7 @@ def access(user_id, project_id):
 
 
 def command_for(project_id, environment_id, *, display_name="test-db"):
-    return DatabaseRequest(
-        project_id, environment_id, display_name, "postgres", "16", "local", "small", 3600
-    )
+    return DatabaseRequest(environment_id, display_name, "postgres", "16", "local", "small", 3600)
 
 
 def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
@@ -116,7 +114,7 @@ async def request(
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName(request.display_name),
-        specification=ResourceSpec(
+        specification=ResourceSpecification(
             request.template_id,
             request.version,
             request.target_id,
@@ -124,11 +122,11 @@ async def request(
             selected.size.cpu_millis,
             selected.size.memory_bytes,
             selected.size.storage_bytes,
-            selected.max_lifetime_seconds,
             selected.size.storage_enforcement,
         ),
         now=now,
         ttl_seconds=request.ttl_seconds,
+        max_lifetime_seconds=selected.max_lifetime_seconds,
     )
     async with AsyncSession(database) as session, session.begin():
         return await accept_lifecycle(
@@ -151,7 +149,7 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName(request.display_name),
-        specification=ResourceSpec(
+        specification=ResourceSpecification(
             request.template_id,
             request.version,
             request.target_id,
@@ -159,11 +157,11 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
             selected.size.cpu_millis,
             selected.size.memory_bytes,
             selected.size.storage_bytes,
-            selected.max_lifetime_seconds,
             selected.size.storage_enforcement,
         ),
         now=now,
         ttl_seconds=ttl_seconds,
+        max_lifetime_seconds=selected.max_lifetime_seconds,
     )
 
 
@@ -268,6 +266,49 @@ def test_project_can_be_configured_once(postgres_engine):
         assert result.configured
     finally:
         asyncio.run(database.dispose())
+
+
+def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_engine):
+    project_id, team_id = uuid4(), uuid4()
+    database = async_engine_for(postgres_engine)
+
+    async def update_project() -> None:
+        try:
+            async with AsyncSession(database) as session, session.begin():
+                session.add(TeamRow(id=team_id, name=f"team-{team_id}"))
+                await session.flush()
+                repository = SQLAlchemyProjectRepository(session)
+                original = Project.register(
+                    project_id=project_id,
+                    name=ProjectName("before"),
+                    owning_team_id=team_id,
+                    owning_team_name=TeamName("platform"),
+                    environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
+                    environment_ids=(uuid4(), uuid4()),
+                )
+                await repository.add(original)
+            async with AsyncSession(database) as session, session.begin():
+                repository = SQLAlchemyProjectRepository(session)
+                loaded = await repository.get(project_id)
+                assert loaded is not None
+                assert await repository.save(loaded.rename(ProjectName("after")))
+                updated = await repository.get(project_id)
+                assert updated is not None
+                assert updated.name.value == "after"
+                assert updated.environments == loaded.environments
+                missing = Project.register(
+                    project_id=uuid4(),
+                    name=ProjectName("missing"),
+                    owning_team_id=team_id,
+                    owning_team_name=TeamName("platform"),
+                    environment_names=(EnvironmentName("dev"),),
+                    environment_ids=(uuid4(),),
+                )
+                assert not await repository.save(missing)
+        finally:
+            await database.dispose()
+
+    asyncio.run(update_project())
 
 
 def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postgres_engine):
@@ -408,12 +449,10 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
         async def assert_project_scoping():
             async with AsyncSession(database) as session:
                 repository = SQLAlchemyResourceRepository(session)
-                assert (
-                    await repository.find_resource(other_project_id, accepted.resource_id) is None
-                )
-                assert (
-                    await repository.find_operation(other_project_id, accepted.operation_id) is None
-                )
+                resource = await repository.find_resource(accepted.resource_id)
+                operation = await repository.find_operation(accepted.operation_id)
+                assert resource is not None and resource.project_id == project_id
+                assert operation is not None and operation.resource_id == accepted.resource_id
                 assert await repository.list_resources(other_project_id, None, 20) == ()
 
         asyncio.run(assert_project_scoping())

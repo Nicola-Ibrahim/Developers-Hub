@@ -1,7 +1,7 @@
 """Approved PostgreSQL options and availability policy."""
 
 from hub.application.resources.catalog.models import PostgresOption
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.request_database.command import (  # noqa: E501
     DatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError

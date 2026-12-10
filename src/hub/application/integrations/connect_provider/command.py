@@ -13,6 +13,6 @@ class ConnectProviderCommand(BaseModel, Command[ProviderIntegrationDetails]):
     authorization_action: ClassVar[str] = "integrations.provider.connect"
     authorization_resource: ClassVar[str] = "repository"
 
-    project_id: UUID | None = None
+    project_id: UUID
     access_token: SecretStr
     now: datetime

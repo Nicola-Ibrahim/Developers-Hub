@@ -6,9 +6,9 @@ from enum import StrEnum
 from uuid import UUID
 
 from hub.domain.errors import DomainError, TransitionViolation
-from hub.domain.resources.lease import LeasePolicy, ResourceLease
+from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.operation import ResourceOperation
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 
 class ResourceStatus(StrEnum):
@@ -68,24 +68,32 @@ class Resource:
     owner_id: UUID
     installation_id: UUID
     name: ResourceName
-    specification: ResourceSpec
+    specification: ResourceSpecification
     lease: ResourceLease
     desired_state: DesiredState
     status: ResourceStatus
     revision: int
     generation: int
-    created_at: datetime
     failure_code: str | None = None
 
     def __post_init__(self) -> None:
-        if self.revision < 1 or self.generation < 1:
+        if (
+            isinstance(self.revision, bool)
+            or not isinstance(self.revision, int)
+            or self.revision < 1
+            or isinstance(self.generation, bool)
+            or not isinstance(self.generation, int)
+            or self.generation < 1
+        ):
             raise DomainError("Resource revision and generation must be positive.")
-        if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
-            raise DomainError("Resource creation time must be timezone-aware.")
-        if self.created_at != self.lease.created_at:
-            raise DomainError("Resource and lease creation times must match.")
-        if self.specification.max_lifetime_seconds != self.lease.max_lifetime_seconds:
-            raise DomainError("Resource and lease maximum lifetimes must match.")
+        if not isinstance(self.status, ResourceStatus) or not isinstance(
+            self.desired_state, DesiredState
+        ):
+            raise DomainError("Resource lifecycle state is invalid.")
+
+    @property
+    def created_at(self) -> datetime:
+        return self.lease.created_at
 
     @classmethod
     def request(
@@ -97,15 +105,14 @@ class Resource:
         owner_id: UUID,
         installation_id: UUID,
         name: ResourceName,
-        specification: ResourceSpec,
+        specification: ResourceSpecification,
         now: datetime,
         ttl_seconds: int,
+        max_lifetime_seconds: int,
     ) -> "Resource":
-        policy = LeasePolicy(
-            default_ttl_seconds=min(ttl_seconds, specification.max_lifetime_seconds),
-            max_lifetime_seconds=specification.max_lifetime_seconds,
+        lease = ResourceLease.start(
+            now, ttl_seconds=ttl_seconds, max_lifetime_seconds=max_lifetime_seconds
         )
-        expiry = policy.initial_expiry(now, ttl_seconds)
         return cls(
             id=resource_id,
             project_id=project_id,
@@ -114,12 +121,11 @@ class Resource:
             installation_id=installation_id,
             name=name,
             specification=specification,
-            lease=ResourceLease(now, expiry, specification.max_lifetime_seconds),
+            lease=lease,
             desired_state=DesiredState.RUNNING,
             status=ResourceStatus.PENDING,
             revision=1,
             generation=1,
-            created_at=now,
         )
 
     def renew(
@@ -127,34 +133,23 @@ class Resource:
     ) -> "Resource":
         if self.revision != expected_revision.value:
             raise ResourceRevisionConflict("Resource revision changed.")
-        policy = LeasePolicy(
-            default_ttl_seconds=min(3600, self.lease.max_lifetime_seconds),
-            max_lifetime_seconds=self.lease.max_lifetime_seconds,
-        )
-        expiry = policy.renewal_expiry(
-            created_at=self.created_at,
-            current_expiry=self.lease.expires_at,
-            requested_expiry=requested_expiry,
-            now=now,
-            desired_state=self.desired_state,
-            status=self.status,
-        )
+        if self.desired_state is not DesiredState.RUNNING:
+            raise DomainError("A resource marked for deletion cannot be renewed.")
+        if self.status not in {
+            ResourceStatus.PENDING,
+            ResourceStatus.PROVISIONING,
+            ResourceStatus.READY,
+        }:
+            raise DomainError("Resource status does not allow lease renewal.")
         return replace(
             self,
-            lease=replace(self.lease, expires_at=expiry),
+            lease=self.lease.renew(requested_expiry, now=now),
             revision=self.revision + 1,
         )
 
     def accepted_at(self, accepted_at: datetime) -> "Resource":
         """Rebase a validated lease after the quota locks have been acquired."""
-        ttl_seconds = int((self.lease.expires_at - self.lease.created_at).total_seconds())
-        policy = LeasePolicy(
-            default_ttl_seconds=min(ttl_seconds, self.lease.max_lifetime_seconds),
-            max_lifetime_seconds=self.lease.max_lifetime_seconds,
-        )
-        expiry = policy.initial_expiry(accepted_at, ttl_seconds)
-        lease = ResourceLease(accepted_at, expiry, self.lease.max_lifetime_seconds)
-        return replace(self, lease=lease, created_at=accepted_at)
+        return replace(self, lease=self.lease.rebase(accepted_at))
 
     def request_deletion(self) -> "Resource":
         if self.desired_state is DesiredState.DELETED:

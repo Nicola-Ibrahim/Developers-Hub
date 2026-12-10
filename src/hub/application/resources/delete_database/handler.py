@@ -4,7 +4,7 @@ from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resources.delete_database.command import (
     DeleteDatabaseCommand,
 )
-from hub.application.resources.submit_database_request.result import (
+from hub.application.resources.request_database.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
@@ -18,10 +18,7 @@ class DeleteDatabaseHandler:
         self.repository = repository
 
     async def execute(self, command: DeleteDatabaseCommand) -> AcceptedDatabaseRequest:
-        assert command.project_id is not None
-        resource = await self.repository.get_for_update(
-            project_id=command.project_id, resource_id=command.resource_id
-        )
+        resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         existing = await self.repository.load_deletion_operation(
             resource_id=resource.id,

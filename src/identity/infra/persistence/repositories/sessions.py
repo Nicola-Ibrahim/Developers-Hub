@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import select, tuple_, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.application.interfaces.sessions import (
@@ -98,11 +98,19 @@ class SQLAlchemySessionRepository(SessionRepository):
             .where(
                 SessionRow.id == session.id,
                 SessionRow.user_id == session.user_id,
+                SessionRow.security_version == session.security_version,
                 SessionRow.revoked_at.is_(None),
+                SessionRow.idle_expires_at > func.clock_timestamp(),
+                SessionRow.absolute_expires_at > func.clock_timestamp(),
+                SessionRow.idle_expires_at > session.last_seen_at,
+                SessionRow.absolute_expires_at > session.last_seen_at,
             )
             .values(
-                last_seen_at=session.last_seen_at,
-                idle_expires_at=session.expiry.idle_at,
+                last_seen_at=func.greatest(SessionRow.last_seen_at, session.last_seen_at),
+                idle_expires_at=func.least(
+                    SessionRow.absolute_expires_at,
+                    func.greatest(SessionRow.idle_expires_at, session.expiry.idle_at),
+                ),
             )
         )
 

@@ -16,5 +16,4 @@ class ListProviderIntegrationsHandler:
     async def execute(
         self, query: ListProviderIntegrationsQuery
     ) -> tuple[ProviderIntegrationDetails, ...]:
-        assert query.project_id is not None
         return await self.repository.list_provider_integrations(project_id=query.project_id)

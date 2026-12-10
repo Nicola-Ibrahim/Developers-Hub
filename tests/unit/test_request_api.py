@@ -43,8 +43,8 @@ from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
-    RequestTemporaryDatabaseCommand,
+from hub.application.resources.request_database.command import (  # noqa: E501
+    RequestDatabaseCommand,
 )
 from hub.application.shared.errors import PlatformRequestError
 from identity.domain.errors import AuthenticationRejected
@@ -172,7 +172,7 @@ class FakePlatformQueries:
         )
 
     async def execute(self, command):
-        assert isinstance(command, RequestTemporaryDatabaseCommand)
+        assert isinstance(command, RequestDatabaseCommand)
         result = await self.request_database(
             OWNER_ID, command.project_id, command.request, command.idempotency_key
         )
@@ -277,7 +277,7 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
         assert name == "request_database"
         assert actor_id == OWNER_ID
         assert project_id == PROJECT_ID
-        assert command.project_id == PROJECT_ID
+        assert not hasattr(command, "project_id")
         assert command.environment_id == ENVIRONMENT_ID
         assert forwarded_key == key
     finally:

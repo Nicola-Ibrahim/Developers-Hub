@@ -17,7 +17,7 @@ from hub.application.interfaces.resources import (
     ResourceRepository,
 )
 from hub.application.resources.catalog.catalog import ApprovedPostgresCatalog
-from hub.domain.resources.capacity import ProjectQuotaPolicy
+from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
 from hub.infra.operation_progress import CurrentOperationProgressReader
@@ -69,8 +69,8 @@ class HubModule(Provider):
         return settings.installation_id
 
     @provide(scope=Scope.APP)
-    def project_quota_policy(self) -> ProjectQuotaPolicy:
-        return ProjectQuotaPolicy()
+    def project_quota_policy(self) -> ProjectQuotaConfiguration:
+        return ProjectQuotaConfiguration()
 
     @provide(scope=Scope.APP)
     def provider_credential_cipher(

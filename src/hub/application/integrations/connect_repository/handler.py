@@ -30,7 +30,6 @@ class ConnectRepositoryHandler:
     async def prepare_external(
         self, command: ConnectRepositoryCommand
     ) -> ProviderIntegrationCredential:
-        assert command.project_id is not None
         credential = await self.repository.get_provider_integration_credential(
             project_id=command.project_id, connector_id=command.connector_id
         )
@@ -39,7 +38,6 @@ class ConnectRepositoryHandler:
     async def execute_external(
         self, command: ConnectRepositoryCommand, prepared: object
     ) -> Repository:
-        assert command.project_id is not None
         if not isinstance(prepared, ProviderIntegrationCredential):
             raise TypeError("Repository connection requires connector credentials.")
         available = await self.github.list_repositories(prepared.access_token)

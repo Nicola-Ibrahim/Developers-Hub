@@ -12,5 +12,5 @@ class GetRepositoryQuery(BaseModel, Query[RepositoryDetails]):
     authorization_action: ClassVar[str] = "integrations.repositories.get"
     authorization_resource: ClassVar[str] = "repository"
 
-    project_id: UUID | None = None
+    project_id: UUID
     repository_id: UUID

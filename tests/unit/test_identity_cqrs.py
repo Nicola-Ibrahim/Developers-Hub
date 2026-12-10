@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from identity.application.users.create_user.command import CreateUserCommand
 from identity.application.users.create_user.handler import CreateUserHandler
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import SessionAuthenticationRejected
+from identity.domain.session.expiry import SessionExpiry
 from identity.domain.session.session import Session
 from identity.domain.user.user import User
 from identity.domain.user.username import Username
@@ -185,6 +187,42 @@ def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None
     )
     assert principal.user_id == user_id
     assert principal.session_id == session_id
+
+
+def test_session_expiring_while_loading_locked_state_is_rejected(monkeypatch) -> None:
+    user_id, session_id = uuid4(), uuid4()
+    user = User.register(user_id, Username("dev"), NOW)
+    session = replace(
+        Session.start(session_id, user, NOW),
+        expiry=SessionExpiry(NOW.replace(minute=1), NOW.replace(hour=1)),
+    )
+    state = SessionAuthenticationState(session, user, "stored-csrf-digest")
+
+    class Clock:
+        current = NOW
+
+    class FixedDateTime:
+        @staticmethod
+        def now(tz=None):
+            assert tz is UTC
+            return Clock.current
+
+    class Repository:
+        async def load_authentication_state(self, **_values):
+            Clock.current = NOW.replace(minute=2)
+            return state
+
+    monkeypatch.setattr(session_validation, "datetime", FixedDateTime)
+    with pytest.raises(SessionAuthenticationRejected):
+        asyncio.run(
+            session_validation.authenticate_session(
+                Repository(),
+                type("Hasher", (), {"digest": lambda _self, value: f"digest:{value}"})(),
+                "private-session",
+                user_id,
+                session_id,
+            )
+        )
 
 
 def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:

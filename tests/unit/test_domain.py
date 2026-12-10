@@ -1,8 +1,8 @@
 import unittest
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from hub.domain.errors import DomainError, LeaseViolation, TransitionViolation
-from hub.domain.resources.lease import LeasePolicy
+from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.resource import (
     DeletionReason,
     DesiredState,
@@ -10,120 +10,42 @@ from hub.domain.resources.resource import (
     transition_status,
 )
 
-UTC = UTC
 
+class ResourceLeaseTests(unittest.TestCase):
+    def test_lease_uses_accepted_catalog_limit_for_its_lifetime(self) -> None:
+        started = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+        lease = ResourceLease.start(started, ttl_seconds=900, max_lifetime_seconds=900)
+        self.assertEqual(lease.expires_at, started + timedelta(seconds=900))
+        with self.assertRaises(LeaseViolation):
+            ResourceLease.start(started, ttl_seconds=901, max_lifetime_seconds=900)
 
-class LeasePolicyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.policy = LeasePolicy()
-        self.accepted_at = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+    def test_renewal_enforces_accepted_maximum_and_active_lease(self) -> None:
+        started = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
+        lease = ResourceLease.start(started, ttl_seconds=3600, max_lifetime_seconds=7200)
+        renewed = lease.renew(started + timedelta(hours=2), now=started + timedelta(minutes=30))
+        self.assertEqual(renewed.expires_at, started + timedelta(hours=2))
+        with self.assertRaises(LeaseViolation):
+            lease.renew(started + timedelta(hours=2, seconds=1), now=started)
+        with self.assertRaises(LeaseViolation):
+            lease.renew(started + timedelta(hours=2), now=started + timedelta(hours=1))
 
-    def test_defaults_and_acceptance_based_expiry(self) -> None:
-        self.assertEqual(self.policy.default_ttl_seconds, 3600)
-        self.assertEqual(self.policy.max_lifetime_seconds, 86400)
-        self.assertEqual(
-            self.policy.initial_expiry(self.accepted_at),
-            self.accepted_at + timedelta(hours=1),
+    def test_rebase_preserves_exact_duration_and_accepted_maximum(self) -> None:
+        started = datetime(2026, 10, 31, 12, 0, 0, 100000, tzinfo=UTC)
+        lease = ResourceLease(
+            started,
+            started + timedelta(seconds=900, microseconds=500000),
+            1800,
         )
+        accepted = started + timedelta(minutes=5)
 
-    def test_initial_expiry_accepts_utc_offset_zero_and_returns_utc(self) -> None:
-        from datetime import timezone as tz
+        rebased = lease.rebase(accepted)
 
-        offset_utc = tz(timedelta(0))
-        accepted = self.accepted_at.astimezone(offset_utc)
-        expiry = self.policy.initial_expiry(accepted, 90)
-        self.assertEqual(expiry, accepted + timedelta(seconds=90))
-        self.assertEqual(expiry.utcoffset(), timedelta(0))
-
-    def test_initial_expiry_rejects_naive_or_non_utc_datetime(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self.policy.initial_expiry(self.accepted_at.replace(tzinfo=None))
-        with self.assertRaises(LeaseViolation):
-            self.policy.initial_expiry(self.accepted_at.astimezone(timezone(timedelta(hours=1))))
-
-    def test_initial_expiry_rejects_invalid_ttl(self) -> None:
-        for ttl in (0, -1, True, 1.5, "60"):
-            with self.subTest(ttl=ttl), self.assertRaises(LeaseViolation):
-                self.policy.initial_expiry(self.accepted_at, ttl)  # type: ignore[arg-type]
-
-    def test_policy_rejects_invalid_default_and_maximum(self) -> None:
-        for values in (
-            {"default_ttl_seconds": 0},
-            {"default_ttl_seconds": True},
-            {"default_ttl_seconds": 2.5},
-            {"max_lifetime_seconds": 0},
-            {"max_lifetime_seconds": False},
-            {"max_lifetime_seconds": "86400"},
-            {"default_ttl_seconds": 100, "max_lifetime_seconds": 99},
-        ):
-            with self.subTest(values=values), self.assertRaises(LeaseViolation):
-                LeasePolicy(**values)  # type: ignore[arg-type]
-
-    def test_initial_ttl_cannot_exceed_maximum_lifetime(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self.policy.initial_expiry(self.accepted_at, 86401)
-
-    def _renew(self, **overrides: object) -> datetime:
-        values: dict[str, object] = {
-            "created_at": self.accepted_at,
-            "current_expiry": self.accepted_at + timedelta(hours=1),
-            "requested_expiry": self.accepted_at + timedelta(hours=2),
-            "now": self.accepted_at + timedelta(minutes=30),
-            "desired_state": DesiredState.RUNNING,
-            "status": ResourceStatus.READY,
-        }
-        values.update(overrides)
-        return self.policy.renewal_expiry(**values)  # type: ignore[arg-type]
-
-    def test_renewal_extends_active_lease(self) -> None:
-        self.assertEqual(self._renew(), self.accepted_at + timedelta(hours=2))
-
-    def test_renewal_rejects_expired_lease(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self._renew(now=self.accepted_at + timedelta(hours=1))
-
-    def test_renewal_rejects_current_time_before_resource_creation(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self._renew(now=self.accepted_at - timedelta(seconds=1))
-
-    def test_renewal_rejects_inconsistent_stored_expiry(self) -> None:
-        for expiry in (
-            self.accepted_at,
-            self.accepted_at + timedelta(hours=24, seconds=1),
-        ):
-            with self.subTest(expiry=expiry), self.assertRaises(LeaseViolation):
-                self._renew(current_expiry=expiry)
-
-    def test_renewal_rejects_non_extending_expiry(self) -> None:
-        for expiry in (
-            self.accepted_at,
-            self.accepted_at + timedelta(minutes=59),
-            self.accepted_at + timedelta(hours=1),
-        ):
-            with self.subTest(expiry=expiry), self.assertRaises(LeaseViolation):
-                self._renew(requested_expiry=expiry)
-
-    def test_renewal_rejects_beyond_total_lifetime(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self._renew(requested_expiry=self.accepted_at + timedelta(hours=24, seconds=1))
-
-    def test_renewal_allows_exact_maximum_lifetime(self) -> None:
+        self.assertEqual(rebased.created_at, accepted)
         self.assertEqual(
-            self._renew(requested_expiry=self.accepted_at + timedelta(hours=24)),
-            self.accepted_at + timedelta(hours=24),
+            rebased.expires_at - rebased.created_at,
+            lease.expires_at - lease.created_at,
         )
-
-    def test_renewal_rejects_deleted_or_terminal_resources(self) -> None:
-        with self.assertRaises(LeaseViolation):
-            self._renew(desired_state=DesiredState.DELETED)
-        for status in (
-            ResourceStatus.FAILED,
-            ResourceStatus.DELETING,
-            ResourceStatus.CLEANUP_FAILED,
-            ResourceStatus.DELETED,
-        ):
-            with self.subTest(status=status), self.assertRaises(LeaseViolation):
-                self._renew(status=status)
+        self.assertEqual(rebased.max_lifetime_seconds, 1800)
 
     def test_domain_errors_have_safe_stable_codes(self) -> None:
         self.assertIsInstance(LeaseViolation("safe message"), DomainError)

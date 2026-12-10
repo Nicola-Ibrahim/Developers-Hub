@@ -22,6 +22,8 @@ from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
+from hub.application.projects.update_project.command import UpdateProjectCommand
+from hub.application.projects.update_project.handler import UpdateProjectHandler
 from hub.application.resources.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
@@ -56,21 +58,21 @@ from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resources.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.request_database.command import (  # noqa: E501
     DatabaseRequest,
-    RequestTemporaryDatabaseCommand,
+    RequestDatabaseCommand,
 )
-from hub.application.resources.submit_database_request.handler import (  # noqa: E501
-    RequestTemporaryDatabaseHandler,
+from hub.application.resources.request_database.handler import (  # noqa: E501
+    RequestDatabaseHandler,
 )
-from hub.application.resources.submit_database_request.result import (
+from hub.application.resources.request_database.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
-from hub.domain.resources.capacity import Capacity, ProjectQuotaPolicy, ResourceAdmission
+from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration, ResourceAdmission
 from hub.domain.resources.resource import ResourceName
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from identity.contracts import AuthenticatedPrincipal
@@ -111,9 +113,13 @@ class FakePlatformLedgerRepository:
     async def save(self, project):
         self.calls.append(("save", project))
         self.domain_project = project
+        return True
 
     async def initialize_project_quota(self, project_id, capacity):
         self.calls.append(("initialize_project_quota", project_id, capacity))
+
+    async def current_time(self):
+        return NOW
 
     async def get_project(self, project_id):
         self.calls.append(("get_project", project_id))
@@ -177,18 +183,17 @@ class FakePlatformLedgerRepository:
         self.calls.append(("list_resources", project_id, after, limit, status))
         return ()
 
-    async def find_resource(self, project_id, resource_id):
-        self.calls.append(("find_resource", project_id, resource_id))
+    async def find_resource(self, resource_id):
+        self.calls.append(("find_resource", resource_id))
         return self.resource
 
-    async def find_operation(self, project_id, operation_id):
-        self.calls.append(("find_operation", project_id, operation_id))
+    async def find_operation(self, operation_id):
+        self.calls.append(("find_operation", operation_id))
         return self.operation
 
 
 def _command(**overrides) -> DatabaseRequest:
     values = {
-        "project_id": PROJECT_ID,
         "environment_id": ENVIRONMENT_ID,
         "display_name": "feature-db",
         "template_id": "postgres",
@@ -225,13 +230,56 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 return ProjectReferences(PROJECT_ID, TEAM_ID)
 
         result = await CreateProjectHandler(
-            Directory(), repository, repository, ProjectQuotaPolicy()
+            Directory(), repository, repository, ProjectQuotaConfiguration()
         ).execute(CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",)))
 
         self.assertTrue(result.configured)
         self.assertEqual(repository.calls[0], ("get", PROJECT_ID))
         self.assertEqual(repository.calls[1][0], "add")
         self.assertEqual(repository.calls[1][1].id, PROJECT_ID)
+
+    async def test_project_rename_preserves_environment_identity_and_configuration(self) -> None:
+        repository = FakePlatformLedgerRepository()
+        repository.domain_project = Project.register(
+            project_id=PROJECT_ID,
+            name=ProjectName("old-name"),
+            owning_team_id=TEAM_ID,
+            owning_team_name=TeamName("platform"),
+            environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
+            environment_ids=(UUID(int=81), UUID(int=82)),
+        )
+
+        updated = await UpdateProjectHandler(repository).execute(
+            UpdateProjectCommand(project_id=PROJECT_ID, name="new-name")
+        )
+
+        self.assertEqual(updated.name, "new-name")
+        self.assertEqual(
+            updated.environments,
+            (EnvironmentDetails(UUID(int=81), "dev"), EnvironmentDetails(UUID(int=82), "prod")),
+        )
+        self.assertTrue(updated.configured)
+
+    async def test_project_update_does_not_upsert_when_aggregate_disappears(self) -> None:
+        class MissingOnSave(FakePlatformLedgerRepository):
+            async def save(self, project):
+                self.calls.append(("save", project))
+                return False
+
+        repository = MissingOnSave()
+        repository.domain_project = Project.register(
+            project_id=PROJECT_ID,
+            name=ProjectName("old-name"),
+            owning_team_id=TEAM_ID,
+            owning_team_name=TeamName("platform"),
+            environment_names=(EnvironmentName("dev"),),
+            environment_ids=(UUID(int=81),),
+        )
+
+        with self.assertRaises(PlatformRequestError):
+            await UpdateProjectHandler(repository).execute(
+                UpdateProjectCommand(project_id=PROJECT_ID, name="new-name")
+            )
 
     def test_domain_values_reject_invalid_key_and_resource_name(self) -> None:
         invalid = (
@@ -245,7 +293,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_default_catalog_is_unavailable_and_never_accepts_request(self) -> None:
         repository = FakePlatformLedgerRepository()
-        service = RequestTemporaryDatabaseHandler(
+        service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
@@ -255,11 +303,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabaseCommand(
+                RequestDatabaseCommand(
                     project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="request-key",
-                    now=NOW,
                 )
             )
 
@@ -275,7 +322,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             unavailable_reason=None,
         )
         repository = FakePlatformLedgerRepository()
-        service = RequestTemporaryDatabaseHandler(
+        service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog((option,)),
             Sha256RequestFingerprint(),
@@ -284,11 +331,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await service.execute(
-            RequestTemporaryDatabaseCommand(
+            RequestDatabaseCommand(
                 project_id=PROJECT_ID,
                 request=_command(ttl_seconds=3600),
                 idempotency_key="key-1",
-                now=NOW,
             )
         )
 
@@ -296,7 +342,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         accepted = next(call for call in repository.calls if call[0] == "accept_database_request")
         resource = accepted[2]
         operation = accepted[3]
-        self.assertEqual(resource.specification.max_lifetime_seconds, 7200)
+        self.assertEqual(resource.lease.max_lifetime_seconds, 7200)
         self.assertEqual(resource.specification.cpu_millis, 250)
         self.assertEqual(resource.lease.expires_at, NOW + timedelta(seconds=3600))
         self.assertEqual(resource.installation_id, INSTALLATION_ID)
@@ -306,7 +352,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_unsupported_version_is_422_without_acceptance(self) -> None:
         option = PostgresOption(requestable=True, unavailable_reason=None)
         repository = FakePlatformLedgerRepository()
-        service = RequestTemporaryDatabaseHandler(
+        service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog((option,)),
             Sha256RequestFingerprint(),
@@ -316,11 +362,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabaseCommand(
+                RequestDatabaseCommand(
                     project_id=PROJECT_ID,
                     request=_command(version="99"),
                     idempotency_key="key-1",
-                    now=NOW,
                 )
             )
 
@@ -331,7 +376,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         original = AcceptedDatabaseRequest(UUID(int=101), UUID(int=102))
         repository = FakePlatformLedgerRepository()
         repository.replay = original
-        service = RequestTemporaryDatabaseHandler(
+        service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
@@ -340,11 +385,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await service.execute(
-            RequestTemporaryDatabaseCommand(
+            RequestDatabaseCommand(
                 project_id=PROJECT_ID,
                 request=_command(),
                 idempotency_key="key-1",
-                now=NOW,
             )
         )
 
@@ -354,7 +398,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_idempotency_conflict_propagates_without_acceptance(self) -> None:
         repository = FakePlatformLedgerRepository()
         repository.replay_error = PlatformRequestError("idempotency_conflict", "Conflict", 409)
-        service = RequestTemporaryDatabaseHandler(
+        service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
@@ -364,11 +408,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
-                RequestTemporaryDatabaseCommand(
+                RequestDatabaseCommand(
                     project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="key-1",
-                    now=NOW,
                 )
             )
 
@@ -396,12 +439,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PlatformRequestError):
             await ReadProjectHandler(repository).execute(GetProjectQuery(project_id=PROJECT_ID))
         with self.assertRaises(PlatformRequestError) as resource_error:
-            await ReadResourceHandler(repository).execute(
-                GetResourceQuery(project_id=PROJECT_ID, resource_id=RESOURCE_ID)
-            )
+            await ReadResourceHandler(repository).execute(GetResourceQuery(resource_id=RESOURCE_ID))
         with self.assertRaises(PlatformRequestError) as operation_error:
             await ReadOperationHandler(repository).execute(
-                GetOperationQuery(project_id=PROJECT_ID, operation_id=OPERATION_ID)
+                GetOperationQuery(operation_id=OPERATION_ID)
             )
 
         self.assertEqual(
@@ -417,8 +458,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             [
                 ("get_project", OTHER_PROJECT_ID),
                 ("get_project", PROJECT_ID),
-                ("find_resource", PROJECT_ID, RESOURCE_ID),
-                ("find_operation", PROJECT_ID, OPERATION_ID),
+                ("find_resource", RESOURCE_ID),
+                ("find_operation", OPERATION_ID),
             ],
         )
 

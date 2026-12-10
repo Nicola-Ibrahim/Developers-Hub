@@ -11,8 +11,7 @@ class ReadResourceHandler:
         self.repository = repository
 
     async def execute(self, query: GetResourceQuery) -> ResourceDetails:
-        assert query.project_id is not None
-        resource = await self.repository.find_resource(query.project_id, query.resource_id)
+        resource = await self.repository.find_resource(query.resource_id)
         if resource is None:
             raise resource_not_found()
         return resource

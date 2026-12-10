@@ -1,19 +1,18 @@
 """Resource provisioning, quota, lease, and operation concepts."""
 
-from hub.domain.resources.capacity import Capacity, ProjectQuotaPolicy, ResourceAdmission
-from hub.domain.resources.lease import LeasePolicy, ResourceLease
+from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration, ResourceAdmission
+from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.operation import OperationRetryPolicy, ResourceOperation
 from hub.domain.resources.resource import Resource
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 __all__ = [
     "Capacity",
-    "LeasePolicy",
     "OperationRetryPolicy",
-    "ProjectQuotaPolicy",
+    "ProjectQuotaConfiguration",
     "Resource",
     "ResourceAdmission",
     "ResourceLease",
     "ResourceOperation",
-    "ResourceSpec",
+    "ResourceSpecification",
 ]

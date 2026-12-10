@@ -20,8 +20,8 @@ from hub.application.resources.read_connection.handler import (
 from hub.application.resources.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
-from hub.application.resources.submit_database_request.handler import (  # noqa: E501
-    RequestTemporaryDatabaseHandler,
+from hub.application.resources.request_database.handler import (  # noqa: E501
+    RequestDatabaseHandler,
 )
 from identity.contracts import AuthenticatedPrincipal
 from shared.db.settings import DatabaseSettings
@@ -57,7 +57,7 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
             ):
                 repository = await scope.get(ResourceRepository)
                 for handler in (
-                    RequestTemporaryDatabaseHandler,
+                    RequestDatabaseHandler,
                     RenewDatabaseLeaseHandler,
                     GetDatabaseConnectionQueryHandler,
                     ReadResourcesHandler,

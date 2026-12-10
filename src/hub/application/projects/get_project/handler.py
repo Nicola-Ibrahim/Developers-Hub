@@ -11,7 +11,6 @@ class ReadProjectHandler:
         self.repository = repository
 
     async def execute(self, query: GetProjectQuery) -> ProjectDetails:
-        assert query.project_id is not None
         project = await self.repository.get_project(query.project_id)
         if project is None:
             raise resource_not_found()

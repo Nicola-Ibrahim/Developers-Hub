@@ -24,7 +24,6 @@ async def authenticate_session(
 ) -> AuthenticatedPrincipal:
     if csrf_required and csrf_token is None:
         raise SessionAuthenticationRejected()
-    now = datetime.now(UTC)
     state = await repository.load_authentication_state(
         token_digest=hasher.digest(session_token),
         session_id=session_id,
@@ -32,6 +31,9 @@ async def authenticate_session(
     )
     if state is None:
         raise SessionAuthenticationRejected()
+    # Loading may have waited on account/session locks. Capture time only after
+    # those locks have been resolved so a session cannot pass an obsolete check.
+    now = datetime.now(UTC)
     if state.user.id != user_id or state.session.id != session_id:
         raise SessionAuthenticationRejected()
     if csrf_required and (csrf_token is None or not hasher.matches(csrf_token, state.csrf_digest)):

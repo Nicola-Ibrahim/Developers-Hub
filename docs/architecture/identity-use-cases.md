@@ -27,7 +27,7 @@ updated public contract.
 | `RevokeSessionCommand` | `session_id` | Session repository and principal; `None` | OPA checks confirmed target existence and session ownership; valid CSRF | Retained. |
 | `RevokeAllSessionsCommand` | None | Session repository and principal; revoked count (`int`) | OPA: authenticated user owns the session collection; valid CSRF | Retained. Removed actor ID and wrapper result. |
 | `StartPasswordSetupCommand` | `user_id` | User repository, token generator and hasher; `PasswordSetupStarted` | Internal Facade entry point; OPA system action | Retained as an internal setup capability. |
-| `CompletePasswordSetupCommand` | Secret, new password | User/session repositories, password hasher and token hasher; `None` | Public possession-of-secret flow | Retained because this repository has no replacement account recovery workflow. It remains the only password setup/recovery capability. |
+| `CompletePasswordSetupCommand` | Secret, new password | User/session repositories, password hasher and token hasher; `None` | Public possession-of-secret flow | Retained because this repository has no replacement account recovery workflow. Invalid, expired, consumed and invalidated credentials return the same generic failure. |
 
 ## Consolidated session-security operations
 

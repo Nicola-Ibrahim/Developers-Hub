@@ -30,6 +30,8 @@ def test_user_owns_profile_activation_and_security_version_transitions() -> None
     deactivated = changed.deactivate()
     assert not deactivated.is_active
     assert deactivated.security_version == 3
+    with pytest.raises(IdentityValidationError, match="status must be boolean"):
+        replace(user, is_active=1)
     assert not deactivated.accepts_credentials(password_matches=True)
     activated = deactivated.activate()
     assert activated.is_active
@@ -99,3 +101,19 @@ def test_password_setup_is_bound_to_active_user_expiry_and_one_time_use() -> Non
     assert setup.consume(now=NOW + timedelta(minutes=1), user=user.deactivate()) is None
     other_user = User.register(uuid4(), Username("other"), NOW)
     assert setup.consume(now=NOW + timedelta(minutes=1), user=other_user) is None
+
+
+def test_password_setup_distinguishes_expiration_consumption_and_invalidation() -> None:
+    user = User.register(uuid4(), Username("developer"), NOW)
+    setup = PasswordSetup.issue(uuid4(), user, issued_at=NOW, expires_at=NOW + timedelta(hours=1))
+
+    invalidated = setup.invalidate(now=NOW + timedelta(hours=2))
+    assert invalidated.invalidated_at == NOW + timedelta(hours=2)
+    assert invalidated.consumed_at is None
+    assert invalidated.consume(now=NOW + timedelta(minutes=1), user=user) is None
+    assert invalidated.invalidate(now=NOW + timedelta(hours=3)) == invalidated
+
+    expired = setup
+    assert expired.consume(now=NOW + timedelta(hours=1), user=user) is None
+    with pytest.raises(IdentityValidationError, match="lifecycle is invalid"):
+        replace(setup, consumed_at=NOW + timedelta(hours=1))

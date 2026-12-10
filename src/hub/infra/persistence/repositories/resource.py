@@ -12,7 +12,6 @@ from hub.application.interfaces.resources import (
     AcceptedResourceRequest,
     ResourceConnectionSecret,
     ResourceRepository,
-    ResourceSnapshot,
 )
 from hub.application.resources.idempotency import IdempotencyKey
 from hub.application.resources.read_models import (
@@ -53,8 +52,8 @@ from hub.infra.persistence.resource_mapping import (
 )
 
 
-def _snapshot(resource: ResourceRow) -> ResourceSnapshot:
-    return ResourceSnapshot(
+def _snapshot(resource: ResourceRow) -> ResourceDetails:
+    return ResourceDetails(
         id=resource.id,
         project_id=resource.project_id,
         environment_id=resource.environment_id,
@@ -129,11 +128,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise ledger_unavailable() from exc
 
     async def get_for_update(
-        self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
+        self, *, resource_id: UUID, shared_lock: bool = False
     ) -> DomainResource:
-        statement = select(ResourceRow).where(
-            ResourceRow.id == resource_id, ResourceRow.project_id == project_id
-        )
+        statement = select(ResourceRow).where(ResourceRow.id == resource_id)
         statement = (
             statement.with_for_update(read=True) if shared_lock else statement.with_for_update()
         )
@@ -149,7 +146,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
         return now.astimezone(UTC)
 
-    async def save_renewal(self, updated: DomainResource) -> ResourceSnapshot:
+    async def save_renewal(self, updated: DomainResource) -> ResourceDetails:
         resource = self._locked_resources.get(updated.id)
         if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
@@ -207,11 +204,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             resource.id, operation.id, cast(OperationStatus, operation.status)
         )
 
-    async def connection(self, *, project_id: UUID, resource_id: UUID) -> ResourceConnectionSecret:
+    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret:
         resource = await self._session.scalar(
-            select(ResourceRow)
-            .where(ResourceRow.id == resource_id, ResourceRow.project_id == project_id)
-            .with_for_update(read=True)
+            select(ResourceRow).where(ResourceRow.id == resource_id).with_for_update(read=True)
         )
         if resource is None:
             raise resource_not_found()
@@ -247,23 +242,21 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_resource(self, project_id: UUID, resource_id: UUID) -> ResourceDetails | None:
+    async def find_resource(self, resource_id: UUID) -> ResourceDetails | None:
         try:
             row = await self._session.scalar(
-                select(ResourceRow).where(
-                    ResourceRow.id == resource_id, ResourceRow.project_id == project_id
-                )
+                select(ResourceRow).where(ResourceRow.id == resource_id)
             )
             return None if row is None else self._resource_details(row)
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_operation(self, project_id: UUID, operation_id: UUID) -> OperationDetails | None:
+    async def find_operation(self, operation_id: UUID) -> OperationDetails | None:
         try:
             row = await self._session.execute(
                 select(Operation, ResourceRow)
                 .join(ResourceRow, ResourceRow.id == Operation.resource_id)
-                .where(Operation.id == operation_id, ResourceRow.project_id == project_id)
+                .where(Operation.id == operation_id)
             )
             found = row.first()
             if found is None:
@@ -330,7 +323,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 size_id=state.specification.size_id,
                 configuration={
                     "version": state.specification.version,
-                    "max_lifetime_seconds": state.specification.max_lifetime_seconds,
+                    "max_lifetime_seconds": state.lease.max_lifetime_seconds,
                     "cpu_millis": state.specification.cpu_millis,
                     "memory_bytes": state.specification.memory_bytes,
                     "storage_bytes": state.specification.storage_bytes,

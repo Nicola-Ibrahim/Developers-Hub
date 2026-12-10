@@ -16,7 +16,7 @@ from hub.domain.resources.resource import (
     ResourceRevision,
     ResourceStatus,
 )
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 
 def test_membership_role_change_preserves_identity_and_validates_role() -> None:
@@ -93,9 +93,10 @@ def _resource(now: datetime) -> Resource:
         owner_id=uuid4(),
         installation_id=uuid4(),
         name=ResourceName(" feature-db "),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         now=now,
         ttl_seconds=1800,
+        max_lifetime_seconds=7200,
     )
 
 
@@ -110,7 +111,15 @@ def test_resource_request_normalizes_name_and_owns_initial_lifecycle() -> None:
     assert lifecycle.lease.expires_at == now + timedelta(minutes=30)
 
 
-def test_resource_lease_policy_supports_short_catalog_lifetime() -> None:
+def test_resource_rejects_invalid_revision_and_untyped_lifecycle_state() -> None:
+    resource = _resource(datetime(2026, 1, 1, tzinfo=UTC))
+    with pytest.raises(DomainError, match="revision and generation"):
+        replace(resource, revision=True)
+    with pytest.raises(DomainError, match="lifecycle state"):
+        replace(resource, status="ready")
+
+
+def test_resource_lease_preserves_accepted_catalog_lifetime() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     resource = Resource.request(
         resource_id=uuid4(),
@@ -119,9 +128,10 @@ def test_resource_lease_policy_supports_short_catalog_lifetime() -> None:
         owner_id=uuid4(),
         installation_id=uuid4(),
         name=ResourceName("short-lived-db"),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=900),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         now=now,
         ttl_seconds=900,
+        max_lifetime_seconds=900,
     )
     assert resource.lease.expires_at == now + timedelta(seconds=900)
 
@@ -219,6 +229,26 @@ def test_locked_resource_admission_checks_project_and_target_capacity() -> None:
         Capacity(5, 2000, 4096, 8192),
         now,
     )
-    admission.require_available(Capacity(1, 250, 512, 1024))
+    requested = Resource.request(
+        resource_id=uuid4(),
+        project_id=admission.project_id,
+        environment_id=admission.environment_id,
+        owner_id=uuid4(),
+        installation_id=uuid4(),
+        name=ResourceName("requested-db"),
+        specification=ResourceSpecification(
+            "postgres", "16", admission.target_id, "small", 250, 512, 1024
+        ),
+        now=now,
+        ttl_seconds=3600,
+        max_lifetime_seconds=7200,
+    )
+    admission.require_admissible(requested)
+    too_large = replace(
+        requested,
+        specification=ResourceSpecification(
+            "postgres", "16", admission.target_id, "large", 2000, 1, 1
+        ),
+    )
     with pytest.raises(DomainError, match="quota"):
-        admission.require_available(Capacity(1, 2000, 1, 1))
+        admission.require_admissible(too_large)

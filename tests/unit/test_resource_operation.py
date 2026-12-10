@@ -8,7 +8,7 @@ from hub.domain.errors import TransitionViolation
 from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.operation import OperationRetryPolicy, ResourceOperation
 from hub.domain.resources.resource import DesiredState, Resource, ResourceName, ResourceStatus
-from hub.domain.resources.specification import ResourceSpec
+from hub.domain.resources.specification import ResourceSpecification
 
 
 def operation(action="provision", now=None) -> ResourceOperation:
@@ -161,13 +161,12 @@ def test_lifecycle_centralizes_worker_generation_expiry_and_reconcile_decisions(
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName("test-db"),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         lease=ResourceLease(now - timedelta(minutes=1), now + timedelta(hours=1), 7200),
         desired_state=DesiredState.RUNNING,
         status=ResourceStatus.READY,
         revision=1,
         generation=3,
-        created_at=now - timedelta(minutes=1),
     )
     assert lifecycle.operation_cancellation_reason(operation_generation=3, now=now) is None
     assert lifecycle.operation_cancellation_reason(operation_generation=2, now=now) == "cancelled"
@@ -190,13 +189,12 @@ def test_lifecycle_decides_failure_state_and_provision_cleanup_intent():
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName("test-db"),
-        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        specification=ResourceSpecification("postgres", "16", "local", "small"),
         lease=ResourceLease(now, now + timedelta(hours=1), 7200),
         desired_state=DesiredState.RUNNING,
         status=ResourceStatus.READY,
         revision=1,
         generation=3,
-        created_at=now,
     )
     failed_provision = replace(
         operation("provision", now),

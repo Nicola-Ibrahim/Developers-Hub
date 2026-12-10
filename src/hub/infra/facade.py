@@ -6,6 +6,7 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
+from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
 from hub.application.interfaces.facade import HubFacade as HubFacadeContract
 from hub.application.interfaces.provider_execution import ExternalProviderOperation
 from hub.application.shared.errors import CatalogForbidden, PlatformRequestError, ledger_unavailable
@@ -253,15 +254,17 @@ class HubFacade(HubFacadeContract):
             facts,
             lambda reason: self._denied(reason),
         )
-        updates: dict[str, object] = {}
-        if facts.project_id is not None and hasattr(operation, "project_id"):
-            updates["project_id"] = facts.project_id
-        if hasattr(operation, "visibility"):
-            updates["visibility"] = decision.visibility
-        authorized = (
-            operation.model_copy(update=updates) if hasattr(operation, "model_copy") else operation
-        )
-        return cast(Command[ResultT] | Query[ResultT], authorized)
+        if isinstance(operation, ListRepositoriesQuery):
+            if decision.visibility is None:
+                raise AuthorizationDenied()
+            return cast(
+                Command[ResultT] | Query[ResultT],
+                ListRepositoriesQuery(
+                    project_id=operation.project_id,
+                    visibility=decision.visibility,
+                ),
+            )
+        return operation
 
     @staticmethod
     def _denied(reason: str | None) -> Exception:

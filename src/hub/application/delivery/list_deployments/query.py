@@ -11,5 +11,5 @@ class ListDeploymentsQuery(BaseModel, Query[tuple[DeploymentDetails, ...]]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "delivery.deployments.list"
     authorization_resource: ClassVar[str] = "workflow"
-    project_id: UUID | None = None
+    project_id: UUID
     repository_id: UUID

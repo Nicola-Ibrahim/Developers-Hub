@@ -53,12 +53,11 @@ class SQLAlchemyProjectRepository(ProjectRepository):
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def save(self, project: Project) -> None:
+    async def save(self, project: Project) -> bool:
         try:
             row = await self._session.get(ProjectRow, project.id, with_for_update=True)
             if row is None:
-                await self.add(project)
-                return
+                return False
             row.name = project.name.value
             row.owning_team_id = project.owning_team_id
             row.owning_team_name = (
@@ -78,6 +77,7 @@ class SQLAlchemyProjectRepository(ProjectRepository):
                 if environment.name not in existing_names
             )
             await self._session.flush()
+            return True
         except IntegrityError as error:
             raise ledger_unavailable() from error
         except SQLAlchemyError as error:
