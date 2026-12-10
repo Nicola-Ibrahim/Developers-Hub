@@ -1,12 +1,19 @@
-"""Session persistence operations."""
+"""Session persistence contract and authentication read projection."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
 from identity.domain.aggregates.session import Session
-from identity.domain.records import SessionAuthenticationState
-from identity.domain.value_objects.session_expiry import SessionExpiry
+from identity.domain.aggregates.user import User
+
+
+@dataclass(frozen=True, slots=True)
+class SessionAuthenticationState:
+    session: Session
+    user: User
+    csrf_digest: str = field(repr=False)
 
 
 class SessionRepository(ABC):
@@ -14,23 +21,16 @@ class SessionRepository(ABC):
     async def session_authority(self, session_id: UUID) -> tuple[UUID | None, bool]: ...
 
     @abstractmethod
-    async def load_for_revocation(self, user_id: UUID, session_id: UUID) -> Session | None: ...
+    async def session_id_for_token(self, token_digest: str, user_id: UUID) -> UUID | None: ...
+
+    @abstractmethod
+    async def get_for_update(self, user_id: UUID, session_id: UUID) -> Session | None: ...
+
+    @abstractmethod
+    async def add(self, session: Session, *, token_digest: str, csrf_digest: str) -> None: ...
 
     @abstractmethod
     async def save(self, session: Session) -> None: ...
-
-    @abstractmethod
-    async def create_login_session(
-        self,
-        *,
-        session_id: UUID,
-        user_id: UUID,
-        credential_version: int,
-        expiry: SessionExpiry,
-        token_digest: str,
-        csrf_digest: str,
-        now: datetime,
-    ) -> Session: ...
 
     @abstractmethod
     async def load_authentication_state(
@@ -42,13 +42,10 @@ class SessionRepository(ABC):
     ) -> SessionAuthenticationState | None: ...
 
     @abstractmethod
-    async def rotate_csrf(self, session_id: UUID, csrf_digest: str) -> None: ...
+    async def update_csrf_digest(self, session_id: UUID, csrf_digest: str) -> None: ...
 
     @abstractmethod
-    async def logout_all(self, user_id: UUID, now: datetime) -> int: ...
-
-    @abstractmethod
-    async def revoke_user_sessions(self, user_id: UUID, now: datetime) -> None: ...
+    async def revoke_all(self, user_id: UUID, now: datetime) -> int: ...
 
     @abstractmethod
     async def list_sessions(

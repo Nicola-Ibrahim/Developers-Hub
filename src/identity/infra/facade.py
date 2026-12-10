@@ -6,14 +6,6 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
-from identity.application.accounts.change_password.command import ChangePasswordCommand
-from identity.application.accounts.change_password.handler import ChangePasswordHandler
-from identity.application.accounts.complete_password_setup.command import (
-    CompletePasswordSetupCommand,
-)
-from identity.application.accounts.complete_password_setup.handler import (
-    CompletePasswordSetupHandler,
-)
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
 from identity.application.authentication.login.result import LoginRejected, LoginResult
@@ -22,13 +14,21 @@ from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
+from identity.application.users.change_password.command import ChangePasswordCommand
+from identity.application.users.change_password.handler import ChangePasswordHandler
+from identity.application.users.complete_password_setup.command import (
+    CompletePasswordSetupCommand,
+)
+from identity.application.users.complete_password_setup.handler import (
+    CompletePasswordSetupHandler,
+)
 from identity.contracts import AuthenticatedPrincipal
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError
 from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.records import AccountCredentials, SessionPrincipal
+from identity.domain.interfaces.user_repository import UserCredentials
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.user_name import UserName
+from identity.domain.value_objects.username import Username
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
 from shared.authorization.interfaces import (
@@ -79,7 +79,7 @@ class IdentityFacade(IdentityFacadeContract):
                 lock_session=lock_session,
             )
             principal = await self._validate_in_new_action(credentials)
-            return Result.ok(AuthenticatedPrincipal(principal.user_id, principal.session_id))
+            return Result.ok(principal)
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
@@ -118,7 +118,7 @@ class IdentityFacade(IdentityFacadeContract):
                         AuthorizationDenied(),
                     )
                     raw = generator.generate()
-                    await sessions.rotate_csrf(principal.session_id, hasher.digest(raw))
+                    await sessions.update_csrf_digest(principal.session_id, hasher.digest(raw))
                     return raw
 
                 return Result.ok(await self._run_uow(unit, rotate))
@@ -220,7 +220,9 @@ class IdentityFacade(IdentityFacadeContract):
 
             return await self._run_uow(unit, run)
 
-    async def _validate_in_new_action(self, credentials: SessionCredentials) -> SessionPrincipal:
+    async def _validate_in_new_action(
+        self, credentials: SessionCredentials
+    ) -> AuthenticatedPrincipal:
         claims = await self._signed_principal(credentials.session_token)
         async with self._container(
             context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
@@ -236,7 +238,7 @@ class IdentityFacade(IdentityFacadeContract):
         action: AsyncContainer,
         sessions: SessionRepository,
         credentials: SessionCredentials,
-    ) -> SessionPrincipal:
+    ) -> AuthenticatedPrincipal:
         principal = await action.get(AuthenticatedPrincipal)
         token = credentials.session_token
         if token is None:
@@ -260,22 +262,33 @@ class IdentityFacade(IdentityFacadeContract):
         identity = verifier.principal(token)
         if identity is None:
             raise SessionAuthenticationRejected()
-        return AuthenticatedPrincipal(*identity)
+        user_id, session_id = identity
+        if session_id is None:
+            async with self._container(scope=Scope.ACTION) as action:
+                sessions = await action.get(SessionRepository)
+                hasher = await action.get(TokenHasher)
+                unit = await action.get(SqlAlchemyUnitOfWork)
+                session_id = await self._run_uow(
+                    unit,
+                    lambda: sessions.session_id_for_token(hasher.digest(token), user_id),
+                )
+            if session_id is None:
+                raise SessionAuthenticationRejected()
+        return AuthenticatedPrincipal(user_id, session_id)
 
     async def _login(self, command: LoginCommand) -> LoginResult:
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(LoginHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
-            account = await self._run_uow(unit, lambda: handler.load_account(command.user_name))
-            prepared = await handler.prepare_login(command, account)
+            username = Username(command.username)
+            account = await self._run_uow(unit, lambda: handler.get_credentials(username))
+            prepared = await handler.verify_credentials(command, account)
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(LoginHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
             outcome = await self._run_uow(
                 unit,
-                lambda: handler.persist_login(
-                    command, UserName(command.user_name).value, account, *prepared
-                ),
+                lambda: handler.persist_attempt(Username(command.username), account, *prepared),
             )
         if isinstance(outcome, LoginRejected):
             raise SessionAuthenticationRejected()
@@ -293,12 +306,12 @@ class IdentityFacade(IdentityFacadeContract):
             sessions = await action.get(SessionRepository)
             authorizer = await action.get(AuthorizationDecisionPort)
 
-            async def load_authorized_account() -> AccountCredentials | None:
+            async def load_authorized_credentials() -> UserCredentials | None:
                 principal = await self._validate_in_action(action, sessions, credentials)
                 await self._authorize(authorizer, command, principal)
-                return await handler.load_account()
+                return await handler.load_credentials()
 
-            account = await self._run_uow(unit, load_authorized_account)
+            account = await self._run_uow(unit, load_authorized_credentials)
             prepared = await handler.prepare_password_change(command, account)
         async with self._container(
             context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
@@ -319,7 +332,7 @@ class IdentityFacade(IdentityFacadeContract):
     async def _authorize(
         authorizer: AuthorizationDecisionPort,
         command_or_query: Command[Any] | Query[Any],
-        principal: SessionPrincipal,
+        principal: AuthenticatedPrincipal,
     ) -> None:
         await require_authorized(
             authorizer,

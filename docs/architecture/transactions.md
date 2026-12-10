@@ -108,7 +108,7 @@ sequenceDiagram
         U->>DB: Begin
         U->>M: Invoke callback
         M->>H: persist_login
-        H->>R: Revalidate credential version and record attempt
+        H->>R: Revalidate security version and record attempt
         R->>DB: Lock and update account state
         H->>R: Persist session and security state on success
         R->>DB: Write changes
@@ -120,7 +120,7 @@ sequenceDiagram
     M-->>API: Result.ok(LoginResult)
 ```
 
-This is the successful login path. The first ACTION reads the account and closes its transaction before password verification. The second ACTION rechecks the credential version and persists the throttle outcome and session together. Project selection is managed by the client and is not stored in Identity sessions. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
+This is the successful login path. The first ACTION reads the account and closes its transaction before password verification. The second ACTION rechecks the security version and persists the throttle outcome and session together. Project selection is managed by the client and is not stored in Identity sessions. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
 
 ## Transaction boundaries
 
@@ -129,7 +129,7 @@ This is the successful login path. The first ACTION reads the account and closes
 - Repositories may flush but must not independently commit an action.
 - State, operations and required outbox records commit atomically.
 - Separate actions cannot be rolled back as one transaction.
-- Hub authenticates through the public Identity contract before opening its transaction. Mutating Hub actions revalidate the session and credential version after handler execution and before commit. The Identity and Hub transactions remain independent: if revocation commits after that final check, the already in-flight Hub action may still commit. New requests after revocation are rejected.
+- Hub authenticates through the public Identity contract before opening its transaction. Mutating Hub actions revalidate the session and security version after handler execution and before commit. The Identity and Hub transactions remain independent: if revocation commits after that final check, the already in-flight Hub action may still commit. New requests after revocation are rejected.
 - Worker and relay persistence uses separate short transactions. External Docker effects do not run inside a long-lived state transaction.
 - GitHub delivery and repository-discovery flows authorize and read connector credentials in one short ACTION. The ACTION scope closes before GitHub I/O. Flows that save provider-derived state open a second ACTION and recheck authorization before persistence. Revocation after an external request has started cannot undo that provider effect; local persistence is denied if revalidation fails.
 

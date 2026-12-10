@@ -1,53 +1,50 @@
-"""Identity account persistence operations used by account use cases."""
+"""User persistence contract and its focused read projections."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
 from identity.domain.aggregates.login_throttle import LoginThrottle
+from identity.domain.aggregates.password_setup import PasswordSetup
 from identity.domain.aggregates.user import User
-from identity.domain.records import (
-    AccountCredentials,
-    AccountProfile,
-    AccountSessionDetails,
-    LoginAttemptState,
-    PasswordSetup,
-)
+from identity.domain.value_objects.username import Username
+
+
+@dataclass(frozen=True, slots=True)
+class UserCredentials:
+    user: User
+    password_hash: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class LoginAttemptState:
+    credentials: UserCredentials | None
+    throttle: LoginThrottle
+
+
+@dataclass(frozen=True, slots=True)
+class UserProfile:
+    user_id: UUID
+    username: str
+    display_name: str | None
 
 
 class UserRepository(ABC):
     @abstractmethod
-    async def load_profile(self, user_id: UUID) -> AccountProfile | None: ...
+    async def get_profile(self, user_id: UUID) -> UserProfile | None: ...
 
     @abstractmethod
-    async def update_profile(
-        self, *, user_id: UUID, display_name: str | None
-    ) -> AccountProfile | None: ...
+    async def get_credentials_by_username(self, username: Username) -> UserCredentials | None: ...
 
     @abstractmethod
-    async def load_user_for_password_setup(self, user_id: UUID) -> User | None: ...
-
-    @abstractmethod
-    async def issue_password_setup(
-        self,
-        *,
-        user: User,
-        digest: str,
-        expires_at: datetime,
-        now: datetime,
-    ) -> None: ...
-
-    @abstractmethod
-    async def find_login_account(self, user_name: str) -> AccountCredentials | None: ...
-
-    @abstractmethod
-    async def load_credentials(self, user_id: UUID) -> AccountCredentials | None: ...
+    async def get_credentials_by_user_id(self, user_id: UUID) -> UserCredentials | None: ...
 
     @abstractmethod
     async def load_login_attempt_state(
         self,
         *,
-        user_name: str,
+        username: Username,
         username_digest: str,
         now: datetime,
     ) -> LoginAttemptState: ...
@@ -61,28 +58,32 @@ class UserRepository(ABC):
     ) -> bool: ...
 
     @abstractmethod
-    async def load_session_account(
+    async def get_for_session(
         self, user_id: UUID, *, lock_for_update: bool = False, shared_lock: bool = False
-    ) -> AccountSessionDetails | None: ...
+    ) -> User | None: ...
 
     @abstractmethod
-    async def change_password(
+    async def get_for_update(self, user_id: UUID) -> User | None: ...
+
+    @abstractmethod
+    async def add(self, user: User, password_hash: str) -> UUID: ...
+
+    @abstractmethod
+    async def save(self, user: User) -> None: ...
+
+    @abstractmethod
+    async def save_credentials(
         self,
         *,
-        account: User,
+        user: User,
         expected_version: int,
         password_hash: str,
-        now: datetime,
     ) -> bool: ...
 
     @abstractmethod
-    async def create_user(self, user: User, password_hash: str, now: datetime) -> UUID: ...
-
-    @abstractmethod
-    async def load_user_for_status_change(self, user_id: UUID) -> User | None: ...
-
-    @abstractmethod
-    async def save_user_status(self, *, user: User, now: datetime) -> None: ...
+    async def issue_password_setup(
+        self, *, user: User, digest: str, expires_at: datetime, now: datetime
+    ) -> None: ...
 
     @abstractmethod
     async def load_password_setup_for_update(
@@ -91,11 +92,8 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save_password_setup(
-        self,
-        *,
-        digest: str,
-        setup: PasswordSetup,
-        user: User,
-        password_hash: str,
-        now: datetime,
+        self, *, digest: str, setup: PasswordSetup, user: User, password_hash: str
     ) -> None: ...
+
+    @abstractmethod
+    async def invalidate_password_setups(self, user_id: UUID, now: datetime) -> None: ...

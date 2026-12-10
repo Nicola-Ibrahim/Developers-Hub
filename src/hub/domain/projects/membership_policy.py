@@ -24,6 +24,10 @@ class ProjectMembershipPolicy:
     def may_remove_active_admin(self, *, removing_admin: bool) -> bool:
         return not removing_admin or self.active_admin_count > 1
 
+    def require_user_deactivation(self, *, removing_admin: bool) -> None:
+        if not self.may_remove_active_admin(removing_admin=removing_admin):
+            raise DomainError("A project must retain at least one active administrator")
+
     def require_first_admin(self, *, active_user: bool) -> None:
         if not active_user:
             raise DomainError("An active user is required to bootstrap project administration.")

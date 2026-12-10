@@ -9,13 +9,13 @@ from shared.authorization.dispatch import authorization_action_for
 
 
 def test_authorization_action_is_declared_on_the_message() -> None:
-    query = GetProjectQuery(actor_id=uuid4(), project_id=uuid4())
+    query = GetProjectQuery(project_id=uuid4())
     assert authorization_action_for(query) == "projects.get"
 
 
 def test_facts_use_only_authenticated_subject_and_current_membership() -> None:
     actor_id, project_id = uuid4(), uuid4()
-    query = GetProjectQuery(actor_id=uuid4(), project_id=project_id)
+    query = GetProjectQuery(project_id=project_id)
     facts = authorization_facts(
         query,
         actor_id=actor_id,
@@ -32,7 +32,7 @@ def test_facts_use_only_authenticated_subject_and_current_membership() -> None:
 def test_project_listing_has_no_synthetic_membership_facts() -> None:
     actor_id = uuid4()
     facts = authorization_facts(
-        ListProjectsQuery(actor_id=actor_id),
+        ListProjectsQuery(),
         actor_id=actor_id,
         project_id=None,
         role=None,

@@ -11,7 +11,11 @@ from hub.application.interfaces.provider_execution import ExternalProviderOperat
 from hub.application.shared.errors import CatalogForbidden, PlatformRequestError, ledger_unavailable
 from hub.domain.errors import DomainError
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
-from identity.contracts import IdentityAuthenticationRejected, IdentityServiceUnavailable
+from identity.contracts import (
+    AuthenticatedPrincipal,
+    IdentityAuthenticationRejected,
+    IdentityServiceUnavailable,
+)
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
@@ -124,11 +128,13 @@ class HubFacade(HubFacadeContract):
                 return await self._execute_provider_operation(
                     operation,
                     handler_type,
-                    principal.user_id,
+                    principal,
                     credentials,
                     session_token,
                 )
-            async with self._container(scope=Scope.ACTION) as action:
+            async with self._container(
+                context={AuthenticatedPrincipal: principal}, scope=Scope.ACTION
+            ) as action:
                 facts_reader = await action.get(AuthorizationFactsReader)
                 authorizer = await action.get(AuthorizationDecisionPort)
                 unit = await action.get(SqlAlchemyUnitOfWork)
@@ -163,11 +169,14 @@ class HubFacade(HubFacadeContract):
         self,
         operation: Command[ResultT] | Query[ResultT],
         handler_type: type[Any],
-        actor_id: UUID,
+        principal: AuthenticatedPrincipal,
         credentials: SessionCredentials,
         session_token: str,
     ) -> Result[ResultT]:
-        async with self._container(scope=Scope.ACTION) as action:
+        actor_id = principal.user_id
+        async with self._container(
+            context={AuthenticatedPrincipal: principal}, scope=Scope.ACTION
+        ) as action:
             facts_reader = await action.get(AuthorizationFactsReader)
             authorizer = await action.get(AuthorizationDecisionPort)
             unit = await action.get(SqlAlchemyUnitOfWork)
@@ -210,7 +219,9 @@ class HubFacade(HubFacadeContract):
                 raise identity_error
             raise AuthenticationRequired() from identity_error
 
-        async with self._container(scope=Scope.ACTION) as action:
+        async with self._container(
+            context={AuthenticatedPrincipal: principal}, scope=Scope.ACTION
+        ) as action:
             facts_reader = await action.get(AuthorizationFactsReader)
             authorizer = await action.get(AuthorizationDecisionPort)
             unit = await action.get(SqlAlchemyUnitOfWork)
@@ -242,7 +253,7 @@ class HubFacade(HubFacadeContract):
             facts,
             lambda reason: self._denied(reason),
         )
-        updates: dict[str, object] = {"actor_id": actor_id}
+        updates: dict[str, object] = {}
         if facts.project_id is not None and hasattr(operation, "project_id"):
             updates["project_id"] = facts.project_id
         if hasattr(operation, "visibility"):

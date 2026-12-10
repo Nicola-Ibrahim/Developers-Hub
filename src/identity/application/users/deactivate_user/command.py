@@ -3,14 +3,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from identity.application.shared.results import UserStatusChanged
 from shared.mediator import Command
 
 
-class SetUserStatusCommand(BaseModel, Command[UserStatusChanged]):
+class DeactivateUserCommand(BaseModel, Command[None]):
     authorization_mode: ClassVar[str] = "internal"
+    authorization_action: ClassVar[str] = "identity.users.deactivate"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
-    authorization_action: ClassVar[str] = "identity.users.status.change"
 
     user_id: UUID
-    active: bool

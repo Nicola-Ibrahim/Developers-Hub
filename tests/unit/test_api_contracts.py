@@ -24,7 +24,7 @@ from hub.application.resource_management.catalog.handler import (
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.contracts import AuthenticatedPrincipal, IdentityFacade
-from identity.domain.records import AccountProfile
+from identity.domain.interfaces.user_repository import UserProfile
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe
 from shared.authorization.credentials import RequestCredentials
@@ -333,7 +333,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
     class FakeIdentityQuery:
         async def query(self, query):
             assert isinstance(query, GetProfileQuery)
-            return Result.ok(AccountProfile(user_id, "alice", None))
+            return Result.ok(UserProfile(user_id, "alice", None))
 
         async def authenticate(self, session_token, **kwargs):
             return Result.ok(AuthenticatedPrincipal(user_id, uuid4()))

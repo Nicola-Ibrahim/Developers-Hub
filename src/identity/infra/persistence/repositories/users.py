@@ -1,4 +1,4 @@
-"""SQLAlchemy repository for Identity user and password setup state."""
+"""SQLAlchemy persistence for User and password setup state."""
 
 from datetime import datetime
 from typing import Any, cast
@@ -10,112 +10,77 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.domain.aggregates.login_throttle import LoginThrottle
+from identity.domain.aggregates.password_setup import PasswordSetup
 from identity.domain.aggregates.user import User
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import (
-    AccountCredentials,
-    AccountProfile,
-    AccountSessionDetails,
+from identity.domain.interfaces.user_repository import (
     LoginAttemptState,
-    PasswordSetup,
+    UserCredentials,
+    UserProfile,
+    UserRepository,
 )
-from identity.domain.value_objects.credential_version import CredentialVersion
-from identity.domain.value_objects.user_name import UserName
+from identity.domain.value_objects.display_name import DisplayName
+from identity.domain.value_objects.username import Username
 from identity.infra.persistence.models.session import LoginThrottleRow
-from identity.infra.persistence.models.user import InternalUserRow, PasswordSetupRow
+from identity.infra.persistence.models.user import PasswordSetupRow, UserRow
 
 
 class SQLAlchemyUserRepository(UserRepository):
-    """Persist user lifecycle operations on the caller-owned SQL transaction."""
+    """Persist user changes through the ACTION's shared SQLAlchemy session."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self._locked_users: dict[UUID, UserRow] = {}
         self._locked_password_setups: dict[str, PasswordSetupRow] = {}
 
-    async def load_profile(self, user_id: UUID) -> AccountProfile | None:
-        user = await self._session.get(InternalUserRow, user_id)
-        if user is None:
+    async def get_profile(self, user_id: UUID) -> UserProfile | None:
+        row = await self._session.get(UserRow, user_id)
+        if row is None:
             return None
-        return AccountProfile(user.id, user.name, user.display_name)
+        return UserProfile(row.id, row.username, row.display_name)
 
-    async def update_profile(
-        self, *, user_id: UUID, display_name: str | None
-    ) -> AccountProfile | None:
-        user = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
-        )
-        if user is None:
-            return None
-        user.display_name = display_name
-        await self._session.flush()
-        return AccountProfile(user.id, user.name, user.display_name)
+    async def get_credentials_by_username(self, username: Username) -> UserCredentials | None:
+        row = await self._session.scalar(select(UserRow).where(UserRow.username == username.value))
+        return self._credentials(row)
 
-    async def find_login_account(self, user_name: str) -> AccountCredentials | None:
-        user = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.name == user_name)
-        )
-        if user is None or user.password_hash is None:
-            return None
-        return AccountCredentials(
-            user_id=user.id,
-            user_name=user.name,
-            password_hash=user.password_hash,
-            credential_version=user.credential_version,
-            active=user.active,
-        )
-
-    async def load_credentials(self, user_id: UUID) -> AccountCredentials | None:
-        user = await self._session.get(InternalUserRow, user_id)
-        if user is None or user.password_hash is None:
-            return None
-        return AccountCredentials(
-            user_id=user.id,
-            user_name=user.name,
-            password_hash=user.password_hash,
-            credential_version=user.credential_version,
-            active=user.active,
-        )
+    async def get_credentials_by_user_id(self, user_id: UUID) -> UserCredentials | None:
+        row = await self._session.get(UserRow, user_id)
+        return self._credentials(row)
 
     async def load_login_attempt_state(
         self,
         *,
-        user_name: str,
+        username: Username,
         username_digest: str,
         now: datetime,
     ) -> LoginAttemptState:
         user = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.name == user_name).with_for_update()
+            select(UserRow).where(UserRow.username == username.value).with_for_update()
         )
         await self._session.execute(
             insert(LoginThrottleRow)
-            .values(username_digest=username_digest, failures=0, window_started_at=now)
+            .values(username_digest=username_digest, failed_attempts=0, window_started_at=now)
             .on_conflict_do_nothing(index_elements=[LoginThrottleRow.username_digest])
         )
-        throttle = await self._session.scalar(
+        throttle_row = await self._session.scalar(
             select(LoginThrottleRow)
             .where(LoginThrottleRow.username_digest == username_digest)
             .with_for_update()
         )
-        assert throttle is not None
-        return LoginAttemptState(
-            user_id=user.id if user is not None else None,
-            user_name=user.name if user is not None else user_name,
-            password_hash=user.password_hash if user is not None else None,
-            credential_version=user.credential_version if user is not None else None,
-            active=user.active if user is not None else False,
-            throttle=LoginThrottle(
-                throttle.username_digest,
-                throttle.failures,
-                throttle.window_started_at,
-                throttle.locked_until,
-            ),
+        if throttle_row is None:
+            raise RuntimeError("Locked login throttle row disappeared")
+        throttle = LoginThrottle(
+            throttle_row.username_digest,
+            throttle_row.failed_attempts,
+            throttle_row.window_started_at,
+            throttle_row.locked_until,
         )
+        return LoginAttemptState(self._credentials(user), throttle)
 
     async def save_login_throttle(self, throttle: LoginThrottle) -> None:
         row = await self._session.get(LoginThrottleRow, throttle.username_digest)
         if row is None:
             raise RuntimeError("Locked login throttle row disappeared")
-        row.failures = throttle.failures
+        row.failed_attempts = throttle.failed_attempts
         row.window_started_at = throttle.window_started_at
         row.locked_until = throttle.locked_until
 
@@ -123,95 +88,79 @@ class SQLAlchemyUserRepository(UserRepository):
         self, *, user_id: UUID, expected_version: int, password_hash: str
     ) -> bool:
         result = await self._session.execute(
-            update(InternalUserRow)
+            update(UserRow)
             .where(
-                InternalUserRow.id == user_id,
-                InternalUserRow.active.is_(True),
-                InternalUserRow.credential_version == expected_version,
+                UserRow.id == user_id,
+                UserRow.is_active.is_(True),
+                UserRow.security_version == expected_version,
             )
             .values(password_hash=password_hash)
         )
         return cast(CursorResult[Any], result).rowcount == 1
 
-    async def load_session_account(
+    async def get_for_session(
         self, user_id: UUID, *, lock_for_update: bool = False, shared_lock: bool = False
-    ) -> AccountSessionDetails | None:
-        statement = select(InternalUserRow).where(InternalUserRow.id == user_id)
+    ) -> User | None:
+        statement = select(UserRow).where(UserRow.id == user_id)
         if lock_for_update:
             statement = statement.with_for_update(read=shared_lock)
-        user = await self._session.scalar(statement)
-        if user is None:
+        row = await self._session.scalar(statement)
+        if row is None:
             return None
-        return AccountSessionDetails(user.id, user.name, user.active, user.credential_version)
+        if lock_for_update:
+            self._locked_users[user_id] = row
+        return self._to_user(row)
 
-    async def change_password(
-        self,
-        *,
-        account: User,
-        expected_version: int,
-        password_hash: str,
-        now: datetime,
-    ) -> bool:
+    async def get_for_update(self, user_id: UUID) -> User | None:
         row = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == account.id).with_for_update()
+            select(UserRow).where(UserRow.id == user_id).with_for_update()
         )
-        if (
-            row is None
-            or not row.active
-            or row.credential_version != expected_version
-            or not account.active
-        ):
-            return False
-        row.password_hash = password_hash
-        row.credential_version = account.credential_version.value
-        await self._invalidate_password_setups(account.id, now)
-        return True
+        if row is None:
+            return None
+        self._locked_users[user_id] = row
+        return self._to_user(row)
 
-    async def create_user(self, user: User, password_hash: str, now: datetime) -> UUID:
-        row = InternalUserRow(
-            id=user.id,
-            name=user.user_name.value,
-            active=user.active,
-            password_hash=password_hash,
-            credential_version=user.credential_version.value,
-            created_at=now,
-        )
+    async def add(self, user: User, password_hash: str) -> UUID:
+        row = self._row_from_user(user)
+        row.password_hash = password_hash
         self._session.add(row)
         await self._session.flush()
         return row.id
 
-    async def load_user_for_status_change(self, user_id: UUID) -> User | None:
-        row = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
-        )
-        return self._to_domain_user(row) if row is not None else None
-
-    async def save_user_status(self, *, user: User, now: datetime) -> None:
-        row = await self._session.get(InternalUserRow, user.id, with_for_update=True)
+    async def save(self, user: User) -> None:
+        row = self._locked_users.get(user.id)
         if row is None:
-            raise RuntimeError("Locked user disappeared before status persistence")
-        row.active = user.active
-        row.credential_version = user.credential_version.value
-        await self._invalidate_password_setups(user.id, now)
+            raise ValueError("User must be loaded for update before it can be saved")
+        self._apply_user(row, user)
+
+    async def save_credentials(
+        self, *, user: User, expected_version: int, password_hash: str
+    ) -> bool:
+        row = self._locked_users.get(user.id)
+        if row is None:
+            row = await self._session.scalar(
+                select(UserRow).where(UserRow.id == user.id).with_for_update()
+            )
+        if (
+            row is None
+            or not row.is_active
+            or row.security_version != expected_version
+            or not user.is_active
+            or user.security_version != expected_version + 1
+        ):
+            return False
+        self._locked_users[user.id] = row
+        self._apply_user(row, user)
+        row.password_hash = password_hash
+        return True
 
     async def issue_password_setup(
-        self,
-        *,
-        user: User,
-        digest: str,
-        expires_at: datetime,
-        now: datetime,
+        self, *, user: User, digest: str, expires_at: datetime, now: datetime
     ) -> None:
-        await self._invalidate_password_setups(user.id, now)
+        await self.invalidate_password_setups(user.id, now)
         self._session.add(
             PasswordSetupRow(user_id=user.id, digest=digest, expires_at=expires_at, created_at=now)
         )
-
-    async def load_user_for_password_setup(self, user_id: UUID) -> User | None:
-        row = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update()
-        )
-        return self._to_domain_user(row) if row is not None else None
 
     async def load_password_setup_for_update(
         self, digest: str
@@ -221,53 +170,77 @@ class SQLAlchemyUserRepository(UserRepository):
         )
         if user_id is None:
             return None
-        user = await self._session.get(InternalUserRow, user_id, with_for_update=True)
-        if user is None:
+        user_row = await self._session.get(UserRow, user_id, with_for_update=True)
+        if user_row is None:
             return None
-        setup = await self._session.scalar(
+        setup_row = await self._session.scalar(
             select(PasswordSetupRow)
             .where(PasswordSetupRow.digest == digest, PasswordSetupRow.user_id == user_id)
             .with_for_update()
         )
-        if setup is None:
+        if setup_row is None:
             return None
-        self._locked_password_setups[digest] = setup
-        return self._to_domain_user(user), PasswordSetup(
-            setup.user_id, setup.expires_at, setup.consumed_at
+        self._locked_users[user_id] = user_row
+        self._locked_password_setups[digest] = setup_row
+        return self._to_user(user_row), PasswordSetup(
+            setup_row.user_id, setup_row.expires_at, setup_row.consumed_at
         )
 
     async def save_password_setup(
-        self,
-        *,
-        digest: str,
-        setup: PasswordSetup,
-        user: User,
-        password_hash: str,
-        now: datetime,
+        self, *, digest: str, setup: PasswordSetup, user: User, password_hash: str
     ) -> None:
-        row = self._locked_password_setups.pop(digest, None)
-        if row is None or row.user_id != user.id or setup.consumed_at is None:
+        setup_row = self._locked_password_setups.pop(digest, None)
+        user_row = self._locked_users.get(user.id)
+        if (
+            setup_row is None
+            or user_row is None
+            or setup_row.user_id != user.id
+            or setup.consumed_at is None
+        ):
             raise RuntimeError("Password setup must be loaded before persistence")
-        account_row = await self._session.get(InternalUserRow, user.id, with_for_update=True)
-        if account_row is None:
-            raise RuntimeError("Locked password setup owner disappeared")
-        row.consumed_at = setup.consumed_at
-        account_row.password_hash = password_hash
-        account_row.credential_version = user.credential_version.value
-        await self._invalidate_password_setups(user.id, now)
+        setup_row.consumed_at = setup.consumed_at
+        self._apply_user(user_row, user)
+        user_row.password_hash = password_hash
+        await self.invalidate_password_setups(user.id, setup.consumed_at)
 
-    async def _invalidate_password_setups(self, user_id: UUID, now: datetime) -> None:
+    async def invalidate_password_setups(self, user_id: UUID, now: datetime) -> None:
         await self._session.execute(
             update(PasswordSetupRow)
             .where(PasswordSetupRow.user_id == user_id, PasswordSetupRow.consumed_at.is_(None))
             .values(consumed_at=now)
         )
 
+    @classmethod
+    def _credentials(cls, row: UserRow | None) -> UserCredentials | None:
+        if row is None or row.password_hash is None:
+            return None
+        return UserCredentials(cls._to_user(row), row.password_hash)
+
     @staticmethod
-    def _to_domain_user(row: InternalUserRow) -> User:
+    def _row_from_user(user: User) -> UserRow:
+        return UserRow(
+            id=user.id,
+            username=user.username.value,
+            is_active=user.is_active,
+            security_version=user.security_version,
+            display_name=user.display_name.value if user.display_name is not None else None,
+            created_at=user.created_at,
+        )
+
+    @staticmethod
+    def _apply_user(row: UserRow, user: User) -> None:
+        row.username = user.username.value
+        row.is_active = user.is_active
+        row.security_version = user.security_version
+        row.display_name = user.display_name.value if user.display_name is not None else None
+
+    @staticmethod
+    def _to_user(row: UserRow) -> User:
         return User(
             row.id,
-            UserName(row.name),
-            CredentialVersion(row.credential_version),
-            row.active,
+            Username(row.username),
+            row.is_active,
+            row.security_version,
+            DisplayName(row.display_name) if row.display_name is not None else None,
+            row.created_at,
         )

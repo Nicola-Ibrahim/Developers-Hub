@@ -1,22 +1,19 @@
-"""Application orchestration for password login."""
+"""Application workflow for establishing a password-authenticated session."""
 
 import asyncio
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import uuid4
 
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
+from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.login_throttle import LoginThrottlePolicy
 from identity.domain.aggregates.session import Session
-from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import AccountCredentials, SessionPrincipal
-from identity.domain.value_objects.credential_version import CredentialVersion
-from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.domain.value_objects.user_name import UserName
+from identity.domain.interfaces.user_repository import UserCredentials, UserRepository
+from identity.domain.value_objects.username import Username
 from shared.mediator import command_handler
 
 
@@ -40,117 +37,96 @@ class LoginHandler:
         self.throttle_policy = LoginThrottlePolicy()
 
     async def execute(self, command: LoginCommand) -> LoginResult | LoginRejected:
-        name = UserName(command.user_name).value
-        account = await self.load_account(name)
-        accepted, replacement_hash = await self.prepare_login(command, account)
-        return await self.persist_login(command, name, account, accepted, replacement_hash)
+        """Single-phase use for direct in-memory handlers; the Facade splits DB phases."""
+        username = Username(command.username)
+        credentials = await self.get_credentials(username)
+        accepted, replacement_hash = await self.verify_credentials(command, credentials)
+        return await self.persist_attempt(username, credentials, accepted, replacement_hash)
 
-    async def load_account(self, user_name: str) -> AccountCredentials | None:
-        """Read the credential snapshot; the Module commits this read phase."""
-        return await self.users.find_login_account(UserName(user_name).value)
+    async def get_credentials(self, username: Username) -> UserCredentials | None:
+        """Load the first-phase snapshot; callers close that transaction before verification."""
+        return await self.users.get_credentials_by_username(username)
 
-    async def prepare_login(
-        self, command: LoginCommand, account: AccountCredentials | None
+    async def verify_credentials(
+        self, command: LoginCommand, credentials: UserCredentials | None
     ) -> tuple[bool, str | None]:
-        """Verify/hash credentials in memory, after the read transaction has closed."""
         password_matches = await asyncio.to_thread(
             self.passwords.verify,
             command.password,
-            account.password_hash if account is not None else None,
+            credentials.password_hash if credentials is not None else None,
         )
-        accepted = False
-        if account is not None:
-            user = User(
-                account.user_id,
-                UserName(account.user_name),
-                CredentialVersion(account.credential_version),
-                account.active,
-            )
-            accepted = user.accepts_credentials(password_matches=password_matches)
+        accepted = (
+            credentials.user.accepts_credentials(password_matches=password_matches)
+            if credentials is not None
+            else False
+        )
         replacement_hash = None
-        if account is not None and accepted and self.passwords.needs_rehash(account.password_hash):
+        if (
+            credentials is not None
+            and accepted
+            and self.passwords.needs_rehash(credentials.password_hash)
+        ):
             replacement_hash = await asyncio.to_thread(self.passwords.hash, command.password)
         return accepted, replacement_hash
 
-    async def persist_login(
+    async def persist_attempt(
         self,
-        command: LoginCommand,
-        name: str,
-        account: AccountCredentials | None,
+        username: Username,
+        credentials: UserCredentials | None,
         accepted: bool,
         replacement_hash: str | None,
     ) -> LoginResult | LoginRejected:
-        """Revalidate the credential version and persist login/session atomically."""
+        """Revalidate and persist the attempt, throttle, password rehash, and session atomically."""
         now = datetime.now(UTC)
         state = await self.users.load_login_attempt_state(
-            user_name=name,
-            username_digest=self.hasher.digest(name),
+            username=username,
+            username_digest=self.hasher.digest(username.value),
             now=now,
         )
         if state.throttle.is_locked(now):
             return LoginRejected()
 
-        version_revalidated = (
-            account is not None
-            and state.user_id == account.user_id
-            and state.credential_version == account.credential_version
+        current = state.credentials
+        credential_snapshot_matches = (
+            credentials is not None
+            and current is not None
+            and current.user.id == credentials.user.id
+            and current.user.security_version == credentials.user.security_version
         )
-        credentials_accepted = (
-            accepted
-            and version_revalidated
-            and state.active
-            and state.password_hash is not None
-            and state.user_id is not None
-            and state.credential_version is not None
-        )
-        if not credentials_accepted:
-            await self.users.save_login_throttle(state.throttle.reject(now, self.throttle_policy))
-            return LoginRejected()
-        if state.user_id is None or state.credential_version is None:
+        if not accepted or not credential_snapshot_matches or current is None:
+            await self.users.save_login_throttle(
+                state.throttle.record_failure(now, self.throttle_policy)
+            )
             return LoginRejected()
 
-        await self.users.save_login_throttle(state.throttle.accept(now))
+        await self.users.save_login_throttle(state.throttle.reset(now))
+        user = current.user
         if replacement_hash is not None:
-            password_hash_saved = await self.users.replace_login_password_hash(
-                user_id=state.user_id,
-                expected_version=state.credential_version,
+            hash_saved = await self.users.replace_login_password_hash(
+                user_id=user.id,
+                expected_version=user.security_version,
                 password_hash=replacement_hash,
             )
-            if not password_hash_saved:
+            if not hash_saved:
                 await self.users.save_login_throttle(
-                    state.throttle.reject(now, self.throttle_policy)
+                    state.throttle.record_failure(now, self.throttle_policy)
                 )
                 return LoginRejected()
 
-        session, token, csrf = await self._issue_credentials(
-            self.sessions,
-            state.user_id,
-            state.credential_version,
-            now,
+        session = Session.start(uuid4(), user, now)
+        session_token = self.session_token_issuer.issue(
+            str(user.id), session.id, now, session.expiry.absolute_at
         )
-        principal = SessionPrincipal(state.user_id, state.user_name, session.id)
-        return LoginResult(token, csrf, principal, session.expiry.absolute_at)
-
-    async def _issue_credentials(
-        self,
-        sessions: SessionRepository,
-        user_id: UUID,
-        credential_version: int,
-        now: datetime,
-    ) -> tuple[Session, str, str]:
-        from uuid import uuid4
-
-        session_id = uuid4()
-        expiry = SessionExpiry.from_login(now)
-        token = self.session_token_issuer.issue(str(user_id), session_id, now, expiry.absolute_at)
-        csrf = self.tokens.generate()
-        session = await sessions.create_login_session(
-            session_id=session_id,
-            user_id=user_id,
-            credential_version=credential_version,
-            expiry=expiry,
-            token_digest=self.hasher.digest(token),
-            csrf_digest=self.hasher.digest(csrf),
-            now=now,
+        csrf_token = self.tokens.generate()
+        await self.sessions.add(
+            session,
+            token_digest=self.hasher.digest(session_token),
+            csrf_digest=self.hasher.digest(csrf_token),
         )
-        return session, token, csrf
+        return LoginResult(
+            session_token,
+            csrf_token,
+            # The public principal exposes identifiers only; the secret stays in LoginResult.
+            AuthenticatedPrincipal(user.id, session.id),
+            session.expiry.absolute_at,
+        )

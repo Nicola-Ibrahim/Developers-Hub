@@ -1,4 +1,4 @@
-"""Project access capabilities used by Identity persistence workflows."""
+"""Hub integration for atomically deactivating project administrators."""
 
 from abc import ABC, abstractmethod
 from uuid import UUID
@@ -6,25 +6,7 @@ from uuid import UUID
 
 class IdentityProjectAccess(ABC):
     @abstractmethod
-    async def lock_user_project_access(
-        self, user_id: UUID, additional_project_ids: tuple[UUID, ...] = ()
-    ) -> tuple[UUID, ...] | None: ...
+    async def allow_user_deactivation(self, user_id: UUID) -> bool: ...
 
     @abstractmethod
-    async def project_membership_role(self, user_id: UUID, project_id: UUID) -> str | None: ...
-
-    @abstractmethod
-    async def lock_project_membership_role(
-        self, user_id: UUID, project_id: UUID, *, shared: bool
-    ) -> str | None: ...
-
-    @abstractmethod
-    async def lock_account_projects(self, user_id: UUID) -> tuple[UUID, ...]: ...
-
-    @abstractmethod
-    async def account_deactivation_facts(
-        self, user_id: UUID
-    ) -> tuple[tuple[UUID, str, int], ...]: ...
-
-    @abstractmethod
-    async def demote_admin_memberships(self, user_id: UUID) -> None: ...
+    async def demote_user_admin_memberships(self, user_id: UUID) -> None: ...

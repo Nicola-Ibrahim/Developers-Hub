@@ -13,7 +13,6 @@ class ManageProjectMembershipCommand(BaseModel, Command[ProjectMembershipChanged
     authorization_resource: ClassVar[str] = "project_membership"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID
     user_id: UUID
     role: str | None

@@ -7,7 +7,7 @@ from api.core.schemas import Contract
 
 class ProfileResponse(Contract):
     user_id: UUID
-    user_name: str
+    username: str
     display_name: str | None
 
 

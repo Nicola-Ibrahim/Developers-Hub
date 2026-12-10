@@ -12,7 +12,6 @@ class ConnectRepositoryCommand(BaseModel, Command[RepositoryDetails]):
     authorization_action: ClassVar[str] = "integrations.repositories.connect"
     authorization_resource: ClassVar[str] = "repository"
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None
     connector_id: UUID
     provider_repository_id: str

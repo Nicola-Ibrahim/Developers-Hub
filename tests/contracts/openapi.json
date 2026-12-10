@@ -4847,11 +4847,11 @@
       },
       "LoginRequest": {
         "properties": {
-          "user_name": {
+          "username": {
             "type": "string",
             "maxLength": 100,
             "minLength": 1,
-            "title": "User Name"
+            "title": "Username"
           },
           "password": {
             "type": "string",
@@ -4863,7 +4863,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "user_name",
+          "username",
           "password"
         ],
         "title": "LoginRequest"
@@ -5044,9 +5044,9 @@
             "format": "uuid",
             "title": "User Id"
           },
-          "user_name": {
+          "username": {
             "type": "string",
-            "title": "User Name"
+            "title": "Username"
           },
           "display_name": {
             "anyOf": [
@@ -5064,7 +5064,7 @@
         "type": "object",
         "required": [
           "user_id",
-          "user_name",
+          "username",
           "display_name"
         ],
         "title": "ProfileResponse"
@@ -5076,26 +5076,26 @@
             "format": "uuid",
             "title": "User Id"
           },
-          "user_name": {
+          "username": {
             "type": "string",
-            "title": "User Name"
+            "title": "Username"
           },
           "role": {
             "type": "string",
             "title": "Role"
           },
-          "active": {
+          "is_active": {
             "type": "boolean",
-            "title": "Active"
+            "title": "Is Active"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "user_id",
-          "user_name",
+          "username",
           "role",
-          "active"
+          "is_active"
         ],
         "title": "ProjectMemberView"
       },

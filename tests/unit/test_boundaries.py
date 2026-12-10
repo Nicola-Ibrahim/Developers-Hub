@@ -54,12 +54,21 @@ PROJECT_ACCESS_IMPORTS = {
         "identity.domain.interfaces.project_access",
         "identity.domain.interfaces.project_access.IdentityProjectAccess",
         "identity.infra.persistence.models.user",
-        "identity.infra.persistence.models.user.InternalUserRow",
+        "identity.infra.persistence.models.user.UserRow",
     },
     "hub.infra.persistence.resource_request_authority": {
         "identity.infra.persistence.models.user",
-        "identity.infra.persistence.models.user.InternalUserRow",
+        "identity.infra.persistence.models.user.UserRow",
     },
+}
+
+# These Hub handlers consume only Identity's stable, minimal principal contract.
+HUB_IDENTITY_PRINCIPAL_IMPORTS = {
+    "hub.application.integrations.connect_provider.handler",
+    "hub.application.integrations.list_repositories.handler",
+    "hub.application.projects.list_projects.handler",
+    "hub.application.projects.manage_project_membership.handler",
+    "hub.application.resource_management.submit_database_request.handler",
 }
 
 # These Taskiq modules are worker-process composition points. They connect the
@@ -102,6 +111,11 @@ def context_name(module):
 
 def violation(module, target):
     if target in PROJECT_ACCESS_IMPORTS.get(module, ()):
+        return False
+    if module in HUB_IDENTITY_PRINCIPAL_IMPORTS and target in {
+        "identity.contracts",
+        "identity.contracts.AuthenticatedPrincipal",
+    }:
         return False
     if module in {"hub.module", "hub.infra.facade"} and (
         target == "identity.contracts" or target.startswith("identity.contracts.")
@@ -362,7 +376,7 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ("identity.contracts", "from .infra import tokens", True),
         ("identity.infra.security.opaque_secrets", "from shared.infra import database", False),
         ("hub.infra.persistence", "from identity.domain import records", True),
-        ("identity.infra.persistence", "from .models import InternalUserRow", False),
+        ("identity.infra.persistence", "from .models import UserRow", False),
         ("identity.infra.persistence", "import sqlalchemy", False),
         ("identity.infra.persistence", "from datetime import datetime", False),
         ("identity.infra.persistence", "import shared", False),
@@ -462,6 +476,7 @@ def test_initial_migration_is_explicit_snapshot():
         "71e63b29f0c4_remove_persistent_activity.py",
         "2a9c6e14b7d3_remove_personal_api_tokens.py",
         "91dc3a7b2f10_remove_selected_project_from_sessions.py",
+        "4f7c92d18a63_identity_vocabulary.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

@@ -24,7 +24,6 @@ class RetryWorkflowHandler:
 
     async def prepare_external(self, command: RetryWorkflowCommand) -> RepositoryProviderAccess:
         assert command.project_id is not None
-        assert command.actor_id is not None
         return await connector_for(
             self.integrations,
             command.project_id,

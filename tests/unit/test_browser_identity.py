@@ -10,24 +10,25 @@ from api.identity.authentication.credentials import (
     browser_credentials,
     require_browser_origin,
 )
-from identity.application.accounts.change_password.command import ChangePasswordCommand
-from identity.application.accounts.change_password.handler import (
-    PreparedPasswordChange,
-    verify_password_change,
-)
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import (
     LoginHandler,
 )
 from identity.application.authentication.login.result import LoginRejected
+from identity.application.users.change_password.command import ChangePasswordCommand
+from identity.application.users.change_password.handler import (
+    PreparedPasswordChange,
+    verify_password_change,
+)
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.login_throttle import LoginThrottle
+from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import AccountCredentials, LoginAttemptState
+from identity.domain.interfaces.user_repository import LoginAttemptState, UserCredentials
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.domain.value_objects.user_name import UserName
+from identity.domain.value_objects.username import Username
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from identity.infra.security.passwords import Argon2idPasswordHasher
 
@@ -60,9 +61,9 @@ def request(headers=(), cookies=b"", method="GET"):
 
 
 def test_username_and_password_values_are_normalized_and_bounded():
-    assert UserName("  Alice.Dev ").value == "alice.dev"
+    assert Username("  Alice.Dev ").value == "alice.dev"
     with pytest.raises(IdentityValidationError):
-        UserName("not a valid username")
+        Username("not a valid username")
     Password("correct-horse-battery")
     with pytest.raises(IdentityValidationError):
         Password("short")
@@ -116,29 +117,19 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
     events = []
 
     class Repository:
-        async def find_login_account(self, name):
-            events.append(("find", name))
+        async def get_credentials_by_username(self, username):
+            events.append(("find", username.value))
             return None
 
         async def load_login_attempt_state(self, **values):
-            events.append(("lock_login_state", values["user_name"]))
+            events.append(("lock_login_state", values["username"].value))
             return LoginAttemptState(
-                None,
-                values["user_name"],
-                None,
-                None,
-                False,
-                LoginThrottle(values["username_digest"], 0, values["now"]),
+                credentials=None,
+                throttle=LoginThrottle(values["username_digest"], 0, values["now"]),
             )
 
         async def save_login_throttle(self, throttle):
-            events.append(("save_throttle", throttle.failures))
-
-        async def select_project(self, **values):
-            raise AssertionError("rejected login cannot select a project")
-
-        async def logout(self, *values):
-            raise AssertionError("rejected login cannot compensate")
+            events.append(("save_throttle", throttle.failed_attempts))
 
     class Tokens:
         def generate(self):
@@ -159,7 +150,7 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
         SessionTokenIssuer(),
     )
 
-    outcome = asyncio.run(handler.execute(LoginCommand(user_name=" Alice ", password="wrong")))
+    outcome = asyncio.run(handler.execute(LoginCommand(username=" Alice ", password="wrong")))
     assert isinstance(outcome, LoginRejected)
     assert events == [
         ("find", "alice"),
@@ -170,7 +161,8 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
 
 def test_password_change_checks_current_password_and_preserves_version_fence():
     hasher = Argon2idPasswordHasher()
-    account = AccountCredentials(uuid4(), "alice", hasher.hash("current-password-value"), 7, True)
+    user = User.register(uuid4(), Username("alice"), datetime.now(UTC))
+    account = UserCredentials(user, hasher.hash("current-password-value"))
 
     async def check() -> None:
         prepared = await verify_password_change(
@@ -182,7 +174,8 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
             ),
         )
         assert isinstance(prepared, PreparedPasswordChange)
-        assert prepared.expected_version == 7
+        assert prepared.expected_version == 1
+        assert prepared.user.security_version == 2
         assert hasher.verify("new-password-value", prepared.encoded_password)
         assert "new-password-value" not in repr(prepared)
         with pytest.raises(SessionAuthenticationRejected):

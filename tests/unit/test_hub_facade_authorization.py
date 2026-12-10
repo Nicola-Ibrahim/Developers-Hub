@@ -39,9 +39,11 @@ class _Container:
         self.action_open = False
         self.commits = 0
         self.in_transaction = False
+        self.context = {}
 
-    def __call__(self, *, scope):
+    def __call__(self, *, scope, context=None):
         assert scope is Scope.ACTION
+        self.context = context or {}
         return self
 
     async def __aenter__(self):
@@ -181,7 +183,8 @@ def test_authorized_query_dispatches_with_trusted_actor_inside_action():
     facade = HubFacade(container, identity, credentials, HUB_HANDLERS)
     result = asyncio.run(facade.query(GetProjectQuery(project_id=project_id)))
     assert result.is_ok and result.value == "project-view"
-    assert calls[0].actor_id == user_id
+    assert container.context[AuthenticatedPrincipal].user_id == user_id
+    assert not hasattr(calls[0], "actor_id")
     assert authorizer.requests[0].action == "projects.get"
     assert authorizer.requests[0].role == "admin"
     assert container.commits == 1
@@ -255,7 +258,7 @@ def test_provider_result_is_persisted_in_a_new_authorized_action():
 
         async def persist_external(self, command, provider_result):
             assert container.action_open and container.in_transaction
-            assert command.actor_id == user_id
+            assert container.context[AuthenticatedPrincipal].user_id == user_id
             assert provider_result == "validated-provider-repository"
             return "repository-view"
 

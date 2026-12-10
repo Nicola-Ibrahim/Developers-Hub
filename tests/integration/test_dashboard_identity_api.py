@@ -15,7 +15,7 @@ from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from hub.application.resource_management.catalog.query import ListCatalogQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 from shared.authorization.dispatch import authorization_action_for
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision
@@ -36,7 +36,7 @@ def login(client, name, project_id, password=PASSWORD):
     response = client.post(
         "/api/v1/auth/login",
         headers={"Origin": ORIGIN},
-        json={"user_name": name, "password": password},
+        json={"username": name, "password": password},
     )
     assert response.status_code == 200
     assert "httponly" in response.headers["set-cookie"].lower()
@@ -106,7 +106,7 @@ def test_session_controls_password_change_and_logout_all(postgres_engine):
             current.post(
                 "/api/v1/auth/login",
                 headers={"Origin": ORIGIN},
-                json={"user_name": name, "password": PASSWORD},
+                json={"username": name, "password": PASSWORD},
             ).status_code
             == 401
         )
@@ -218,5 +218,5 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
         asyncio.run(engine.dispose())
 
     with Session(postgres_engine) as session:
-        record = session.get(InternalUserRow, user_id)
+        record = session.get(UserRow, user_id)
         assert record is not None and record.display_name is None

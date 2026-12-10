@@ -30,14 +30,12 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
         async def connection(self, **_kwargs):
             raise AssertionError("Unauthorized connection read reached persistence")
 
-    project_id, user_id, resource_id = uuid4(), uuid4(), uuid4()
+    project_id, resource_id = uuid4(), uuid4()
 
     with pytest.raises(PlatformRequestError) as error:
         asyncio.run(
             GetDatabaseConnectionQueryHandler(Repository(), None).execute(
-                GetDatabaseConnectionQuery(
-                    actor_id=user_id, project_id=project_id, resource_id=resource_id
-                )
+                GetDatabaseConnectionQuery(project_id=project_id, resource_id=resource_id)
             )
         )
     assert error.value.code == "credentials_unavailable"
@@ -94,9 +92,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
 
     result = asyncio.run(
         GetDatabaseConnectionQueryHandler(Repository(), Cipher()).execute(
-            GetDatabaseConnectionQuery(
-                actor_id=user_id, project_id=project_id, resource_id=resource_id
-            )
+            GetDatabaseConnectionQuery(project_id=project_id, resource_id=resource_id)
         )
     )
     assert result.connection_string == ("postgresql://user%40name:pass%3Aword@[::1]:5432/db%2Fname")

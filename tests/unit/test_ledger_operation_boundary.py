@@ -1,4 +1,5 @@
 import asyncio
+from uuid import UUID
 
 from dishka import Scope
 
@@ -8,6 +9,7 @@ from hub.application.resource_management.list_resources.handler import ReadResou
 from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
+from identity.contracts import AuthenticatedPrincipal
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -24,7 +26,14 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
             async with container() as scope:
                 snapshots = []
                 for _ in range(2):
-                    async with scope(scope=Scope.ACTION) as action_scope:
+                    principal = AuthenticatedPrincipal(
+                        UUID("33333333-3333-4333-8333-333333333333"),
+                        UUID("44444444-4444-4444-8444-444444444444"),
+                    )
+                    async with scope(
+                        scope=Scope.ACTION,
+                        context={AuthenticatedPrincipal: principal},
+                    ) as action_scope:
                         request = await action_scope.get(RequestTemporaryDatabaseHandler)
                         read = await action_scope.get(ReadResourcesHandler)
                         unit = await action_scope.get(SqlAlchemyUnitOfWork)

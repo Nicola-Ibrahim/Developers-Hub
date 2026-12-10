@@ -46,7 +46,7 @@ from hub.infra.persistence.repositories.projects import (
 from hub.infra.persistence.repositories.resource import (
     SQLAlchemyResourceRepository,
 )
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 from shared.outbox.model import OutboxMessage
 
 pytestmark = pytest.mark.postgres
@@ -57,7 +57,7 @@ def seed_identity(engine, *, user_id=None, project_id=None, team_id=None, projec
     with Session(engine) as session, session.begin():
         session.add_all(
             [
-                InternalUserRow(id=user_id, name=f"user-{user_id}"),
+                UserRow(id=user_id, username=f"user-{user_id}"),
                 ProjectRow(id=project_id, name=project_name),
                 TeamRow(id=team_id, name=f"team-{team_id}"),
             ]

@@ -39,7 +39,7 @@ async def get_profile(
 
     return result.on_match(
         lambda profile: ProfileResponse(
-            user_id=profile.user_id, user_name=profile.user_name, display_name=profile.display_name
+            user_id=profile.user_id, username=profile.username, display_name=profile.display_name
         ),
         raise_application_error,
     )
@@ -66,7 +66,7 @@ async def patch_profile(
 
     view = result.on_match(
         lambda profile: ProfileResponse(
-            user_id=profile.user_id, user_name=profile.user_name, display_name=profile.display_name
+            user_id=profile.user_id, username=profile.username, display_name=profile.display_name
         ),
         raise_application_error,
     )

@@ -62,7 +62,7 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
         ),
         DatabaseSettings(database_url=postgres_engine.url.render_as_string(hide_password=False)),
     )
-    _, project_id, user_name = seed_user(postgres_engine)
+    _, project_id, username = seed_user(postgres_engine)
     _, foreign_project_id, foreign_name = seed_user(postgres_engine, role="developer")
     with Session(postgres_engine) as session, session.begin():
         session.add(
@@ -95,15 +95,14 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
             login = client.post(
                 "/api/v1/auth/login",
                 headers={"Origin": ORIGIN},
-                json={"user_name": user_name, "password": PASSWORD, "project_id": str(project_id)},
+                json={"username": username, "password": PASSWORD},
             )
             foreign_login = foreign_client.post(
                 "/api/v1/auth/login",
                 headers={"Origin": ORIGIN},
                 json={
-                    "user_name": foreign_name,
+                    "username": foreign_name,
                     "password": PASSWORD,
-                    "project_id": str(foreign_project_id),
                 },
             )
             assert login.status_code == foreign_login.status_code == 200

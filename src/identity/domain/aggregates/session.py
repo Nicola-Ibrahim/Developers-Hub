@@ -1,9 +1,10 @@
-"""Session entity without raw session or CSRF secrets."""
+"""Authenticated browser session lifecycle."""
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
 from identity.domain.value_objects.session_expiry import SessionExpiry
 
@@ -14,11 +15,11 @@ _ACTIVITY_TOUCH_INTERVAL = timedelta(minutes=5)
 class Session:
     id: UUID
     user_id: UUID
+    security_version: int
     created_at: datetime
     last_seen_at: datetime
     expiry: SessionExpiry
     revoked_at: datetime | None
-    credential_version: int
 
     def __post_init__(self) -> None:
         timestamps = (self.created_at, self.last_seen_at)
@@ -28,33 +29,50 @@ class Session:
             self.revoked_at.tzinfo is None or self.revoked_at.utcoffset() is None
         ):
             raise IdentityValidationError("Session revocation time must be timezone-aware")
-        if self.last_seen_at < self.created_at or self.credential_version < 1:
+        if (
+            self.last_seen_at < self.created_at
+            or isinstance(self.security_version, bool)
+            or not isinstance(self.security_version, int)
+            or self.security_version < 1
+        ):
             raise IdentityValidationError("Session state is invalid")
 
+    @classmethod
+    def start(cls, session_id: UUID, user: User, now: datetime) -> "Session":
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise IdentityValidationError("Session start time must be timezone-aware")
+        if not user.is_active:
+            raise IdentityValidationError("An inactive user cannot start a session")
+        return cls(
+            session_id,
+            user.id,
+            user.security_version,
+            now,
+            now,
+            SessionExpiry.from_login(now),
+            None,
+        )
+
+    def is_valid(self, *, user: User, now: datetime) -> bool:
+        return (
+            user.id == self.user_id
+            and user.is_active
+            and user.security_version == self.security_version
+            and self.revoked_at is None
+            and now < self.expiry.idle_at
+            and now < self.expiry.absolute_at
+        )
+
+    def refresh(self, at: datetime) -> "Session":
+        if at.tzinfo is None or at.utcoffset() is None:
+            raise IdentityValidationError("Session refresh time must be timezone-aware")
+        if at - self.last_seen_at < _ACTIVITY_TOUCH_INTERVAL:
+            return self
+        return replace(self, last_seen_at=at, expiry=self.expiry.renew_idle(at))
+
     def revoke(self, at: datetime) -> "Session":
-        """Return the revoked session, preserving the first revocation time."""
         if at.tzinfo is None or at.utcoffset() is None:
             raise IdentityValidationError("Session revocation time must be timezone-aware")
         if self.revoked_at is not None:
             return self
         return replace(self, revoked_at=at)
-
-    def touch(self, at: datetime) -> "Session":
-        if at.tzinfo is None or at.utcoffset() is None:
-            raise IdentityValidationError("Session touch time must be timezone-aware")
-        if at - self.last_seen_at < _ACTIVITY_TOUCH_INTERVAL:
-            return self
-        return replace(
-            self,
-            last_seen_at=at,
-            expiry=self.expiry.renew_idle(at),
-        )
-
-    def accepts(self, *, now: datetime, user_active: bool, credential_version: int) -> bool:
-        return (
-            user_active
-            and self.revoked_at is None
-            and self.credential_version == credential_version
-            and now < self.expiry.idle_at
-            and now < self.expiry.absolute_at
-        )

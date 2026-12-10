@@ -32,9 +32,9 @@ from api.identity.sessions.schemas import (
     SessionResponse,
 )
 from api.settings.config import BrowserCookiePolicy
-from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
+from identity.application.users.change_password.command import ChangePasswordCommand
 from identity.contracts import IdentityFacade
 
 router = APIRouter()

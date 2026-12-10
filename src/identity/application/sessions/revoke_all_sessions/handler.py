@@ -14,4 +14,4 @@ class RevokeAllSessionsHandler:
 
     async def execute(self, command: RevokeAllSessionsCommand) -> int:
         now = datetime.now(UTC)
-        return await self.sessions.logout_all(self.principal.user_id, now)
+        return await self.sessions.revoke_all(self.principal.user_id, now)

@@ -32,7 +32,6 @@ class ListDeploymentsHandler:
 
     async def prepare_external(self, query: ListDeploymentsQuery) -> RepositoryProviderAccess:
         assert query.project_id is not None
-        assert query.actor_id is not None
         return await connector_for(self.integrations, query.project_id, query.repository_id)
 
     async def execute_external(

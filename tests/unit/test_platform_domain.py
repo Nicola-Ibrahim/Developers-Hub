@@ -52,6 +52,13 @@ def test_project_membership_change_preserves_admin_and_disallows_self_demotion()
         )
 
 
+def test_project_policy_allows_user_deactivation_only_with_another_active_admin() -> None:
+    with pytest.raises(DomainError, match="retain at least one"):
+        ProjectMembershipPolicy(1).require_user_deactivation(removing_admin=True)
+    ProjectMembershipPolicy(2).require_user_deactivation(removing_admin=True)
+    ProjectMembershipPolicy(0).require_user_deactivation(removing_admin=False)
+
+
 def _resource(now: datetime) -> ResourceLifecycle:
     return ResourceLifecycle.request(
         resource_id=uuid4(),

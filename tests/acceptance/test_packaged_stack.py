@@ -249,8 +249,8 @@ from hub.application.interfaces.facade import HubFacade
 from hub.application.projects.bootstrap_project_admin.command import (
     BootstrapProjectAdminCommand,
 )
-from identity.application.accounts.create_user.command import CreateUserCommand
-from identity.application.accounts.create_user.handler import CreateUserHandler
+from identity.application.users.create_user.command import CreateUserCommand
+from identity.application.users.create_user.handler import CreateUserHandler
 from hub.application.projects.create_project.command import (
     CreateProjectCommand,
 )
@@ -273,9 +273,10 @@ async def seed():
             password = (
                 Path("/tmp/acceptance_password").read_text().strip()
             )
-            user_id = await create_user.execute(
-                CreateUserCommand(user_name="demo", password=password)
+            created_user = await create_user.execute(
+                CreateUserCommand(username="demo", password=password)
             )
+            user_id = created_user.user_id
             bootstrap = await module.execute(
                 BootstrapProjectAdminCommand(
                     user_id=user_id, project_id=project.project_id, now=datetime.now(UTC)
@@ -411,9 +412,8 @@ asyncio.run(probe())
                 response = client.post(
                     "/api/v1/auth/login",
                     json={
-                        "user_name": "demo",
+                        "username": "demo",
                         "password": login_password,
-                        "project_id": project_id,
                     },
                     headers=headers,
                 )

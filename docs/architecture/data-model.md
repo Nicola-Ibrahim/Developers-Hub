@@ -15,10 +15,14 @@ erDiagram
     users ||--o{ memberships : has
     projects ||--o{ memberships : contains
     teams o|--o{ projects : owns
-    users ||--o{ browser_sessions : opens
-    projects o|--o{ browser_sessions : selected_by
+    users ||--o{ sessions : opens
     users {
         uuid id PK
+        string username UK
+        string display_name
+        boolean is_active
+        int security_version
+        datetime created_at
     }
     projects {
         uuid id PK
@@ -31,9 +35,21 @@ erDiagram
         uuid project_id PK, FK
         string role
     }
-    browser_sessions {
+    sessions {
         uuid id PK
         uuid user_id FK
+        int security_version
+        datetime created_at
+        datetime last_seen_at
+        datetime idle_expires_at
+        datetime absolute_expires_at
+        datetime revoked_at
+    }
+    login_throttles {
+        string username_digest PK
+        int failed_attempts
+        datetime window_started_at
+        datetime locked_until
     }
 ```
 
@@ -108,7 +124,7 @@ erDiagram
     }
 ```
 
-Quota budgets, resource secrets, idempotency records, and worker recovery state are omitted for clarity. Persistent audit and activity history, and personal API tokens, are not part of the current schema.
+Quota budgets, resource secrets, idempotency records, and worker recovery state are omitted for clarity. Password hashes and CSRF digests are intentionally omitted from the diagram. Persistent audit and activity history, and personal API tokens, are not part of the current schema.
 
 ## Outbox reference
 

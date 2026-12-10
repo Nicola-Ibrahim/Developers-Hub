@@ -12,5 +12,5 @@ class SessionTokenIssuer(ABC):
 
 class SessionTokenVerifier(ABC):
     @abstractmethod
-    def principal(self, token: str) -> tuple[UUID, UUID] | None:
+    def principal(self, token: str) -> tuple[UUID, UUID | None] | None:
         """Return signed user/session identifiers after verifying the token."""

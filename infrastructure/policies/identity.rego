@@ -8,7 +8,8 @@ allow if {
 	input.resource.kind == "system"
 	input.action in {
 		"identity.users.create",
-		"identity.users.status.change",
+		"identity.users.activate",
+		"identity.users.deactivate",
 		"identity.password_setup.start",
 	}
 }

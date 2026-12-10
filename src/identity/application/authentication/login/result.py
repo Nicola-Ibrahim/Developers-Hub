@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from identity.domain.records import SessionPrincipal
+from identity.contracts import AuthenticatedPrincipal
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,5 +13,5 @@ class LoginRejected:
 class LoginResult:
     session_token: str = field(repr=False)
     csrf_token: str = field(repr=False)
-    principal: SessionPrincipal
+    principal: AuthenticatedPrincipal
     absolute_expires_at: datetime

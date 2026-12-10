@@ -6,6 +6,8 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.domain.errors import DomainError
+from hub.domain.projects.membership_policy import ProjectMembershipPolicy
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
 from hub.infra.persistence.models.project_access import (
@@ -13,7 +15,7 @@ from hub.infra.persistence.models.project_access import (
     ProjectRow,
 )
 from identity.domain.interfaces.project_access import IdentityProjectAccess
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 
 
 async def _project_ids_for_member(session: AsyncSession, user_id: UUID) -> tuple[UUID, ...]:
@@ -75,33 +77,34 @@ class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
         count = await self._session.scalar(
             select(func.count())
             .select_from(ProjectMembershipRow)
-            .join(InternalUserRow, InternalUserRow.id == ProjectMembershipRow.user_id)
+            .join(UserRow, UserRow.id == ProjectMembershipRow.user_id)
             .where(
                 ProjectMembershipRow.project_id == project_id,
                 ProjectMembershipRow.role == "admin",
-                InternalUserRow.active.is_(True),
+                UserRow.is_active.is_(True),
             )
         )
         return int(count or 0)
 
-    async def lock_account_projects(self, user_id: UUID) -> tuple[UUID, ...]:
+    async def allow_user_deactivation(self, user_id: UUID) -> bool:
         project_ids = await _project_ids_for_member(self._session, user_id)
         for project_id in project_ids:
             await self._session.scalar(
                 select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
             )
-        return project_ids
-
-    async def account_deactivation_facts(self, user_id: UUID) -> tuple[tuple[UUID, str, int], ...]:
-        project_ids = await _project_ids_for_member(self._session, user_id)
-        facts: list[tuple[UUID, str, int]] = []
+        current_project_ids = await _project_ids_for_member(self._session, user_id)
+        if project_ids != current_project_ids:
+            return False
         for project_id in project_ids:
             role = await self.project_membership_role(user_id, project_id)
-            if role is not None:
-                facts.append((project_id, role, await self.active_admin_count(project_id)))
-        return tuple(facts)
+            policy = ProjectMembershipPolicy(await self.active_admin_count(project_id))
+            try:
+                policy.require_user_deactivation(removing_admin=role == "admin")
+            except DomainError:
+                return False
+        return True
 
-    async def demote_admin_memberships(self, user_id: UUID) -> None:
+    async def demote_user_admin_memberships(self, user_id: UUID) -> None:
         await self._session.execute(
             update(ProjectMembershipRow)
             .where(ProjectMembershipRow.user_id == user_id, ProjectMembershipRow.role == "admin")
@@ -124,9 +127,9 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         if not await self.lock_project_membership_admin_scope(project_id):
             return False, None, 0
         target = await self._session.scalar(
-            select(InternalUserRow).where(InternalUserRow.id == user_id).with_for_update(read=True)
+            select(UserRow).where(UserRow.id == user_id).with_for_update(read=True)
         )
-        if target is None or not target.active:
+        if target is None or not target.is_active:
             return False, None, 0
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
@@ -170,14 +173,14 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         rows = (
             await self._session.execute(
                 select(
-                    InternalUserRow.id,
-                    InternalUserRow.name,
+                    UserRow.id,
+                    UserRow.username,
                     ProjectMembershipRow.role,
-                    InternalUserRow.active,
+                    UserRow.is_active,
                 )
-                .join(InternalUserRow, InternalUserRow.id == ProjectMembershipRow.user_id)
+                .join(UserRow, UserRow.id == ProjectMembershipRow.user_id)
                 .where(ProjectMembershipRow.project_id == project_id)
-                .order_by(InternalUserRow.name)
+                .order_by(UserRow.username)
             )
         ).all()
         return tuple((user_id, name, role, active) for user_id, name, role, active in rows)

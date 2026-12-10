@@ -1,6 +1,7 @@
 """The platform contract has one explicit and resolvable binding per message."""
 
 import asyncio
+from uuid import UUID
 
 from dishka import Scope
 from handler_registries import HUB_HANDLERS
@@ -22,6 +23,7 @@ from hub.application.resource_management.renew_lease.handler import (
 from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
+from identity.contracts import AuthenticatedPrincipal
 from shared.db.settings import DatabaseSettings
 
 
@@ -41,7 +43,18 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
     async def verify() -> None:
         container = make_api_container(backend_settings, database_settings)
         try:
-            async with container() as request_scope, request_scope(scope=Scope.ACTION) as scope:
+            async with (
+                container() as request_scope,
+                request_scope(
+                    scope=Scope.ACTION,
+                    context={
+                        AuthenticatedPrincipal: AuthenticatedPrincipal(
+                            UUID("33333333-3333-4333-8333-333333333333"),
+                            UUID("44444444-4444-4444-8444-444444444444"),
+                        )
+                    },
+                ) as scope,
+            ):
                 repository = await scope.get(ResourceRepository)
                 for handler in (
                     RequestTemporaryDatabaseHandler,

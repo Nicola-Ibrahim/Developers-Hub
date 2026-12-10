@@ -4,6 +4,14 @@ test_trusted_system_operations_allowed if {
 	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.users.create", "resource": {"kind": "system"}}
 }
 
+test_system_user_activation_allowed if {
+	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.users.activate", "resource": {"kind": "system"}}
+}
+
+test_system_user_deactivation_allowed if {
+	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.users.deactivate", "resource": {"kind": "system"}}
+}
+
 test_unlisted_system_operation_denied if {
 	not allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.profile.get", "resource": {"kind": "system"}}
 }

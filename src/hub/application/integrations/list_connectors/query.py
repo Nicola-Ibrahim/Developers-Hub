@@ -12,5 +12,4 @@ class ListConnectorsQuery(BaseModel, Query[tuple[ConnectorDetails, ...]]):
     authorization_action: ClassVar[str] = "integrations.provider.list"
     authorization_resource: ClassVar[str] = "repository"
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None

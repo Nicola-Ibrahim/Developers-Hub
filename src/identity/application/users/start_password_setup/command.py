@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from identity.application.shared.results import PasswordSetupStarted
+from identity.application.users.start_password_setup.result import PasswordSetupStarted
 from shared.mediator import Command
 
 

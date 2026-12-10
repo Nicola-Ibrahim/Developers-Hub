@@ -46,7 +46,7 @@ flowchart TB
             HM["HubFacade"] -->|"IdentityFacade contract"| IM["IdentityFacade"]
             Credentials -.-> HM
             subgraph A0["ACTION — Browser session validation"]
-                IClaims["Verify signed session claims"] --> IAuth["Revalidate account, session, credential version and CSRF"]
+                IClaims["Verify signed session claims"] --> IAuth["Revalidate account, session, security version and CSRF"]
                 IAuth --> IOpa["OPA decision"] --> IMed["Mediator"] --> IH["Identity handler"] --> IS["Identity repository / AsyncSession"]
                 IU["UnitOfWork"] --> IS
             end

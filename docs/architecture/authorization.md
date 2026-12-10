@@ -2,7 +2,7 @@
 
 [Architecture index](../README.md)
 
-HTTP accepts browser session cookies only. Identity validates the JWT signature and expiry, then validates the server-side session, account status, credential version, expiration, and CSRF token when a request changes state. The browser cookie is HttpOnly, Secure in production, and SameSite Lax. Personal API tokens and bearer-token API authentication are removed.
+HTTP accepts browser session cookies only. Identity validates the JWT signature and expiry, then validates the server-side session, account status, security version, expiration, and CSRF token when a request changes state. The browser cookie is HttpOnly, Secure in production, and SameSite Lax. Personal API tokens and bearer-token API authentication are removed.
 
 ## Request authorization flow
 

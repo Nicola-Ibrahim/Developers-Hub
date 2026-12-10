@@ -1,44 +1,40 @@
-"""SQLAlchemy repository for browser session state."""
+"""SQLAlchemy persistence for authenticated browser sessions."""
 
 from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.domain.aggregates.session import Session
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import (
-    AccountSessionDetails,
+from identity.domain.interfaces.session_repository import (
     SessionAuthenticationState,
+    SessionRepository,
 )
+from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.infra.persistence.models.session import SessionRow
 
 
 class SQLAlchemySessionRepository(SessionRepository):
-    """Persist session aggregate operations using one caller-owned SQL session."""
+    """Persist session aggregates in the ACTION's shared database session."""
 
-    def __init__(
-        self,
-        session: AsyncSession,
-        users: UserRepository,
-    ) -> None:
+    def __init__(self, session: AsyncSession, users: UserRepository) -> None:
         self._session = session
         self._users = users
         self._locked_rows: dict[UUID, SessionRow] = {}
 
     @staticmethod
-    def _domain_session(row: SessionRow) -> Session:
+    def _to_session(row: SessionRow) -> Session:
         return Session(
             row.id,
             row.user_id,
+            row.security_version,
             row.created_at,
             row.last_seen_at,
             SessionExpiry(row.idle_expires_at, row.absolute_expires_at),
             row.revoked_at,
-            row.credential_version,
         )
 
     async def session_authority(self, session_id: UUID) -> tuple[UUID | None, bool]:
@@ -47,32 +43,68 @@ class SQLAlchemySessionRepository(SessionRepository):
         )
         return owner_id, owner_id is not None
 
-    async def create_login_session(
-        self,
-        *,
-        session_id: UUID,
-        user_id: UUID,
-        credential_version: int,
-        expiry: SessionExpiry,
-        token_digest: str,
-        csrf_digest: str,
-        now: datetime,
-    ) -> Session:
+    async def session_id_for_token(self, token_digest: str, user_id: UUID) -> UUID | None:
+        return cast(
+            UUID | None,
+            await self._session.scalar(
+                select(SessionRow.id).where(
+                    SessionRow.token_digest == token_digest,
+                    SessionRow.user_id == user_id,
+                )
+            ),
+        )
+
+    async def add(self, session: Session, *, token_digest: str, csrf_digest: str) -> None:
         row = SessionRow(
-            id=session_id,
-            user_id=user_id,
+            id=session.id,
+            user_id=session.user_id,
             token_digest=token_digest,
             csrf_digest=csrf_digest,
-            credential_version=credential_version,
-            created_at=now,
-            last_seen_at=now,
-            idle_expires_at=expiry.idle_at,
-            absolute_expires_at=expiry.absolute_at,
+            security_version=session.security_version,
+            created_at=session.created_at,
+            last_seen_at=session.last_seen_at,
+            idle_expires_at=session.expiry.idle_at,
+            absolute_expires_at=session.expiry.absolute_at,
+            revoked_at=session.revoked_at,
         )
         self._session.add(row)
         await self._session.flush()
         self._locked_rows[row.id] = row
-        return self._domain_session(row)
+
+    async def get_for_update(self, user_id: UUID, session_id: UUID) -> Session | None:
+        row = await self._session.scalar(
+            select(SessionRow)
+            .where(SessionRow.user_id == user_id, SessionRow.id == session_id)
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        self._locked_rows[row.id] = row
+        return self._to_session(row)
+
+    async def save(self, session: Session) -> None:
+        row = self._locked_rows.get(session.id)
+        if session.revoked_at is not None:
+            if row is None or row.user_id != session.user_id:
+                raise ValueError("Session must be loaded for update before it can be revoked")
+            if row.revoked_at is None:
+                row.revoked_at = session.revoked_at
+            return
+
+        # A concurrent revocation must remain authoritative even when this Session
+        # was reconstructed before the revocation committed.
+        await self._session.execute(
+            update(SessionRow)
+            .where(
+                SessionRow.id == session.id,
+                SessionRow.user_id == session.user_id,
+                SessionRow.revoked_at.is_(None),
+            )
+            .values(
+                last_seen_at=session.last_seen_at,
+                idle_expires_at=session.expiry.idle_at,
+            )
+        )
 
     async def load_authentication_state(
         self,
@@ -83,65 +115,54 @@ class SQLAlchemySessionRepository(SessionRepository):
     ) -> SessionAuthenticationState | None:
         snapshot = await self._session.scalar(
             select(SessionRow).where(
-                SessionRow.token_digest == token_digest, SessionRow.id == session_id
+                SessionRow.token_digest == token_digest,
+                SessionRow.id == session_id,
             )
         )
         if snapshot is None:
             return None
+        user = await self._users.get_for_session(
+            snapshot.user_id,
+            lock_for_update=True,
+            shared_lock=not lock_for_mutation,
+        )
         if lock_for_mutation:
-            user = await self._users.load_session_account(snapshot.user_id, lock_for_update=True)
             row = await self._session.scalar(
                 select(SessionRow)
                 .where(SessionRow.id == snapshot.id, SessionRow.token_digest == token_digest)
                 .execution_options(populate_existing=True)
                 .with_for_update()
             )
-            if row is not None:
-                self._locked_rows[row.id] = row
         else:
             row = snapshot
-            user = await self._users.load_session_account(snapshot.user_id, shared_lock=True)
         if row is None or row.user_id != snapshot.user_id or user is None:
             return None
         self._locked_rows[row.id] = row
         return SessionAuthenticationState(
-            session=self._domain_session(row),
-            account=AccountSessionDetails(
-                user.user_id,
-                user.user_name,
-                user.active,
-                user.credential_version,
-            ),
+            session=self._to_session(row),
+            user=user,
             csrf_digest=row.csrf_digest,
         )
 
-    async def rotate_csrf(self, session_id: UUID, csrf_digest: str) -> None:
+    async def update_csrf_digest(self, session_id: UUID, csrf_digest: str) -> None:
         row = self._locked_rows.get(session_id)
         if row is None:
             row = await self._session.scalar(
                 select(SessionRow).where(SessionRow.id == session_id).with_for_update()
             )
             if row is not None:
-                self._locked_rows[row.id] = row
+                self._locked_rows[session_id] = row
         if row is None:
-            raise ValueError("Session must be loaded by this repository before it can be updated.")
+            raise ValueError("Session must be loaded before its CSRF digest can be updated")
         row.csrf_digest = csrf_digest
 
-    async def logout_all(self, user_id: UUID, now: datetime) -> int:
+    async def revoke_all(self, user_id: UUID, now: datetime) -> int:
         result = await self._session.execute(
             update(SessionRow)
             .where(SessionRow.user_id == user_id, SessionRow.revoked_at.is_(None))
             .values(revoked_at=now)
         )
-        count = int(getattr(result, "rowcount", 0) or 0)
-        return count
-
-    async def revoke_user_sessions(self, user_id: UUID, now: datetime) -> None:
-        await self._session.execute(
-            update(SessionRow)
-            .where(SessionRow.user_id == user_id, SessionRow.revoked_at.is_(None))
-            .values(revoked_at=now)
-        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     async def list_sessions(
         self,
@@ -172,26 +193,4 @@ class SQLAlchemySessionRepository(SessionRepository):
                 query.order_by(SessionRow.created_at.desc(), SessionRow.id.desc()).limit(limit)
             )
         ).all()
-        return tuple(self._domain_session(row) for row in rows)
-
-    async def load_for_revocation(self, user_id: UUID, session_id: UUID) -> Session | None:
-        locked = self._locked_rows.get(session_id)
-        if locked is not None:
-            return self._domain_session(locked) if locked.user_id == user_id else None
-        row = await self._session.scalar(
-            select(SessionRow)
-            .where(SessionRow.user_id == user_id, SessionRow.id == session_id)
-            .with_for_update()
-        )
-        if row is None:
-            return None
-        self._locked_rows[row.id] = row
-        return self._domain_session(row)
-
-    async def save(self, session: Session) -> None:
-        row = self._locked_rows.get(session.id)
-        if row is None or row.user_id != session.user_id:
-            raise ValueError("Session must be loaded by this repository before it can be saved.")
-        row.revoked_at = session.revoked_at
-        row.last_seen_at = session.last_seen_at
-        row.idle_expires_at = session.expiry.idle_at
+        return tuple(self._to_session(row) for row in rows)

@@ -20,7 +20,6 @@ class DeleteTemporaryDatabaseHandler:
 
     async def execute(self, command: DeleteDatabaseCommand) -> AcceptedDatabaseRequest:
         assert command.project_id is not None
-        assert command.actor_id is not None
         lifecycle = await self.repository.load_lifecycle_for_update(
             project_id=command.project_id, resource_id=command.resource_id
         )

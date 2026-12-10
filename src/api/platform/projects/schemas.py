@@ -33,6 +33,6 @@ class MembershipBody(BaseModel):
 
 class ProjectMemberView(Contract):
     user_id: UUID
-    user_name: str
+    username: str
     role: str
-    active: bool
+    is_active: bool

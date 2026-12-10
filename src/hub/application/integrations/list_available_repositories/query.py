@@ -12,6 +12,5 @@ class ListAvailableRepositoriesQuery(BaseModel, Query[tuple[AvailableRepository,
     authorization_action: ClassVar[str] = "integrations.repositories.available.list"
     authorization_resource: ClassVar[str] = "repository"
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None
     connector_id: UUID

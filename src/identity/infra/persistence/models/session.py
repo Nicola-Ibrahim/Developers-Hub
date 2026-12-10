@@ -10,17 +10,17 @@ from shared.infra.persistence.base import Base, utc_now
 
 
 class SessionRow(Base):
-    __tablename__ = "browser_sessions"
+    __tablename__ = "sessions"
     __table_args__ = (
-        CheckConstraint("credential_version >= 1", name="version"),
-        Index("ix_browser_sessions_user_active", "user_id", "revoked_at"),
+        CheckConstraint("security_version >= 1", name="security_version_positive"),
+        Index("ix_sessions_user_active", "user_id", "revoked_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     csrf_digest: Mapped[str] = mapped_column(String(64))
-    credential_version: Mapped[int] = mapped_column(Integer)
+    security_version: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     idle_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -29,10 +29,10 @@ class SessionRow(Base):
 
 
 class LoginThrottleRow(Base):
-    __tablename__ = "browser_login_throttles"
-    __table_args__ = (CheckConstraint("failures >= 0", name="failures"),)
+    __tablename__ = "login_throttles"
+    __table_args__ = (CheckConstraint("failed_attempts >= 0", name="failed_attempts"),)
 
     username_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
-    failures: Mapped[int] = mapped_column(Integer, default=0)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

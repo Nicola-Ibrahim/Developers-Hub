@@ -17,17 +17,15 @@ from hub.application.projects.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
 )
 from hub.domain.errors import InvalidProjectRole
-from identity.application.accounts.create_user.command import CreateUserCommand
-from identity.application.accounts.create_user.handler import CreateUserHandler
 from identity.application.authentication import session_validation
+from identity.application.users.create_user.command import CreateUserCommand
+from identity.application.users.create_user.handler import CreateUserHandler
+from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.session import Session
-from identity.domain.records import (
-    AccountSessionDetails,
-    SessionAuthenticationState,
-    SessionPrincipal,
-)
+from identity.domain.aggregates.user import User
+from identity.domain.interfaces.session_repository import SessionAuthenticationState
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.session_expiry import SessionExpiry
+from identity.domain.value_objects.username import Username
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -42,14 +40,14 @@ class Passwords:
 
 def test_create_internal_user_handler_builds_normalized_domain_name() -> None:
     class Repository:
-        async def create_user(self, user, password_hash, now):
-            self.values = (user.user_name.value, password_hash, now)
+        async def add(self, user, password_hash):
+            self.values = (user.username.value, password_hash, user.created_at)
             return uuid4()
 
     repository = Repository()
     asyncio.run(
         CreateUserHandler(repository, Passwords()).execute(
-            CreateUserCommand(user_name=" Developer ", password="long-enough-password")
+            CreateUserCommand(username=" Developer ", password="long-enough-password")
         )
     )
 
@@ -64,9 +62,10 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
     actor_id, project_id = uuid4(), uuid4()
     with pytest.raises(InvalidProjectRole, match="role"):
         asyncio.run(
-            ManageProjectMembershipHandler(Repository()).execute(
+            ManageProjectMembershipHandler(
+                Repository(), AuthenticatedPrincipal(actor_id, uuid4())
+            ).execute(
                 ManageProjectMembershipCommand(
-                    actor_id=actor_id,
                     project_id=project_id,
                     user_id=uuid4(),
                     role="owner",
@@ -77,7 +76,7 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
 
 
 def test_project_member_query_is_read_only_and_project_scoped() -> None:
-    actor_id, project_id = uuid4(), uuid4()
+    project_id = uuid4()
 
     class ReadRepository:
         async def list_project_members(self, *, project_id):
@@ -88,7 +87,6 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
     result = asyncio.run(
         ListProjectMembersHandler(repository).execute(
             ListProjectMembersQuery(
-                actor_id=actor_id,
                 project_id=project_id,
             )
         )
@@ -100,10 +98,9 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
 
 def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
+    user = User.register(user_id, Username("dev"), NOW)
     state = SessionAuthenticationState(
-        Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
-        AccountSessionDetails(user_id, "dev", True, 1),
-        "stored-csrf-digest",
+        Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
     class Repository:
@@ -133,7 +130,7 @@ def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) 
         )
     )
 
-    assert result == SessionPrincipal(user_id, "dev", session_id)
+    assert result == AuthenticatedPrincipal(user_id, session_id)
     assert repository.values == {
         "token_digest": "digest:private-session",
         "session_id": session_id,
@@ -161,10 +158,9 @@ def test_mutating_session_validation_requires_csrf_before_database_access(monkey
 
 def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
+    user = User.register(user_id, Username("dev"), NOW)
     state = SessionAuthenticationState(
-        Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
-        AccountSessionDetails(user_id, "dev", True, 1),
-        "stored-csrf-digest",
+        Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
     class Repository:
@@ -193,10 +189,9 @@ def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None
 
 def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
+    user = User.register(user_id, Username("dev"), NOW)
     state = SessionAuthenticationState(
-        Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
-        AccountSessionDetails(user_id, "dev", True, 1),
-        "stored-csrf-digest",
+        Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
     class Repository:

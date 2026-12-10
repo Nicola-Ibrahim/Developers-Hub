@@ -1,6 +1,7 @@
 """Profile use cases receive identity only from trusted ACTION context."""
 
 import asyncio
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -10,8 +11,10 @@ from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.application.profile.update_profile.handler import UpdateProfileHandler
 from identity.contracts import AuthenticatedPrincipal
+from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import AccountProfile
+from identity.domain.interfaces.user_repository import UserProfile
+from identity.domain.value_objects.username import Username
 
 
 def test_profile_read_and_update_use_injected_principal():
@@ -21,13 +24,16 @@ def test_profile_read_and_update_use_injected_principal():
     class Users:
         owner_ids = []
 
-        async def load_profile(self, requested_user_id):
+        async def get_profile(self, requested_user_id):
             self.owner_ids.append(requested_user_id)
-            return AccountProfile(requested_user_id, "immutable-name", None)
+            return UserProfile(requested_user_id, "immutable-name", None)
 
-        async def update_profile(self, *, user_id, display_name):
-            self.owner_ids.append(user_id)
-            return AccountProfile(user_id, "immutable-name", display_name)
+        async def get_for_update(self, requested_user_id):
+            self.owner_ids.append(requested_user_id)
+            return User.register(requested_user_id, Username("immutable-name"), datetime.now(UTC))
+
+        async def save(self, user):
+            self.saved = user
 
     users = Users()
     profile = asyncio.run(GetProfileHandler(users, principal).execute(GetProfileQuery()))
@@ -46,9 +52,13 @@ def test_profile_read_and_update_use_injected_principal():
 
 @pytest.mark.parametrize("display_name", ["", "   ", "x" * 101])
 def test_profile_validation_rejects_invalid_display_name_before_persistence(display_name):
+    class Users:
+        async def get_for_update(self, user_id):
+            return User.register(user_id, Username("alice"), datetime.now(UTC))
+
     with pytest.raises(IdentityValidationError):
         asyncio.run(
-            UpdateProfileHandler(object(), AuthenticatedPrincipal(uuid4(), uuid4())).execute(
+            UpdateProfileHandler(Users(), AuthenticatedPrincipal(uuid4(), uuid4())).execute(
                 UpdateProfileCommand(display_name=display_name)
             )
         )

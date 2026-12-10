@@ -12,7 +12,6 @@ class ListResourcesQuery(BaseModel, Query[tuple[ResourceDetails, ...]]):
     authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID
     after: UUID | None
     limit: int = Field(ge=1, le=100)

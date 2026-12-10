@@ -39,13 +39,11 @@ def _lifecycle(now: datetime) -> ResourceLifecycle:
 def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     lifecycle = _lifecycle(now)
-    user_id = uuid4()
     repository = AsyncMock()
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now + timedelta(minutes=5)
     repository.save_renewal.return_value = "saved-snapshot"
     command = RenewDatabaseCommand(
-        actor_id=user_id,
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
         expected_revision=1,
@@ -72,7 +70,6 @@ def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now
     command = RenewDatabaseCommand(
-        actor_id=uuid4(),
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
         expected_revision=ResourceRevision(2).value,
@@ -88,7 +85,7 @@ def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
 def test_delete_handler_applies_domain_transition_before_durable_persistence() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     lifecycle = _lifecycle(now)
-    actor_id, operation_id = uuid4(), uuid4()
+    operation_id = uuid4()
     repository = AsyncMock()
     repository.load_lifecycle_for_update.return_value = lifecycle
     repository.current_time.return_value = now
@@ -97,7 +94,6 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
         lifecycle.resource.id, operation_id
     )
     command = DeleteDatabaseCommand(
-        actor_id=actor_id,
         project_id=lifecycle.resource.project_id,
         resource_id=lifecycle.resource.id,
     )

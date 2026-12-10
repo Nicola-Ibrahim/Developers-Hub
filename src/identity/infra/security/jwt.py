@@ -38,7 +38,7 @@ class JwtSessionTokens(SessionTokenIssuer, SessionTokenVerifier):
             algorithm=_ALGORITHM,
         )
 
-    def principal(self, token: str) -> tuple[UUID, UUID] | None:
+    def principal(self, token: str) -> tuple[UUID, UUID | None] | None:
         try:
             claims = jwt.decode(
                 token,
@@ -48,7 +48,13 @@ class JwtSessionTokens(SessionTokenIssuer, SessionTokenVerifier):
                 audience=_AUDIENCE,
                 options={"require": ["iss", "aud", "sub", "jti", "iat", "exp"]},
             )
-            return UUID(claims["sub"]), UUID(claims["jti"])
+            user_id = UUID(claims["sub"])
+            try:
+                session_id = UUID(claims["jti"])
+            except (TypeError, ValueError):
+                # Legacy, correctly signed sessions used a random opaque jti.
+                return user_id, None
+            return user_id, session_id
         except InvalidTokenError:
             return None
         except (KeyError, TypeError, ValueError):

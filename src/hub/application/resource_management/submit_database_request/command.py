@@ -28,7 +28,6 @@ class RequestTemporaryDatabaseCommand(BaseModel, Command[AcceptedDatabaseRequest
     authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None
     request: DatabaseRequest
     idempotency_key: str

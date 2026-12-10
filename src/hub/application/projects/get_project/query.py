@@ -12,5 +12,4 @@ class GetProjectQuery(BaseModel, Query[ProjectDetails]):
     authorization_resource: ClassVar[str] = "project"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID

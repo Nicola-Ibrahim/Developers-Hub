@@ -12,12 +12,12 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from identity.application import __name__ as identity_application_package
-from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.profile.get_profile.handler import GetProfileHandler
 from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
+from identity.application.users.create_user.command import CreateUserCommand
 from identity.contracts import AuthenticatedPrincipal
 from identity.infra.facade import IdentityFacade
 from shared.authorization.credentials import RequestCredentials
@@ -62,7 +62,7 @@ def test_internal_command_cannot_enter_ordinary_identity_execution() -> None:
 
     facade = IdentityFacade(Container(), RequestCredentials(), IDENTITY_HANDLERS)
     result = asyncio.run(
-        facade.execute(CreateUserCommand(user_name="alice", password="safe-password"))
+        facade.execute(CreateUserCommand(username="alice", password="safe-password"))
     )
     assert result.is_fail
     assert isinstance(result.failure.error, AuthorizationDenied)

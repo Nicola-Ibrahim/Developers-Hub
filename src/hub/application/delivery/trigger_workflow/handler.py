@@ -24,7 +24,6 @@ class TriggerWorkflowHandler:
 
     async def prepare_external(self, command: TriggerWorkflowCommand) -> RepositoryProviderAccess:
         assert command.project_id is not None
-        assert command.actor_id is not None
         if any(len(key) > 100 or len(value) > 1000 for key, value in command.inputs.items()):
             from hub.application.shared.errors import PlatformRequestError
 

@@ -36,8 +36,8 @@ async def list_project_members(
     result = await module.query(query)
     members = result.on_match(lambda value: value, raise_application_error)
     return [
-        ProjectMemberView(user_id=user_id, user_name=name, role=role, active=active)
-        for user_id, name, role, active in members
+        ProjectMemberView(user_id=user_id, username=username, role=role, is_active=is_active)
+        for user_id, username, role, is_active in members
     ]
 
 

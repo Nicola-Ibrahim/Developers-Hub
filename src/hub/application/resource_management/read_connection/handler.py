@@ -22,7 +22,6 @@ class GetDatabaseConnectionQueryHandler:
 
     async def execute(self, query: GetDatabaseConnectionQuery) -> DatabaseConnection:
         assert query.project_id is not None
-        assert query.actor_id is not None
         if self.cipher is None:
             raise PlatformRequestError(
                 "credentials_unavailable", "Resource access is unavailable", 503

@@ -18,8 +18,9 @@ from identity.domain.value_objects.session_expiry import SessionExpiry
 def test_session_revocation_is_idempotent_and_keeps_first_timestamp() -> None:
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
     revoked_at = created_at + timedelta(minutes=1)
+    user_id = uuid4()
     session = Session(
-        uuid4(), uuid4(), created_at, created_at, SessionExpiry.from_login(created_at), None, 1
+        uuid4(), user_id, 1, created_at, created_at, SessionExpiry.from_login(created_at), None
     )
     revoked = session.revoke(revoked_at)
     assert revoked.revoked_at == revoked_at
@@ -36,10 +37,10 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
     now = datetime(2026, 1, 1, tzinfo=UTC)
     user_id, session_id = uuid4(), uuid4()
     principal = AuthenticatedPrincipal(user_id, session_id)
-    session = Session(session_id, user_id, now, now, SessionExpiry.from_login(now), None, 1)
+    session = Session(session_id, user_id, 1, now, now, SessionExpiry.from_login(now), None)
 
     class Repository:
-        async def load_for_revocation(self, owner_id, target_id):
+        async def get_for_update(self, owner_id, target_id):
             assert owner_id == user_id
             self.target_id = target_id
             return session
@@ -47,7 +48,7 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
         async def save(self, updated):
             self.updated = updated
 
-        async def logout_all(self, owner_id, at):
+        async def revoke_all(self, owner_id, at):
             assert owner_id == user_id
             assert at == now
             return 3

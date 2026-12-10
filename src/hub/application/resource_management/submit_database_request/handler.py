@@ -21,6 +21,7 @@ from hub.domain.resource_management.operation import ResourceOperation
 from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
+from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import command_handler
 
 
@@ -32,21 +33,23 @@ class RequestTemporaryDatabaseHandler:
         catalog: ApprovedPostgresCatalog,
         fingerprint: RequestFingerprint,
         installation_id: UUID | None,
+        principal: AuthenticatedPrincipal,
     ) -> None:
         self.repository = repository
         self.catalog = catalog
         self.fingerprint = fingerprint
         self.installation_id = installation_id
+        self.principal = principal
 
     async def execute(self, command: RequestTemporaryDatabaseCommand) -> AcceptedDatabaseRequest:
         assert command.project_id is not None
-        assert command.actor_id is not None
+        actor_id = self.principal.user_id
         idempotency_key = IdempotencyKey(command.idempotency_key)
         request = command.request
         request_hash = self.fingerprint.for_value(request)
         replay = await self.repository.replay_request(
             project_id=command.project_id,
-            actor_id=command.actor_id,
+            actor_id=actor_id,
             key=idempotency_key,
             request_hash=request_hash,
         )
@@ -61,7 +64,7 @@ class RequestTemporaryDatabaseHandler:
             resource_id=uuid4(),
             project_id=command.project_id,
             environment_id=request.environment_id,
-            owner_id=command.actor_id,
+            owner_id=actor_id,
             installation_id=self.installation_id,
             name=ResourceName(request.display_name),
             specification=ResourceSpec(
@@ -81,7 +84,7 @@ class RequestTemporaryDatabaseHandler:
         )
         admission = await self.repository.lock_admission(
             project_id=command.project_id,
-            actor_id=command.actor_id,
+            actor_id=actor_id,
             lifecycle=lifecycle,
             key=idempotency_key,
             request_hash=request_hash,
@@ -117,7 +120,7 @@ class RequestTemporaryDatabaseHandler:
             now=admission.accepted_at,
         )
         accepted = await self.repository.accept_database_request(
-            actor_id=command.actor_id,
+            actor_id=actor_id,
             lifecycle=lifecycle,
             operation=operation,
             key=idempotency_key,

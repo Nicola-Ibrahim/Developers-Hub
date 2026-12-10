@@ -12,5 +12,4 @@ class ListCatalogQuery(BaseModel, Query[CatalogResult]):
     authorization_resource: ClassVar[str] = "catalog"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None

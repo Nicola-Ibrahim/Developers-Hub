@@ -76,10 +76,12 @@ from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
+from identity.contracts import AuthenticatedPrincipal
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
 OTHER_PROJECT_ID = UUID("22222222-2222-4222-8222-222222222222")
 USER_ID = UUID("33333333-3333-4333-8333-333333333333")
+PRINCIPAL = AuthenticatedPrincipal(USER_ID, UUID("44444444-4444-4444-8444-444444444444"))
 TEAM_ID = UUID("44444444-4444-4444-8444-444444444444")
 ENVIRONMENT_ID = UUID("55555555-5555-4555-8555-555555555555")
 RESOURCE_ID = UUID("66666666-6666-4666-8666-666666666666")
@@ -251,12 +253,12 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
             INSTALLATION_ID,
+            PRINCIPAL,
         )
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabaseCommand(
-                    actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="request-key",
@@ -281,11 +283,11 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ApprovedPostgresCatalog((option,)),
             Sha256RequestFingerprint(),
             INSTALLATION_ID,
+            PRINCIPAL,
         )
 
         result = await service.execute(
             RequestTemporaryDatabaseCommand(
-                actor_id=USER_ID,
                 project_id=PROJECT_ID,
                 request=_command(ttl_seconds=3600),
                 idempotency_key="key-1",
@@ -312,12 +314,12 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ApprovedPostgresCatalog((option,)),
             Sha256RequestFingerprint(),
             INSTALLATION_ID,
+            PRINCIPAL,
         )
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabaseCommand(
-                    actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(version="99"),
                     idempotency_key="key-1",
@@ -337,11 +339,11 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
             INSTALLATION_ID,
+            PRINCIPAL,
         )
 
         result = await service.execute(
             RequestTemporaryDatabaseCommand(
-                actor_id=USER_ID,
                 project_id=PROJECT_ID,
                 request=_command(),
                 idempotency_key="key-1",
@@ -360,12 +362,12 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             ApprovedPostgresCatalog(),
             Sha256RequestFingerprint(),
             INSTALLATION_ID,
+            PRINCIPAL,
         )
 
         with self.assertRaises(PlatformRequestError) as caught:
             await service.execute(
                 RequestTemporaryDatabaseCommand(
-                    actor_id=USER_ID,
                     project_id=PROJECT_ID,
                     request=_command(),
                     idempotency_key="key-1",

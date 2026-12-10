@@ -45,7 +45,7 @@ async def login(
     with login_request_rate_limiter.admit(peer) as allowed:
         if not allowed:
             raise APIError(429, "login_rate_limited", "Too many login requests. Try again later.")
-        command = LoginCommand(user_name=body.user_name, password=body.password)
+        command = LoginCommand(username=body.username, password=body.password)
         result = await module.execute(command)
 
     view, session = result.on_match(

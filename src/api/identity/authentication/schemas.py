@@ -7,7 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    user_name: str = Field(min_length=1, max_length=100)
+    username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=1024, repr=False)
 
 

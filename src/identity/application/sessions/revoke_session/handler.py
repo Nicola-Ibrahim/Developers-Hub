@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
+from identity.application.sessions.revoke_session.revoke import revoke_session
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.interfaces.session_repository import SessionRepository
 from shared.mediator import command_handler
@@ -14,12 +15,9 @@ class RevokeSessionHandler:
 
     async def execute(self, command: RevokeSessionCommand) -> None:
         now = datetime.now(UTC)
-        session = await self.sessions.load_for_revocation(
-            self.principal.user_id, command.session_id
+        await revoke_session(
+            self.sessions,
+            user_id=self.principal.user_id,
+            session_id=command.session_id,
+            at=now,
         )
-        if session is None:
-            return None
-        revoked = session.revoke(now)
-        if revoked is session:
-            return None
-        await self.sessions.save(revoked)

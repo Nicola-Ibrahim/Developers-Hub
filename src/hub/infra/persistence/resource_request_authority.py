@@ -10,7 +10,7 @@ from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
     ProjectRow,
 )
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 
 type ProjectRole = Literal["developer", "admin"]
 
@@ -38,12 +38,12 @@ async def project_roles_for_operation(
         return {}
     account_ids = (user_id,) if membership_target_id is None else (user_id, membership_target_id)
     accounts = await session.scalars(
-        select(InternalUserRow)
-        .where(InternalUserRow.id.in_(account_ids))
-        .order_by(InternalUserRow.id)
+        select(UserRow)
+        .where(UserRow.id.in_(account_ids))
+        .order_by(UserRow.id)
         .with_for_update(read=True)
     )
-    if not any(account.id == user_id and account.active for account in accounts):
+    if not any(account.id == user_id and account.is_active for account in accounts):
         return {}
     rows = await session.execute(
         select(ProjectMembershipRow.project_id, ProjectMembershipRow.role)

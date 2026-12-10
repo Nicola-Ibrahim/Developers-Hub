@@ -18,7 +18,7 @@ from identity.application.profile.update_profile.command import UpdateProfileCom
 from identity.contracts import IdentityFacade
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.infra.persistence.models.session import SessionRow
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.db.settings import DatabaseSettings
 
@@ -28,8 +28,8 @@ pytestmark = pytest.mark.postgres
 def test_profile_is_user_owned_and_csrf_failure_rolls_back(
     postgres_engine,
 ):
-    first_user_id, _first_project_id, first_user_name = seed_user(postgres_engine)
-    second_user_id, _second_project_id, second_user_name = seed_user(postgres_engine)
+    first_user_id, _first_project_id, first_username = seed_user(postgres_engine)
+    second_user_id, _second_project_id, second_username = seed_user(postgres_engine)
     database = async_engine_for(postgres_engine)
     backend_settings = BackendSettings(token_pepper=PEPPER)
     database_settings = DatabaseSettings(
@@ -46,12 +46,12 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                 identity = await scope.get(IdentityFacade)
                 credentials = await scope.get(RequestCredentials)
                 first_login_result = await identity.execute(
-                    LoginCommand(user_name=first_user_name, password=PASSWORD)
+                    LoginCommand(username=first_username, password=PASSWORD)
                 )
                 assert first_login_result.is_ok
                 first_login = first_login_result.value
                 second_login_result = await identity.execute(
-                    LoginCommand(user_name=second_user_name, password=PASSWORD)
+                    LoginCommand(username=second_username, password=PASSWORD)
                 )
                 assert second_login_result.is_ok
                 second_login = second_login_result.value
@@ -69,10 +69,10 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     GetProfileQuery(),
                 )
                 assert first_profile.user_id == first_user_id
-                assert first_profile.user_name == first_user_name
+                assert first_profile.username == first_username
                 assert first_profile.display_name is None
                 assert second_profile.user_id == second_user_id
-                assert second_profile.user_name == second_user_name
+                assert second_profile.username == second_username
                 assert second_profile.display_name is None
 
                 changed = await dispatch_browser(
@@ -129,7 +129,7 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     )
 
                 fresh_login_result = await identity.execute(
-                    LoginCommand(user_name=first_user_name, password=PASSWORD)
+                    LoginCommand(username=first_username, password=PASSWORD)
                 )
                 assert fresh_login_result.is_ok
                 fresh_login = fresh_login_result.value
@@ -147,5 +147,5 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
     asyncio.run(exercise())
 
     with Session(postgres_engine) as session:
-        assert session.get(InternalUserRow, first_user_id).display_name == "First User Display"
-        assert session.get(InternalUserRow, second_user_id).display_name is None
+        assert session.get(UserRow, first_user_id).display_name == "First User Display"
+        assert session.get(UserRow, second_user_id).display_name is None

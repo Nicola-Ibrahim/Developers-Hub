@@ -43,7 +43,7 @@ sequenceDiagram
 
 An authorization denial returns `Result.fail` without handler execution. OPA failure also denies. ACTION-scoped repositories and the facts reader share one SQLAlchemy session. The Unit of Work commits or rolls back. Facades do not pass transaction adapters to handlers.
 
-For mutating Hub requests, Identity validates the session and CSRF before dispatch. Hub then checks current membership, repository permissions, ownership, and resource existence inside its ACTION transaction. After the handler returns, Hub revalidates the session and credential version through the Identity contract before committing. Identity and Hub transactions are independent; an operation that passes this final check is considered in flight and may complete if revocation commits in the remaining commit window. Later requests are rejected.
+For mutating Hub requests, Identity validates the session and CSRF before dispatch. Hub then checks current membership, repository permissions, ownership, and resource existence inside its ACTION transaction. After the handler returns, Hub revalidates the session and security version through the Identity contract before committing. Identity and Hub transactions are independent; an operation that passes this final check is considered in flight and may complete if revocation commits in the remaining commit window. Later requests are rejected.
 
 OPA supplies repository-list visibility as part of its decision: project administrators receive the full project scope, and developers receive only explicitly assigned repositories. The repository applies that scope in a project-scoped SQL query.
 
@@ -110,7 +110,7 @@ sequenceDiagram
 
 ## Login and password changes
 
-Login and password changes use short transaction phases because password verification and hashing are expensive. Login persists throttling and lockout state before returning a rejected outcome. Before persistence, Identity re-reads and locks the account state and compares credential versions. Password changes revalidate the session and account version before saving credentials. GitHub calls and worker provider execution happen outside application transactions.
+Login and password changes use short transaction phases because password verification and hashing are expensive. Login persists throttling and lockout state before returning a rejected outcome. Before persistence, Identity re-reads and locks the account state and compares security versions. Password changes revalidate the session and account version before saving credentials. GitHub calls and worker provider execution happen outside application transactions.
 
 ## Durable resource operations
 

@@ -13,7 +13,6 @@ class ConnectProviderCommand(BaseModel, Command[ConnectorDetails]):
     authorization_action: ClassVar[str] = "integrations.provider.connect"
     authorization_resource: ClassVar[str] = "repository"
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None
     access_token: SecretStr
     now: datetime

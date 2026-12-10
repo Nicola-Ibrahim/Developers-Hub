@@ -37,7 +37,7 @@ from hub.infra.persistence.repositories.worker_queue import (
     SqlAlchemyProvisioningQueue,
 )
 from hub.infra.security.credentials import FernetResourceCredentialCipher
-from identity.infra.persistence.models.user import InternalUserRow
+from identity.infra.persistence.models.user import UserRow
 from shared.outbox.model import OutboxMessage
 
 pytestmark = pytest.mark.postgres
@@ -75,7 +75,7 @@ def seed_resource(engine, *, status="pending", expires_in=3600, action="provisio
     with Session(engine) as session, session.begin():
         session.add_all(
             [
-                InternalUserRow(id=user_id, name=f"worker-user-{user_id}"),
+                UserRow(id=user_id, username=f"worker-user-{user_id}"),
                 ProjectRow(
                     id=project_id,
                     name=f"worker-project-{project_id}",

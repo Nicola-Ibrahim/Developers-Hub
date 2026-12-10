@@ -12,6 +12,5 @@ class GetOperationQuery(BaseModel, Query[OperationDetails]):
     authorization_resource: ClassVar[str] = "resource"
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    actor_id: UUID | None = None
     project_id: UUID | None = None
     operation_id: UUID
