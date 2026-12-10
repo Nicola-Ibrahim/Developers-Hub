@@ -29,7 +29,7 @@ from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import ResourceOperation
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource import Resource
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
@@ -38,7 +38,9 @@ from hub.infra.persistence.models.resources import (
     Operation,
     QuotaBudget,
     Reservation,
-    Resource,
+)
+from hub.infra.persistence.models.resources import (
+    Resource as ResourceRow,
 )
 from hub.infra.persistence.repositories.projects import (
     SQLAlchemyProjectRepository,
@@ -110,7 +112,7 @@ async def request(
     now = datetime.now(UTC)
     selected = option()
     request = command_for(project_id, environment_id)
-    lifecycle = ResourceLifecycle.request(
+    lifecycle = Resource.request(
         resource_id=uuid4(),
         project_id=project_id,
         environment_id=environment_id,
@@ -130,7 +132,6 @@ async def request(
         ),
         now=now,
         ttl_seconds=request.ttl_seconds,
-        max_lifetime_seconds=selected.max_lifetime_seconds,
     )
     async with AsyncSession(database) as session, session.begin():
         return await accept_lifecycle(
@@ -146,7 +147,7 @@ async def request(
 def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
     selected = option()
     request = command_for(project_id, environment_id)
-    return ResourceLifecycle.request(
+    return Resource.request(
         resource_id=uuid4(),
         project_id=project_id,
         environment_id=environment_id,
@@ -166,7 +167,6 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
         ),
         now=now,
         ttl_seconds=ttl_seconds,
-        max_lifetime_seconds=selected.max_lifetime_seconds,
     )
 
 
@@ -174,7 +174,7 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
     admission = await repository.lock_admission(
         project_id=project_id,
         actor_id=user_id,
-        lifecycle=lifecycle,
+        resource=lifecycle,
         key=key,
         request_hash=digest,
     )
@@ -183,9 +183,9 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
     admission.require_matches(lifecycle)
     requested = Capacity(
         1,
-        lifecycle.resource.specification.cpu_millis,
-        lifecycle.resource.specification.memory_bytes,
-        lifecycle.resource.specification.storage_bytes,
+        lifecycle.specification.cpu_millis,
+        lifecycle.specification.memory_bytes,
+        lifecycle.specification.storage_bytes,
     )
     try:
         admission.require_available(requested)
@@ -196,13 +196,13 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
     accepted_lifecycle = lifecycle.accepted_at(admission.accepted_at)
     operation = ResourceOperation.provisioning_requested(
         operation_id=uuid4(),
-        resource_id=accepted_lifecycle.resource.id,
-        revision=accepted_lifecycle.resource.generation,
+        resource_id=accepted_lifecycle.id,
+        generation=accepted_lifecycle.generation,
         now=admission.accepted_at,
     )
     return await repository.accept_database_request(
         actor_id=user_id,
-        lifecycle=accepted_lifecycle,
+        resource=accepted_lifecycle,
         operation=operation,
         key=key,
         request_hash=digest,
@@ -311,7 +311,7 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
         first, second = asyncio.run(concurrent())
         assert first == second
         with Session(postgres_engine) as session:
-            assert session.scalar(select(func.count()).select_from(Resource)) == 1
+            assert session.scalar(select(func.count()).select_from(ResourceRow)) == 1
             assert session.scalar(select(func.count()).select_from(Operation)) == 1
             assert session.scalar(select(func.count()).select_from(Reservation)) == 1
             assert session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 1
@@ -482,7 +482,7 @@ def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
         assert len(accepted) == len(rejected) == 1
         assert rejected[0].code == "quota_exceeded"
         with Session(postgres_engine) as session:
-            for model in (Resource, Operation, Reservation):
+            for model in (ResourceRow, Operation, Reservation):
                 assert session.scalar(select(func.count()).select_from(model)) == 1
     finally:
         asyncio.run(database.dispose())
@@ -550,7 +550,7 @@ def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
         assert len(accepted) == len(rejected) == 1
         assert rejected[0].code == "quota_exceeded"
         with Session(postgres_engine) as session:
-            for model in (Resource, Operation, Reservation):
+            for model in (ResourceRow, Operation, Reservation):
                 assert session.scalar(select(func.count()).select_from(model)) == 1
     finally:
         asyncio.run(database.dispose())
@@ -650,7 +650,7 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
 
         accepted, previous_expiry = asyncio.run(submit_after_lock_wait())
         with Session(postgres_engine) as session:
-            resource = session.get(Resource, accepted.resource_id)
+            resource = session.get(ResourceRow, accepted.resource_id)
             assert resource.created_at >= previous_expiry
             assert resource.expires_at - resource.created_at == timedelta(seconds=1)
     finally:
@@ -707,7 +707,7 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
             asyncio.run(rolled_back())
         with Session(postgres_engine) as session:
             for model in (
-                Resource,
+                ResourceRow,
                 Operation,
                 Reservation,
                 IdempotencyRecord,

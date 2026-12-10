@@ -81,9 +81,7 @@ class UserRepository(ABC):
     ) -> bool: ...
 
     @abstractmethod
-    async def issue_password_setup(
-        self, *, user: User, digest: str, expires_at: datetime, now: datetime
-    ) -> None: ...
+    async def add_password_setup(self, *, setup: PasswordSetup, digest: str) -> None: ...
 
     @abstractmethod
     async def load_password_setup_for_update(
@@ -91,8 +89,8 @@ class UserRepository(ABC):
     ) -> tuple[User, PasswordSetup] | None: ...
 
     @abstractmethod
-    async def save_password_setup(
-        self, *, digest: str, setup: PasswordSetup, user: User, password_hash: str
+    async def consume_password_setup(
+        self, *, setup: PasswordSetup, user: User, password_hash: str
     ) -> None: ...
 
     @abstractmethod

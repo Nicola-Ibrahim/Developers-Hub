@@ -13,7 +13,7 @@ from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
 from hub.domain.resource_management.idempotency_key import IdempotencyKey
 from hub.domain.resource_management.operation import AcceptedResourceRequest, ResourceOperation
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource import Resource
 from hub.domain.resource_management.statuses import ResourceStatus
 
 """Resource lifecycle ports and private worker values."""
@@ -150,7 +150,7 @@ class ResourceRepository(ABC):
         *,
         project_id: UUID,
         actor_id: UUID,
-        lifecycle: ResourceLifecycle,
+        resource: Resource,
         key: IdempotencyKey,
         request_hash: str,
     ) -> ResourceAdmission | AcceptedResourceRequest: ...
@@ -160,22 +160,22 @@ class ResourceRepository(ABC):
         self,
         *,
         actor_id: UUID,
-        lifecycle: ResourceLifecycle,
+        resource: Resource,
         operation: ResourceOperation,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod
-    async def load_lifecycle_for_update(
+    async def get_for_update(
         self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
-    ) -> ResourceLifecycle: ...
+    ) -> Resource: ...
 
     @abstractmethod
     async def current_time(self) -> datetime: ...
 
     @abstractmethod
-    async def save_renewal(self, lifecycle: ResourceLifecycle) -> ResourceSnapshot: ...
+    async def save_renewal(self, resource: Resource) -> ResourceSnapshot: ...
 
     @abstractmethod
     async def load_deletion_operation(
@@ -184,7 +184,7 @@ class ResourceRepository(ABC):
 
     @abstractmethod
     async def save_deletion(
-        self, lifecycle: ResourceLifecycle, operation: ResourceOperation, *, reason: str
+        self, resource: Resource, operation: ResourceOperation, *, reason: str
     ) -> AcceptedResourceRequest: ...
 
     @abstractmethod

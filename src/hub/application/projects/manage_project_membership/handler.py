@@ -39,13 +39,7 @@ class ManageProjectMembershipHandler:
             )
             membership = None
             if role is not None:
-                membership = (
-                    ProjectMembership(
-                        command.user_id, command.project_id, current_role
-                    ).change_role(role)
-                    if current_role is not None
-                    else ProjectMembership(command.user_id, command.project_id, role)
-                )
+                membership = ProjectMembership(command.user_id, command.project_id, role)
         except DomainError as error:
             raise PlatformRequestError("membership_change_rejected", error.message, 409) from error
         await self.repository.save_membership(

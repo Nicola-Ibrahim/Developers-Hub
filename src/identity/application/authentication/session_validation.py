@@ -32,15 +32,11 @@ async def authenticate_session(
     )
     if state is None:
         raise SessionAuthenticationRejected()
-    if (
-        state.user.id != user_id
-        or state.session.id != session_id
-        or not state.session.is_valid(user=state.user, now=now)
-    ):
+    if state.user.id != user_id or state.session.id != session_id:
         raise SessionAuthenticationRejected()
     if csrf_required and (csrf_token is None or not hasher.matches(csrf_token, state.csrf_digest)):
         raise SessionAuthenticationRejected()
-    touched = state.session.refresh(now)
+    touched = state.session.refresh(user=state.user, at=now)
     if touched is not state.session:
         await repository.save(touched)
     return AuthenticatedPrincipal(state.user.id, touched.id)

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
+from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.session_expiry import SessionExpiry
 
 _ACTIVITY_TOUCH_INTERVAL = timedelta(minutes=5)
@@ -31,6 +32,11 @@ class Session:
             raise IdentityValidationError("Session revocation time must be timezone-aware")
         if (
             self.last_seen_at < self.created_at
+            or self.last_seen_at >= self.expiry.idle_at
+            or self.last_seen_at >= self.expiry.absolute_at
+            or (self.revoked_at is not None and self.revoked_at < self.created_at)
+            or self.expiry.idle_at <= self.created_at
+            or self.expiry.absolute_at <= self.created_at
             or isinstance(self.security_version, bool)
             or not isinstance(self.security_version, int)
             or self.security_version < 1
@@ -54,6 +60,8 @@ class Session:
         )
 
     def is_valid(self, *, user: User, now: datetime) -> bool:
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise IdentityValidationError("Session validation time must be timezone-aware")
         return (
             user.id == self.user_id
             and user.is_active
@@ -63,9 +71,16 @@ class Session:
             and now < self.expiry.absolute_at
         )
 
-    def refresh(self, at: datetime) -> "Session":
+    def require_valid(self, *, user: User, now: datetime) -> None:
+        if not self.is_valid(user=user, now=now):
+            raise SessionAuthenticationRejected()
+
+    def refresh(self, *, user: User, at: datetime) -> "Session":
         if at.tzinfo is None or at.utcoffset() is None:
             raise IdentityValidationError("Session refresh time must be timezone-aware")
+        self.require_valid(user=user, now=at)
+        if at < self.last_seen_at:
+            raise IdentityValidationError("Session activity cannot precede its last activity")
         if at - self.last_seen_at < _ACTIVITY_TOUCH_INTERVAL:
             return self
         return replace(self, last_seen_at=at, expiry=self.expiry.renew_idle(at))

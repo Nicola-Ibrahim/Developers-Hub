@@ -123,7 +123,7 @@ def seed_resource(engine, *, status="pending", expires_in=3600, action="provisio
             Operation(
                 id=operation_id,
                 resource_id=resource_id,
-                resource_revision=1,
+                resource_generation=1,
                 action=action,
                 status="pending",
                 attempts=0,

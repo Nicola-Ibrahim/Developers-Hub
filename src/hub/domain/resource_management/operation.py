@@ -22,7 +22,7 @@ class DeletionResolution:
 class ResourceOperation:
     id: UUID
     resource_id: UUID
-    resource_revision: int
+    resource_generation: int
     action: OperationAction
     status: OperationStatus
     attempts: int
@@ -37,12 +37,12 @@ class ResourceOperation:
 
     @classmethod
     def deletion_requested(
-        cls, *, operation_id: UUID, resource_id: UUID, revision: int, now: datetime
+        cls, *, operation_id: UUID, resource_id: UUID, generation: int, now: datetime
     ) -> "ResourceOperation":
         return cls(
             id=operation_id,
             resource_id=resource_id,
-            resource_revision=revision,
+            resource_generation=generation,
             action="delete",
             status="pending",
             attempts=0,
@@ -52,12 +52,12 @@ class ResourceOperation:
 
     @classmethod
     def provisioning_requested(
-        cls, *, operation_id: UUID, resource_id: UUID, revision: int, now: datetime
+        cls, *, operation_id: UUID, resource_id: UUID, generation: int, now: datetime
     ) -> "ResourceOperation":
         return cls(
             id=operation_id,
             resource_id=resource_id,
-            resource_revision=revision,
+            resource_generation=generation,
             action="provision",
             status="pending",
             attempts=0,
@@ -67,12 +67,12 @@ class ResourceOperation:
 
     @classmethod
     def reconciliation_requested(
-        cls, *, operation_id: UUID, resource_id: UUID, revision: int, now: datetime
+        cls, *, operation_id: UUID, resource_id: UUID, generation: int, now: datetime
     ) -> "ResourceOperation":
         return cls(
             id=operation_id,
             resource_id=resource_id,
-            resource_revision=revision,
+            resource_generation=generation,
             action="reconcile",
             status="pending",
             attempts=0,
@@ -81,7 +81,7 @@ class ResourceOperation:
         )
 
     def __post_init__(self) -> None:
-        if self.resource_revision < 1 or self.attempts < 0:
+        if self.resource_generation < 1 or self.attempts < 0:
             raise DomainError("Operation revision and attempt count are invalid.")
         if self.next_attempt_at.tzinfo is None or self.deadline_at.tzinfo is None:
             raise DomainError("Operation times must be timezone-aware.")

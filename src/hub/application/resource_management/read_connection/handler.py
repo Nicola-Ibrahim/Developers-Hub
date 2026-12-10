@@ -26,12 +26,12 @@ class GetDatabaseConnectionQueryHandler:
             raise PlatformRequestError(
                 "credentials_unavailable", "Resource access is unavailable", 503
             )
-        lifecycle = await self.repository.load_lifecycle_for_update(
+        resource = await self.repository.get_for_update(
             project_id=query.project_id, resource_id=query.resource_id, shared_lock=True
         )
         now = await self.repository.current_time()
         try:
-            lifecycle.require_connection(now)
+            resource.require_connection(now)
         except DomainError as error:
             raise PlatformRequestError(
                 "resource_not_ready", "Resource access is not available", 409

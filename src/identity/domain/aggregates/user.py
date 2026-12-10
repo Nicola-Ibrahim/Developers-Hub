@@ -45,15 +45,11 @@ class User:
     def accepts_credentials(self, *, password_matches: bool) -> bool:
         return self.is_active and password_matches
 
-    def change_password(self) -> "User":
+    def credentials_changed(self) -> "User":
         if not self.is_active:
-            raise IdentityValidationError("A disabled user cannot change password")
+            raise IdentityValidationError("A disabled user cannot change credentials")
         return replace(self, security_version=self.security_version + 1)
 
-    def update_profile(self, display_name: str | None) -> "User":
+    def change_display_name(self, display_name: str | None) -> "User":
         value = DisplayName(display_name) if display_name is not None else None
         return replace(self, display_name=value)
-
-    def require_password_setup_eligibility(self) -> None:
-        if not self.is_active:
-            raise IdentityValidationError("User does not exist or is disabled")

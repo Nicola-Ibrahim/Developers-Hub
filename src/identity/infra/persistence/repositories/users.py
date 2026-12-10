@@ -30,7 +30,7 @@ class SQLAlchemyUserRepository(UserRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self._locked_users: dict[UUID, UserRow] = {}
-        self._locked_password_setups: dict[str, PasswordSetupRow] = {}
+        self._locked_password_setups: dict[UUID, PasswordSetupRow] = {}
 
     async def get_profile(self, user_id: UUID) -> UserProfile | None:
         row = await self._session.get(UserRow, user_id)
@@ -154,12 +154,17 @@ class SQLAlchemyUserRepository(UserRepository):
         row.password_hash = password_hash
         return True
 
-    async def issue_password_setup(
-        self, *, user: User, digest: str, expires_at: datetime, now: datetime
-    ) -> None:
-        await self.invalidate_password_setups(user.id, now)
+    async def add_password_setup(self, *, setup: PasswordSetup, digest: str) -> None:
+        await self.invalidate_password_setups(setup.user_id, setup.issued_at)
         self._session.add(
-            PasswordSetupRow(user_id=user.id, digest=digest, expires_at=expires_at, created_at=now)
+            PasswordSetupRow(
+                id=setup.id,
+                user_id=setup.user_id,
+                digest=digest,
+                expires_at=setup.expires_at,
+                created_at=setup.issued_at,
+                consumed_at=setup.consumed_at,
+            )
         )
 
     async def load_password_setup_for_update(
@@ -181,20 +186,25 @@ class SQLAlchemyUserRepository(UserRepository):
         if setup_row is None:
             return None
         self._locked_users[user_id] = user_row
-        self._locked_password_setups[digest] = setup_row
+        self._locked_password_setups[setup_row.id] = setup_row
         return self._to_user(user_row), PasswordSetup(
-            setup_row.user_id, setup_row.expires_at, setup_row.consumed_at
+            setup_row.id,
+            setup_row.user_id,
+            setup_row.created_at,
+            setup_row.expires_at,
+            setup_row.consumed_at,
         )
 
-    async def save_password_setup(
-        self, *, digest: str, setup: PasswordSetup, user: User, password_hash: str
+    async def consume_password_setup(
+        self, *, setup: PasswordSetup, user: User, password_hash: str
     ) -> None:
-        setup_row = self._locked_password_setups.pop(digest, None)
+        setup_row = self._locked_password_setups.pop(setup.id, None)
         user_row = self._locked_users.get(user.id)
         if (
             setup_row is None
             or user_row is None
             or setup_row.user_id != user.id
+            or setup_row.id != setup.id
             or setup.consumed_at is None
         ):
             raise RuntimeError("Password setup must be loaded before persistence")

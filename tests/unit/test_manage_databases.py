@@ -19,7 +19,6 @@ from hub.application.resource_management.read_connection.query import (
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.resource_management.lease import ResourceLease
 from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
@@ -44,26 +43,24 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
 def test_connection_encodes_credential_components_without_exposing_repr():
     resource_id, project_id, user_id = uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
-    lifecycle = ResourceLifecycle(
-        Resource(
-            id=resource_id,
-            project_id=project_id,
-            environment_id=uuid4(),
-            owner_id=user_id,
-            installation_id=uuid4(),
-            name=ResourceName("feature-db"),
-            specification=ResourceSpec("postgres", "16", "local", "small"),
-            lease=ResourceLease(now - timedelta(minutes=5), now + timedelta(hours=1), 7200),
-            desired_state=DesiredState.RUNNING,
-            status=ResourceStatus.READY,
-            revision=1,
-            generation=1,
-            created_at=now - timedelta(minutes=5),
-        )
+    lifecycle = Resource(
+        id=resource_id,
+        project_id=project_id,
+        environment_id=uuid4(),
+        owner_id=user_id,
+        installation_id=uuid4(),
+        name=ResourceName("feature-db"),
+        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        lease=ResourceLease(now - timedelta(minutes=5), now + timedelta(hours=1), 7200),
+        desired_state=DesiredState.RUNNING,
+        status=ResourceStatus.READY,
+        revision=1,
+        generation=1,
+        created_at=now - timedelta(minutes=5),
     )
 
     class Repository:
-        async def load_lifecycle_for_update(self, **kwargs):
+        async def get_for_update(self, **kwargs):
             assert kwargs == {
                 "project_id": project_id,
                 "resource_id": resource_id,

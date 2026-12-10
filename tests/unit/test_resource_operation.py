@@ -8,7 +8,6 @@ from hub.domain.errors import TransitionViolation
 from hub.domain.resource_management.lease import ResourceLease
 from hub.domain.resource_management.operation import OperationRetryPolicy, ResourceOperation
 from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
@@ -19,7 +18,7 @@ def operation(action="provision", now=None) -> ResourceOperation:
     return ResourceOperation(
         id=uuid4(),
         resource_id=uuid4(),
-        resource_revision=1,
+        resource_generation=1,
         action=action,
         status="pending",
         attempts=0,
@@ -142,7 +141,7 @@ def test_operation_credential_initialization_is_restricted_to_first_provision_at
 def test_reconciliation_creation_and_requeue_use_domain_policy():
     now = datetime.now(UTC)
     requested = ResourceOperation.reconciliation_requested(
-        operation_id=uuid4(), resource_id=uuid4(), revision=1, now=now
+        operation_id=uuid4(), resource_id=uuid4(), generation=1, now=now
     )
     assert requested.action == "reconcile"
     assert requested.deadline_at == now + timedelta(minutes=5)
@@ -157,28 +156,28 @@ def test_reconciliation_creation_and_requeue_use_domain_policy():
 def test_lifecycle_centralizes_worker_generation_expiry_and_reconcile_decisions():
     now = datetime.now(UTC)
     resource_id, project_id, user_id = uuid4(), uuid4(), uuid4()
-    lifecycle = ResourceLifecycle(
-        Resource(
-            id=resource_id,
-            project_id=project_id,
-            environment_id=uuid4(),
-            owner_id=user_id,
-            installation_id=uuid4(),
-            name=ResourceName("test-db"),
-            specification=ResourceSpec("postgres", "16", "local", "small"),
-            lease=ResourceLease(now - timedelta(minutes=1), now + timedelta(hours=1), 7200),
-            desired_state=DesiredState.RUNNING,
-            status=ResourceStatus.READY,
-            revision=1,
-            generation=3,
-            created_at=now - timedelta(minutes=1),
-        )
+    lifecycle = Resource(
+        id=resource_id,
+        project_id=project_id,
+        environment_id=uuid4(),
+        owner_id=user_id,
+        installation_id=uuid4(),
+        name=ResourceName("test-db"),
+        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        lease=ResourceLease(now - timedelta(minutes=1), now + timedelta(hours=1), 7200),
+        desired_state=DesiredState.RUNNING,
+        status=ResourceStatus.READY,
+        revision=1,
+        generation=3,
+        created_at=now - timedelta(minutes=1),
     )
-    assert lifecycle.operation_cancellation_reason(operation_revision=3, now=now) is None
-    assert lifecycle.operation_cancellation_reason(operation_revision=2, now=now) == "cancelled"
+    assert lifecycle.operation_cancellation_reason(operation_generation=3, now=now) is None
+    assert lifecycle.operation_cancellation_reason(operation_generation=2, now=now) == "cancelled"
     assert lifecycle.can_reconcile
     assert (
-        lifecycle.operation_cancellation_reason(operation_revision=3, now=now + timedelta(hours=2))
+        lifecycle.operation_cancellation_reason(
+            operation_generation=3, now=now + timedelta(hours=2)
+        )
         == "expired"
     )
 
@@ -186,39 +185,37 @@ def test_lifecycle_centralizes_worker_generation_expiry_and_reconcile_decisions(
 def test_lifecycle_decides_failure_state_and_provision_cleanup_intent():
     now = datetime.now(UTC)
     resource_id, project_id, user_id = uuid4(), uuid4(), uuid4()
-    lifecycle = ResourceLifecycle(
-        Resource(
-            id=resource_id,
-            project_id=project_id,
-            environment_id=uuid4(),
-            owner_id=user_id,
-            installation_id=uuid4(),
-            name=ResourceName("test-db"),
-            specification=ResourceSpec("postgres", "16", "local", "small"),
-            lease=ResourceLease(now, now + timedelta(hours=1), 7200),
-            desired_state=DesiredState.RUNNING,
-            status=ResourceStatus.READY,
-            revision=1,
-            generation=3,
-            created_at=now,
-        )
+    lifecycle = Resource(
+        id=resource_id,
+        project_id=project_id,
+        environment_id=uuid4(),
+        owner_id=user_id,
+        installation_id=uuid4(),
+        name=ResourceName("test-db"),
+        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
+        lease=ResourceLease(now, now + timedelta(hours=1), 7200),
+        desired_state=DesiredState.RUNNING,
+        status=ResourceStatus.READY,
+        revision=1,
+        generation=3,
+        created_at=now,
     )
     failed_provision = replace(
         operation("provision", now),
         resource_id=resource_id,
-        resource_revision=3,
+        resource_generation=3,
         status="failed",
     )
 
     resolution = lifecycle.operation_failed(failed_provision, error_code="provider_failure")
 
-    assert resolution.lifecycle.resource.status is ResourceStatus.FAILED
-    assert resolution.lifecycle.resource.failure_code == "provider_failure"
+    assert resolution.resource.status is ResourceStatus.FAILED
+    assert resolution.resource.failure_code == "provider_failure"
     assert resolution.request_deletion
 
     retrying_provision = replace(failed_provision, status="pending")
     retry_resolution = lifecycle.operation_failed(
         retrying_provision, error_code="provider_unavailable"
     )
-    assert retry_resolution.lifecycle == lifecycle
+    assert retry_resolution.resource == lifecycle
     assert not retry_resolution.request_deletion

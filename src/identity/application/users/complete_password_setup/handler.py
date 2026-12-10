@@ -8,7 +8,7 @@ from identity.application.users.complete_password_setup.command import (
 from identity.domain.aggregates.password_setup import PasswordSetup
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.value_objects.password import Password
+from identity.domain.value_objects.new_password import NewPassword
 from shared.mediator import command_handler
 
 
@@ -31,7 +31,7 @@ class CompletePasswordSetupHandler:
         return await self.persist(command, encoded)
 
     async def prepare(self, command: CompletePasswordSetupCommand) -> str:
-        password = Password(command.new_password)
+        password = NewPassword(command.new_password)
         return await asyncio.to_thread(self.passwords.hash, password.value)
 
     async def persist(self, command: CompletePasswordSetupCommand, encoded: str) -> None:
@@ -41,15 +41,13 @@ class CompletePasswordSetupHandler:
         if loaded is None:
             return None
         user, setup = loaded
-        consumed_setup: PasswordSetup | None = setup.consume(now=now, user_is_active=user.is_active)
+        consumed_setup: PasswordSetup | None = setup.consume(now=now, user=user)
         if consumed_setup is None:
             return None
-        updated_user = user.change_password()
-        user_id = user.id
-        await self.users.save_password_setup(
-            digest=digest,
+        updated_user = user.credentials_changed()
+        await self.users.consume_password_setup(
             setup=consumed_setup,
             user=updated_user,
             password_hash=encoded,
         )
-        await self.sessions.revoke_all(user_id, now)
+        await self.sessions.revoke_all(user.id, now)

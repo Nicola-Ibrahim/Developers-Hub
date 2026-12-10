@@ -10,18 +10,18 @@ from hub.domain.resource_management.operation import (
     ResourceOperation,
 )
 from hub.domain.resource_management.resource import Resource as DomainResource
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
-from hub.infra.persistence.models.resources import Operation, Resource
+from hub.infra.persistence.models.resources import Operation
+from hub.infra.persistence.models.resources import Resource as ResourceRow
 
 
 def resource_operation_from_row(row: Operation) -> ResourceOperation:
     return ResourceOperation(
         id=row.id,
         resource_id=row.resource_id,
-        resource_revision=row.resource_revision,
+        resource_generation=row.resource_generation,
         action=cast(OperationAction, row.action),
         status=cast(OperationStatus, row.status),
         attempts=row.attempts,
@@ -40,7 +40,7 @@ def operation_row_from_state(operation: ResourceOperation, *, created_at: dateti
     return Operation(
         id=operation.id,
         resource_id=operation.resource_id,
-        resource_revision=operation.resource_revision,
+        resource_generation=operation.resource_generation,
         action=operation.action,
         status=operation.status,
         attempts=operation.attempts,
@@ -68,44 +68,41 @@ def apply_resource_operation(row: Operation, operation: ResourceOperation) -> No
     row.completed_at = operation.completed_at
 
 
-def resource_lifecycle_from_row(resource: Resource) -> ResourceLifecycle:
+def resource_from_row(resource: ResourceRow) -> DomainResource:
     maximum = int(resource.configuration.get("max_lifetime_seconds", 86400))
-    return ResourceLifecycle(
-        DomainResource(
-            id=resource.id,
-            project_id=resource.project_id,
-            environment_id=resource.environment_id,
-            owner_id=resource.owner_id,
-            installation_id=resource.installation_id,
-            name=ResourceName(resource.display_name),
-            specification=ResourceSpec(
-                resource.template_id,
-                str(resource.configuration.get("version", "unknown")),
-                resource.target_id,
-                resource.size_id,
-                int(resource.configuration.get("cpu_millis", 0)),
-                int(resource.configuration.get("memory_bytes", 0)),
-                int(resource.configuration.get("storage_bytes", 0)),
-                maximum,
-                str(resource.configuration.get("storage_enforcement", "reservation_only")),
-            ),
-            lease=ResourceLease(
-                resource.created_at.astimezone(UTC),
-                resource.expires_at.astimezone(UTC),
-                maximum,
-            ),
-            desired_state=DesiredState(resource.desired_state),
-            status=ResourceStatus(resource.status),
-            revision=resource.revision,
-            generation=resource.generation,
-            created_at=resource.created_at.astimezone(UTC),
-            failure_code=resource.failure_code,
-        )
+    return DomainResource(
+        id=resource.id,
+        project_id=resource.project_id,
+        environment_id=resource.environment_id,
+        owner_id=resource.owner_id,
+        installation_id=resource.installation_id,
+        name=ResourceName(resource.display_name),
+        specification=ResourceSpec(
+            resource.template_id,
+            str(resource.configuration.get("version", "unknown")),
+            resource.target_id,
+            resource.size_id,
+            int(resource.configuration.get("cpu_millis", 0)),
+            int(resource.configuration.get("memory_bytes", 0)),
+            int(resource.configuration.get("storage_bytes", 0)),
+            maximum,
+            str(resource.configuration.get("storage_enforcement", "reservation_only")),
+        ),
+        lease=ResourceLease(
+            resource.created_at.astimezone(UTC),
+            resource.expires_at.astimezone(UTC),
+            maximum,
+        ),
+        desired_state=DesiredState(resource.desired_state),
+        status=ResourceStatus(resource.status),
+        revision=resource.revision,
+        generation=resource.generation,
+        created_at=resource.created_at.astimezone(UTC),
+        failure_code=resource.failure_code,
     )
 
 
-def apply_resource_lifecycle(resource: Resource, lifecycle: ResourceLifecycle) -> None:
-    state = lifecycle.resource
+def apply_resource_state(resource: ResourceRow, state: DomainResource) -> None:
     resource.desired_state = state.desired_state.value
     resource.status = state.status.value
     resource.revision = state.revision

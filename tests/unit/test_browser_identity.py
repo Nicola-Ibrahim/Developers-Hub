@@ -17,8 +17,8 @@ from identity.application.authentication.login.handler import (
 from identity.application.authentication.login.result import LoginRejected
 from identity.application.users.change_password.command import ChangePasswordCommand
 from identity.application.users.change_password.handler import (
+    ChangePasswordHandler,
     PreparedPasswordChange,
-    verify_password_change,
 )
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.login_throttle import LoginThrottle
@@ -26,7 +26,7 @@ from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
 from identity.domain.interfaces.user_repository import LoginAttemptState, UserCredentials
 from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.password import Password
+from identity.domain.value_objects.new_password import NewPassword
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.username import Username
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
@@ -64,9 +64,9 @@ def test_username_and_password_values_are_normalized_and_bounded():
     assert Username("  Alice.Dev ").value == "alice.dev"
     with pytest.raises(IdentityValidationError):
         Username("not a valid username")
-    Password("correct-horse-battery")
+    NewPassword("correct-horse-battery")
     with pytest.raises(IdentityValidationError):
-        Password("short")
+        NewPassword("short")
 
 
 def test_argon2id_hash_verifies_only_matching_password_and_never_embeds_plaintext():
@@ -163,15 +163,15 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
     hasher = Argon2idPasswordHasher()
     user = User.register(uuid4(), Username("alice"), datetime.now(UTC))
     account = UserCredentials(user, hasher.hash("current-password-value"))
+    handler = ChangePasswordHandler(None, None, hasher, AuthenticatedPrincipal(user.id, uuid4()))
 
     async def check() -> None:
-        prepared = await verify_password_change(
-            hasher,
-            account,
+        prepared = await handler.prepare_password_change(
             ChangePasswordCommand(
                 current_password="current-password-value",
                 new_password="new-password-value",
             ),
+            account,
         )
         assert isinstance(prepared, PreparedPasswordChange)
         assert prepared.expected_version == 1
@@ -179,13 +179,12 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
         assert hasher.verify("new-password-value", prepared.encoded_password)
         assert "new-password-value" not in repr(prepared)
         with pytest.raises(SessionAuthenticationRejected):
-            await verify_password_change(
-                hasher,
-                account,
+            await handler.prepare_password_change(
                 ChangePasswordCommand(
                     current_password="incorrect-current-password",
                     new_password="short",
                 ),
+                account,
             )
 
     asyncio.run(check())

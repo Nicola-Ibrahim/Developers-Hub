@@ -73,14 +73,16 @@ class Operation(Base):
         CheckConstraint(
             "status IN ('pending','running','succeeded','failed','cancelled')", name="status"
         ),
-        CheckConstraint("attempts >= 0 AND resource_revision >= 1", name="attempt_revision"),
-        UniqueConstraint("resource_id", "resource_revision", "action", name="uq_operation_intent"),
+        CheckConstraint("attempts >= 0 AND resource_generation >= 1", name="attempt_generation"),
+        UniqueConstraint(
+            "resource_id", "resource_generation", "action", name="uq_operation_intent"
+        ),
         Index("ix_operations_due", "status", "next_attempt_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     resource_id: Mapped[UUID] = mapped_column(ForeignKey("resources.id"))
-    resource_revision: Mapped[int] = mapped_column(Integer)
+    resource_generation: Mapped[int] = mapped_column(Integer)
     action: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     attempts: Mapped[int] = mapped_column(Integer, default=0)

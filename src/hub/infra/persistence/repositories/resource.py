@@ -30,7 +30,7 @@ from hub.domain.resource_management.operation import (
     OperationStatus,
     ResourceOperation,
 )
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource import Resource as DomainResource
 from hub.domain.resource_management.statuses import ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow
@@ -39,20 +39,22 @@ from hub.infra.persistence.models.resources import (
     Operation,
     QuotaBudget,
     Reservation,
-    Resource,
     ResourceSecret,
+)
+from hub.infra.persistence.models.resources import (
+    Resource as ResourceRow,
 )
 from hub.infra.persistence.outbox import enqueue_resource_operation
 from hub.infra.persistence.resource_mapping import (
-    apply_resource_lifecycle,
     apply_resource_operation,
+    apply_resource_state,
     operation_row_from_state,
-    resource_lifecycle_from_row,
+    resource_from_row,
     resource_operation_from_row,
 )
 
 
-def _snapshot(resource: Resource) -> ResourceSnapshot:
+def _snapshot(resource: ResourceRow) -> ResourceSnapshot:
     return ResourceSnapshot(
         id=resource.id,
         project_id=resource.project_id,
@@ -76,7 +78,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._locked_resources: dict[UUID, Resource] = {}
+        self._locked_resources: dict[UUID, ResourceRow] = {}
         self._locked_operations: dict[UUID, Operation] = {}
 
     async def initialize_project_quota(self, project_id: UUID, capacity: Capacity) -> None:
@@ -127,11 +129,11 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def load_lifecycle_for_update(
+    async def get_for_update(
         self, *, project_id: UUID, resource_id: UUID, shared_lock: bool = False
-    ) -> ResourceLifecycle:
-        statement = select(Resource).where(
-            Resource.id == resource_id, Resource.project_id == project_id
+    ) -> DomainResource:
+        statement = select(ResourceRow).where(
+            ResourceRow.id == resource_id, ResourceRow.project_id == project_id
         )
         statement = (
             statement.with_for_update(read=True) if shared_lock else statement.with_for_update()
@@ -140,7 +142,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         if resource is None:
             raise resource_not_found()
         self._locked_resources[resource.id] = resource
-        return resource_lifecycle_from_row(resource)
+        return resource_from_row(resource)
 
     async def current_time(self) -> datetime:
         now = await self._session.scalar(select(func.clock_timestamp()))
@@ -148,11 +150,11 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
         return now.astimezone(UTC)
 
-    async def save_renewal(self, lifecycle: ResourceLifecycle) -> ResourceSnapshot:
-        resource = self._locked_resources.get(lifecycle.resource.id)
-        if resource is None or resource.project_id != lifecycle.resource.project_id:
+    async def save_renewal(self, updated: DomainResource) -> ResourceSnapshot:
+        resource = self._locked_resources.get(updated.id)
+        if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
-        apply_resource_lifecycle(resource, lifecycle)
+        apply_resource_state(resource, updated)
         return _snapshot(resource)
 
     async def load_deletion_operation(
@@ -162,7 +164,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             select(Operation)
             .where(
                 Operation.resource_id == resource_id,
-                Operation.resource_revision == resource_generation,
+                Operation.resource_generation == resource_generation,
                 Operation.action == "delete",
             )
             .with_for_update()
@@ -174,21 +176,21 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
     async def save_deletion(
         self,
-        lifecycle: ResourceLifecycle,
+        updated: DomainResource,
         operation_state: ResourceOperation,
         *,
         reason: str,
     ) -> AcceptedResourceRequest:
-        resource = self._locked_resources.get(lifecycle.resource.id)
-        if resource is None or resource.project_id != lifecycle.resource.project_id:
+        resource = self._locked_resources.get(updated.id)
+        if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
         if (
             operation_state.action != "delete"
-            or operation_state.resource_id != lifecycle.resource.id
-            or operation_state.resource_revision != lifecycle.resource.generation
+            or operation_state.resource_id != resource.id
+            or operation_state.resource_generation != updated.generation
         ):
             raise ValueError("Deletion operation does not match the resource lifecycle.")
-        apply_resource_lifecycle(resource, lifecycle)
+        apply_resource_state(resource, updated)
         resource.deletion_reason = reason
         operation = self._locked_operations.get(operation_state.id)
         if operation is None:
@@ -208,8 +210,8 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
     async def connection(self, *, project_id: UUID, resource_id: UUID) -> ResourceConnectionSecret:
         resource = await self._session.scalar(
-            select(Resource)
-            .where(Resource.id == resource_id, Resource.project_id == project_id)
+            select(ResourceRow)
+            .where(ResourceRow.id == resource_id, ResourceRow.project_id == project_id)
             .with_for_update(read=True)
         )
         if resource is None:
@@ -236,12 +238,12 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         status: ResourceStatus | None = None,
     ) -> tuple[ResourceDetails, ...]:
         try:
-            statement = select(Resource).where(Resource.project_id == project_id)
+            statement = select(ResourceRow).where(ResourceRow.project_id == project_id)
             if after is not None:
-                statement = statement.where(Resource.id > after)
+                statement = statement.where(ResourceRow.id > after)
             if status is not None:
-                statement = statement.where(Resource.status == status)
-            rows = await self._session.scalars(statement.order_by(Resource.id).limit(limit))
+                statement = statement.where(ResourceRow.status == status)
+            rows = await self._session.scalars(statement.order_by(ResourceRow.id).limit(limit))
             return tuple(self._resource_details(row) for row in rows)
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
@@ -249,8 +251,8 @@ class SQLAlchemyResourceRepository(ResourceRepository):
     async def find_resource(self, project_id: UUID, resource_id: UUID) -> ResourceDetails | None:
         try:
             row = await self._session.scalar(
-                select(Resource).where(
-                    Resource.id == resource_id, Resource.project_id == project_id
+                select(ResourceRow).where(
+                    ResourceRow.id == resource_id, ResourceRow.project_id == project_id
                 )
             )
             return None if row is None else self._resource_details(row)
@@ -260,9 +262,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
     async def find_operation(self, project_id: UUID, operation_id: UUID) -> OperationDetails | None:
         try:
             row = await self._session.execute(
-                select(Operation, Resource)
-                .join(Resource, Resource.id == Operation.resource_id)
-                .where(Operation.id == operation_id, Resource.project_id == project_id)
+                select(Operation, ResourceRow)
+                .join(ResourceRow, ResourceRow.id == Operation.resource_id)
+                .where(Operation.id == operation_id, ResourceRow.project_id == project_id)
             )
             found = row.first()
             if found is None:
@@ -281,7 +283,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise ledger_unavailable() from exc
 
     @staticmethod
-    def _resource_details(row: Resource) -> ResourceDetails:
+    def _resource_details(row: ResourceRow) -> ResourceDetails:
         return ResourceDetails(
             row.id,
             row.project_id,
@@ -303,23 +305,22 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         self,
         *,
         actor_id: UUID,
-        lifecycle: ResourceLifecycle,
+        resource: DomainResource,
         operation: ResourceOperation,
         key: IdempotencyKey,
         request_hash: str,
     ) -> AcceptedResourceRequest:
         try:
-            requested_resource = lifecycle.resource
-            state = requested_resource
+            state = resource
             now = state.created_at
             resource_id = state.id
             if (
                 operation.resource_id != resource_id
-                or operation.resource_revision != state.generation
+                or operation.resource_generation != state.generation
                 or operation.action != "provision"
             ):
                 raise ValueError("Provisioning operation does not match the resource request.")
-            resource = Resource(
+            resource_row = ResourceRow(
                 id=resource_id,
                 environment_id=state.environment_id,
                 owner_id=state.owner_id,
@@ -347,7 +348,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             operation_row = operation_row_from_state(operation, created_at=now)
             # Explicit parent flushes keep insertion order independent of ORM
             # relationship declarations while retaining one atomic transaction.
-            self._session.add(resource)
+            self._session.add(resource_row)
             await self._session.flush()
             self._session.add(operation_row)
             await self._session.flush()
@@ -384,13 +385,12 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         *,
         project_id: UUID,
         actor_id: UUID,
-        lifecycle: ResourceLifecycle,
+        resource: DomainResource,
         key: IdempotencyKey,
         request_hash: str,
     ) -> ResourceAdmission | AcceptedResourceRequest:
         """Lock quota facts so the handler can apply the domain admission rule."""
         try:
-            resource = lifecycle.resource
             if project_id != resource.project_id:
                 raise resource_not_found()
             registration = await self._session.scalar(
@@ -453,20 +453,20 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
             async def usage_for(scope: str, scope_id: str) -> Capacity:
                 filters = (
-                    (Resource.project_id == project_id,)
+                    (ResourceRow.project_id == project_id,)
                     if scope == "project"
-                    else (Resource.target_id == resource.specification.target_id,)
+                    else (ResourceRow.target_id == resource.specification.target_id,)
                 )
                 totals = (
                     await self._session.execute(
                         select(
-                            func.count(Resource.id),
+                            func.count(ResourceRow.id),
                             func.coalesce(func.sum(Reservation.cpu_millis), 0),
                             func.coalesce(func.sum(Reservation.memory_bytes), 0),
                             func.coalesce(func.sum(Reservation.storage_bytes), 0),
                         )
                         .select_from(Reservation)
-                        .join(Resource, Resource.id == Reservation.resource_id)
+                        .join(ResourceRow, ResourceRow.id == Reservation.resource_id)
                         .where(Reservation.released_at.is_(None), *filters)
                     )
                 ).one()

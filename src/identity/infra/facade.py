@@ -324,7 +324,7 @@ class IdentityFacade(IdentityFacadeContract):
             async def persist() -> None:
                 principal = await self._validate_in_action(action, sessions, credentials)
                 await self._authorize(authorizer, command, principal)
-                await handler.persist_password_change(command, prepared)
+                await handler.persist_password_change(prepared)
 
             await self._run_uow(unit, persist)
 

@@ -102,7 +102,22 @@ class ResourceLease:
     max_lifetime_seconds: int
 
     def __post_init__(self) -> None:
-        if self.created_at.tzinfo is None or self.expires_at.tzinfo is None:
+        if (
+            self.created_at.tzinfo is None
+            or self.created_at.utcoffset() is None
+            or self.expires_at.tzinfo is None
+            or self.expires_at.utcoffset() is None
+        ):
             raise LeaseViolation("Lease times must be timezone-aware.")
-        if self.max_lifetime_seconds <= 0 or self.expires_at <= self.created_at:
+        if (
+            isinstance(self.max_lifetime_seconds, bool)
+            or not isinstance(self.max_lifetime_seconds, int)
+            or self.max_lifetime_seconds <= 0
+            or self.expires_at <= self.created_at
+            or self.expires_at > self.created_at + timedelta(seconds=self.max_lifetime_seconds)
+        ):
             raise LeaseViolation("Resource lease is invalid.")
+
+    def is_expired(self, now: datetime) -> bool:
+        current = _require_utc(now, field="now")
+        return self.expires_at <= current

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from hub.domain.errors import DomainError
 from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource import Resource
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,8 +28,7 @@ class ResourceAdmission:
         self.project_usage.require_available(self.project_limit, requested)
         self.target_usage.require_available(self.target_limit, requested)
 
-    def require_matches(self, lifecycle: ResourceLifecycle) -> None:
-        resource = lifecycle.resource
+    def require_matches(self, resource: Resource) -> None:
         if (
             resource.project_id != self.project_id
             or resource.environment_id != self.environment_id

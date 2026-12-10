@@ -8,7 +8,6 @@ from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
-from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project
 from hub.domain.projects.project_directory import ProjectDirectory
 from hub.domain.projects.project_identifier import ProjectIdentifier
@@ -32,24 +31,20 @@ class CreateProjectHandler:
         try:
             name = ProjectIdentifier(command.name)
             team_name = ProjectIdentifier(command.owning_team)
-            environment_names = tuple(EnvironmentName(value) for value in command.environments)
-            Project.require_valid_environment_names(environment_names)
+            environment_names = Project.validate_environment_names(command.environments)
         except DomainError as error:
             raise PlatformRequestError(
                 "invalid_registration", "Invalid project registration", 422
             ) from error
 
         refs = await self.directory.register_references(name.value, team_name.value)
-        project = Project(
-            id=refs.project_id,
+        project = Project.register(
+            project_id=refs.project_id,
             name=name,
             owning_team_id=refs.team_id,
             owning_team_name=team_name,
-            environments=tuple(
-                Environment(uuid4(), refs.project_id, environment_name)
-                for environment_name in environment_names
-            ),
-            configured=True,
+            environment_names=environment_names,
+            environment_ids=tuple(uuid4() for _ in command.environments),
         )
         current = await self.repository.get(project.id)
         if current is None:

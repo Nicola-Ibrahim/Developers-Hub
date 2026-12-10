@@ -17,18 +17,58 @@ class Project:
     environments: tuple[Environment, ...]
     configured: bool
 
+    def __post_init__(self) -> None:
+        if (self.owning_team_id is None) != (self.owning_team_name is None):
+            raise DomainError("Project owner identity and name must be set together.")
+        if self.configured:
+            if self.owning_team_id is None or self.owning_team_name is None:
+                raise DomainError("A configured project must have an owning team.")
+            self.validate_environment_names(tuple(item.name for item in self.environments))
+        if any(item.project_id != self.id for item in self.environments):
+            raise DomainError("Project environments must belong to this project.")
+        if len({item.id for item in self.environments}) != len(self.environments):
+            raise DomainError("Project environment identities must be unique.")
+
+    @classmethod
+    def register(
+        cls,
+        *,
+        project_id: UUID,
+        name: ProjectIdentifier,
+        owning_team_id: UUID,
+        owning_team_name: ProjectIdentifier,
+        environment_names: tuple[EnvironmentName, ...],
+        environment_ids: tuple[UUID, ...],
+    ) -> "Project":
+        names = cls.validate_environment_names(environment_names)
+        if len(environment_ids) != len(names):
+            raise DomainError("Each project environment requires an identity.")
+        environments = tuple(
+            Environment(environment_id, project_id, environment_name)
+            for environment_id, environment_name in zip(environment_ids, names, strict=True)
+        )
+        return cls(
+            project_id,
+            name,
+            owning_team_id,
+            owning_team_name,
+            environments,
+            True,
+        )
+
     @staticmethod
-    def require_valid_environment_names(names: tuple[EnvironmentName, ...]) -> None:
+    def validate_environment_names(
+        values: tuple[str | EnvironmentName, ...],
+    ) -> tuple[EnvironmentName, ...]:
+        names = tuple(
+            value if isinstance(value, EnvironmentName) else EnvironmentName(value)
+            for value in values
+        )
         if not 1 <= len(names) <= 20:
             raise DomainError("Project must define between 1 and 20 environments.")
         if len({item.value for item in names}) != len(names):
             raise DomainError("Project environments must be unique.")
-
-    def __post_init__(self) -> None:
-        if self.configured:
-            self.require_valid_environment_names(tuple(item.name for item in self.environments))
-        if any(item.project_id != self.id for item in self.environments):
-            raise DomainError("Project environments must belong to this project.")
+        return names
 
     def has_same_configuration(self, other: "Project") -> bool:
         return (

@@ -1,4 +1,4 @@
-"""A plaintext password that satisfies internal account requirements."""
+"""A plaintext password that satisfies account creation and change requirements."""
 
 from dataclasses import dataclass, field
 
@@ -6,7 +6,7 @@ from identity.domain.errors import IdentityValidationError
 
 
 @dataclass(frozen=True, slots=True)
-class Password:
+class NewPassword:
     value: str = field(repr=False)
 
     def __post_init__(self) -> None:

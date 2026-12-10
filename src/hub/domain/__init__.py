@@ -2,7 +2,7 @@
 
 from hub.domain.errors import DomainError, LeaseViolation, TransitionViolation
 from hub.domain.resource_management.lease import LeasePolicy
-from hub.domain.resource_management.resource_lifecycle import transition_status
+from hub.domain.resource_management.resource import transition_status
 from hub.domain.resource_management.statuses import (
     DeletionReason,
     DesiredState,

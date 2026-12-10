@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from hub.domain.errors import DomainError
+from hub.domain.resource_management.capacity import Capacity
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +17,10 @@ class ResourceSpec:
     storage_bytes: int = 0
     max_lifetime_seconds: int = 86400
     storage_enforcement: str = "reservation_only"
+
+    @property
+    def capacity(self) -> Capacity:
+        return Capacity(1, self.cpu_millis, self.memory_bytes, self.storage_bytes)
 
     def __post_init__(self) -> None:
         if not all(

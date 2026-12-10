@@ -15,7 +15,7 @@ class UpdateProfileHandler:
         user = await self.users.get_for_update(self.principal.user_id)
         if user is None:
             raise SessionAuthenticationRejected()
-        updated_user = user.update_profile(command.display_name)
+        updated_user = user.change_display_name(command.display_name)
         await self.users.save(updated_user)
         return UserProfile(
             updated_user.id,

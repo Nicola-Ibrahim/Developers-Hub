@@ -7,7 +7,7 @@ from identity.application.users.create_user.command import CreateUserCommand
 from identity.application.users.create_user.result import UserCreated
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.value_objects.password import Password
+from identity.domain.value_objects.new_password import NewPassword
 from identity.domain.value_objects.username import Username
 from shared.mediator import command_handler
 
@@ -20,7 +20,7 @@ class CreateUserHandler:
 
     async def execute(self, command: CreateUserCommand) -> UserCreated:
         username = Username(command.username)
-        password = Password(command.password)
+        password = NewPassword(command.password)
         now = datetime.now(UTC)
         user = User.register(uuid4(), username, now)
         encoded = await asyncio.to_thread(self.passwords.hash, password.value)

@@ -144,8 +144,8 @@ class FakePlatformLedgerRepository:
             raise self.replay_error
         return self.replay
 
-    async def lock_admission(self, *, project_id, actor_id, lifecycle, key, request_hash):
-        self.calls.append(("lock_admission", project_id, actor_id, lifecycle, key, request_hash))
+    async def lock_admission(self, *, project_id, actor_id, resource, key, request_hash):
+        self.calls.append(("lock_admission", project_id, actor_id, resource, key, request_hash))
         if self.replay_error is not None:
             raise self.replay_error
         if self.replay is not None:
@@ -154,8 +154,8 @@ class FakePlatformLedgerRepository:
         empty = Capacity(0, 0, 0, 0)
         return ResourceAdmission(
             project_id,
-            lifecycle.resource.environment_id,
-            lifecycle.resource.specification.target_id,
+            resource.environment_id,
+            resource.specification.target_id,
             empty,
             unlimited,
             empty,
@@ -163,12 +163,12 @@ class FakePlatformLedgerRepository:
             NOW,
         )
 
-    async def accept_database_request(self, *, actor_id, lifecycle, operation, key, request_hash):
+    async def accept_database_request(self, *, actor_id, resource, operation, key, request_hash):
         self.calls.append(
             (
                 "accept_database_request",
                 actor_id,
-                lifecycle,
+                resource,
                 operation,
                 key,
                 request_hash,
@@ -297,14 +297,14 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, repository.accepted)
         accepted = next(call for call in repository.calls if call[0] == "accept_database_request")
-        lifecycle = accepted[2]
+        resource = accepted[2]
         operation = accepted[3]
-        self.assertEqual(lifecycle.resource.specification.max_lifetime_seconds, 7200)
-        self.assertEqual(lifecycle.resource.specification.cpu_millis, 250)
-        self.assertEqual(lifecycle.resource.lease.expires_at, NOW + timedelta(seconds=3600))
-        self.assertEqual(lifecycle.resource.installation_id, INSTALLATION_ID)
+        self.assertEqual(resource.specification.max_lifetime_seconds, 7200)
+        self.assertEqual(resource.specification.cpu_millis, 250)
+        self.assertEqual(resource.lease.expires_at, NOW + timedelta(seconds=3600))
+        self.assertEqual(resource.installation_id, INSTALLATION_ID)
         self.assertEqual(operation.action, "provision")
-        self.assertEqual(operation.resource_id, lifecycle.resource.id)
+        self.assertEqual(operation.resource_id, resource.id)
 
     async def test_unsupported_version_is_422_without_acceptance(self) -> None:
         option = PostgresOption(requestable=True, unavailable_reason=None)

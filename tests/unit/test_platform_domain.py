@@ -5,12 +5,15 @@ from uuid import uuid4
 import pytest
 
 from hub.domain.errors import DomainError, InvalidProjectRole
+from hub.domain.projects.environment import EnvironmentName
 from hub.domain.projects.membership_policy import ProjectMembershipPolicy
+from hub.domain.projects.project import Project
+from hub.domain.projects.project_identifier import ProjectIdentifier
 from hub.domain.projects.project_membership import ProjectMembership
 from hub.domain.projects.project_role import ProjectRole
 from hub.domain.resource_management.admission import ResourceAdmission
 from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.resource_lifecycle import ResourceLifecycle
+from hub.domain.resource_management.resource import Resource
 from hub.domain.resource_management.resource_name import ResourceName
 from hub.domain.resource_management.resource_spec import ResourceSpec
 from hub.domain.resource_management.revision import ResourceRevision
@@ -19,7 +22,7 @@ from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
 
 def test_membership_role_change_preserves_identity_and_validates_role() -> None:
     membership = ProjectMembership(uuid4(), uuid4(), ProjectRole("developer"))
-    updated = membership.change_role(ProjectRole("admin"))
+    updated = ProjectMembership(membership.user_id, membership.project_id, ProjectRole("admin"))
     assert (updated.user_id, updated.project_id) == (membership.user_id, membership.project_id)
     assert updated.role.value == "admin"
     assert membership.role.value == "developer"
@@ -59,18 +62,41 @@ def test_project_policy_allows_user_deactivation_only_with_another_active_admin(
     ProjectMembershipPolicy(0).require_user_deactivation(removing_admin=False)
 
 
-def _resource(now: datetime) -> ResourceLifecycle:
-    return ResourceLifecycle.request(
+def test_project_factory_builds_valid_unique_environments() -> None:
+    project_id = uuid4()
+    project = Project.register(
+        project_id=project_id,
+        name=ProjectIdentifier("developers-hub"),
+        owning_team_id=uuid4(),
+        owning_team_name=ProjectIdentifier("platform"),
+        environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
+        environment_ids=(uuid4(), uuid4()),
+    )
+    assert project.configured
+    assert {environment.name.value for environment in project.environments} == {"dev", "prod"}
+    assert all(environment.project_id == project_id for environment in project.environments)
+    with pytest.raises(DomainError, match="unique"):
+        Project.register(
+            project_id=project_id,
+            name=ProjectIdentifier("developers-hub"),
+            owning_team_id=uuid4(),
+            owning_team_name=ProjectIdentifier("platform"),
+            environment_names=(EnvironmentName("dev"), EnvironmentName("dev")),
+            environment_ids=(uuid4(), uuid4()),
+        )
+
+
+def _resource(now: datetime) -> Resource:
+    return Resource.request(
         resource_id=uuid4(),
         project_id=uuid4(),
         environment_id=uuid4(),
         owner_id=uuid4(),
         installation_id=uuid4(),
         name=ResourceName(" feature-db "),
-        specification=ResourceSpec("postgres", "16", "local", "small"),
+        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=7200),
         now=now,
         ttl_seconds=1800,
-        max_lifetime_seconds=7200,
     )
 
 
@@ -79,10 +105,26 @@ def test_resource_request_normalizes_name_and_owns_initial_lifecycle() -> None:
 
     lifecycle = _resource(now)
 
-    assert lifecycle.resource.name.value == "feature-db"
-    assert lifecycle.resource.status is ResourceStatus.PENDING
-    assert lifecycle.resource.desired_state is DesiredState.RUNNING
-    assert lifecycle.resource.lease.expires_at == now + timedelta(minutes=30)
+    assert lifecycle.name.value == "feature-db"
+    assert lifecycle.status is ResourceStatus.PENDING
+    assert lifecycle.desired_state is DesiredState.RUNNING
+    assert lifecycle.lease.expires_at == now + timedelta(minutes=30)
+
+
+def test_resource_lease_policy_supports_short_catalog_lifetime() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    resource = Resource.request(
+        resource_id=uuid4(),
+        project_id=uuid4(),
+        environment_id=uuid4(),
+        owner_id=uuid4(),
+        installation_id=uuid4(),
+        name=ResourceName("short-lived-db"),
+        specification=ResourceSpec("postgres", "16", "local", "small", max_lifetime_seconds=900),
+        now=now,
+        ttl_seconds=900,
+    )
+    assert resource.lease.expires_at == now + timedelta(seconds=900)
 
 
 def test_resource_renewal_is_revision_fenced_and_deletion_is_idempotent() -> None:
@@ -97,21 +139,18 @@ def test_resource_renewal_is_revision_fenced_and_deletion_is_idempotent() -> Non
         )
 
     deleting = lifecycle.request_deletion()
-    assert deleting.resource.status is ResourceStatus.DELETING
+    assert deleting.status is ResourceStatus.DELETING
     assert deleting.request_deletion() == deleting
     assert not lifecycle.lease_expired(now)
-    assert lifecycle.requires_deletion(lifecycle.resource.lease.expires_at)
+    assert lifecycle.requires_deletion(lifecycle.lease.expires_at)
     deleted = replace(
         lifecycle,
-        resource=replace(
-            lifecycle.resource,
-            desired_state=DesiredState.DELETED,
-            status=ResourceStatus.DELETED,
-        ),
+        desired_state=DesiredState.DELETED,
+        status=ResourceStatus.DELETED,
     )
     reopened = deleted.reopen_cleanup()
-    assert reopened.resource.status is ResourceStatus.DELETING
-    assert reopened.resource.generation == deleted.resource.generation + 1
+    assert reopened.status is ResourceStatus.DELETING
+    assert reopened.generation == deleted.generation + 1
 
 
 def test_deletion_plan_creates_reuses_and_requeues_durable_operation() -> None:
@@ -122,7 +161,7 @@ def test_deletion_plan_creates_reuses_and_requeues_durable_operation() -> None:
         None, operation_id=uuid4(), now=now
     )
     assert enqueue
-    assert operation.resource_revision == deleting.resource.generation
+    assert operation.resource_generation == deleting.generation
 
     repeated, existing, enqueue = deleting.request_deletion_operation(
         operation, operation_id=uuid4(), now=now + timedelta(seconds=1)
@@ -147,7 +186,7 @@ def test_reconciliation_work_requires_ready_lifecycle_and_requeues_completed_run
 
     ready = replace(
         lifecycle,
-        resource=replace(lifecycle.resource, status=ResourceStatus.READY),
+        status=ResourceStatus.READY,
     )
     requested = ready.request_reconciliation(None, operation_id=uuid4(), now=now)
     assert requested is not None
