@@ -1,0 +1,35 @@
+from datetime import UTC, datetime
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from identity.application.interfaces.users import UserRepository
+from identity.domain.errors import IdentityValidationError
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class ActivateUserCommand(BaseModel, Command[None]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="identity.users.activate", mode="internal"
+    )
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+    user_id: UUID
+
+
+@command_handler(ActivateUserCommand)
+class ActivateUserHandler:
+    def __init__(self, users: UserRepository) -> None:
+        self.users = users
+
+    async def execute(self, command: ActivateUserCommand) -> None:
+        user = await self.users.get_for_update(command.user_id)
+        if user is None:
+            raise IdentityValidationError("User does not exist")
+        activated = user.activate()
+        if activated == user:
+            return None
+        await self.users.save(activated)
+        await self.users.invalidate_password_setups(user.id, datetime.now(UTC))

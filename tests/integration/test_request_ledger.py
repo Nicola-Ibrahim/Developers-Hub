@@ -10,18 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.projects.create_project.command import (
+from hub.application.projects.create_project import (
     CreateProjectCommand,
 )
-from hub.application.resources.catalog.models import (
+from hub.application.resources.catalog import (
     PostgresOption,
     ResourceSize,
 )
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.request_database.command import (  # noqa: E501
+from hub.application.resources.request_database import (  # noqa: E501
     DatabaseRequest,
 )
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
@@ -185,8 +185,8 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
     try:
         admission.require_available(requested)
     except DomainError as error:
-        raise PlatformRequestError(
-            "quota_exceeded", "Resource request exceeds configured capacity", 409
+        raise HubApplicationError(
+            "quota_exceeded", "Resource request exceeds configured capacity", kind="conflict"
         ) from error
     accepted_lifecycle = lifecycle.accepted_at(admission.accepted_at)
     operation = ResourceOperation.provisioning_requested(
@@ -215,7 +215,7 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
         second = asyncio.run(register(database, registration, project_id, team_id))
         assert first == second
         assert [environment.name for environment in first.environments] == ["dev", "test"]
-        with pytest.raises(PlatformRequestError) as conflict:
+        with pytest.raises(HubApplicationError) as conflict:
             asyncio.run(
                 register(
                     database,
@@ -228,7 +228,7 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
                     team_id,
                 )
             )
-        assert conflict.value.status == 409
+        assert conflict.value.kind == "conflict"
         with Session(postgres_engine) as session:
             budget = session.get(QuotaBudget, ("project", str(project_id)))
             assert (budget.max_resources, budget.max_cpu_millis) == (3, 2000)
@@ -357,7 +357,7 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
             assert outbox_message is not None
             assert outbox_message.topic == "devops_platform.resources.process_operation"
             assert outbox_message.payload == {"operation_id": str(first.operation_id)}
-        with pytest.raises(PlatformRequestError) as conflict:
+        with pytest.raises(HubApplicationError) as conflict:
             asyncio.run(request(database, user_id, project_id, environment_id, digest="b" * 64))
         assert conflict.value.code == "idempotency_conflict"
 
@@ -423,7 +423,7 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
         accepted = asyncio.run(
             request(database, user_id, project_id, registrations[0].environments[0].id)
         )
-        with pytest.raises(PlatformRequestError) as over:
+        with pytest.raises(HubApplicationError) as over:
             asyncio.run(
                 request(
                     database,
@@ -434,7 +434,7 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
                 )
             )
         assert over.value.code == "quota_exceeded"
-        with pytest.raises(PlatformRequestError) as target_over:
+        with pytest.raises(HubApplicationError) as target_over:
             asyncio.run(
                 request(
                     database,
@@ -514,7 +514,7 @@ def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
 
         outcomes = asyncio.run(concurrent())
         accepted = [result for result in outcomes if not isinstance(result, Exception)]
-        rejected = [result for result in outcomes if isinstance(result, PlatformRequestError)]
+        rejected = [result for result in outcomes if isinstance(result, HubApplicationError)]
         assert len(accepted) == len(rejected) == 1
         assert rejected[0].code == "quota_exceeded"
         with Session(postgres_engine) as session:
@@ -582,7 +582,7 @@ def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
 
         outcomes = asyncio.run(concurrent())
         accepted = [result for result in outcomes if not isinstance(result, Exception)]
-        rejected = [result for result in outcomes if isinstance(result, PlatformRequestError)]
+        rejected = [result for result in outcomes if isinstance(result, HubApplicationError)]
         assert len(accepted) == len(rejected) == 1
         assert rejected[0].code == "quota_exceeded"
         with Session(postgres_engine) as session:
@@ -771,7 +771,7 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
             )
         )
         now = datetime.now(UTC)
-        with pytest.raises(PlatformRequestError) as missing_target:
+        with pytest.raises(HubApplicationError) as missing_target:
             asyncio.run(request(database, user_id, project_id, registration.environments[0].id))
         assert missing_target.value.code == "quota_unconfigured"
         with Session(postgres_engine) as session, session.begin():
@@ -785,7 +785,7 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
                     max_storage_bytes=2**40,
                 )
             )
-        with pytest.raises(PlatformRequestError) as wrong_environment:
+        with pytest.raises(HubApplicationError) as wrong_environment:
 
             async def invalid_environment():
                 async with AsyncSession(database) as session, session.begin():
@@ -799,6 +799,6 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
                     )
 
             asyncio.run(invalid_environment())
-        assert wrong_environment.value.status == 404
+        assert wrong_environment.value.kind == "not_found"
     finally:
         asyncio.run(database.dispose())

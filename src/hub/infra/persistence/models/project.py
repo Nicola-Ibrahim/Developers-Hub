@@ -1,4 +1,4 @@
-"""Project environments owned by the Platform project aggregate."""
+"""Project environments owned by the Hub project aggregate."""
 
 from uuid import UUID, uuid4
 

@@ -1,1 +1,0 @@
-"""ListProviderIntegrationsQuery use case."""

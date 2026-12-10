@@ -1,0 +1,48 @@
+import asyncio
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import ClassVar
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from identity.application.interfaces.security import PasswordHasher
+from identity.application.interfaces.users import UserRepository
+from identity.domain.user.password import NewPassword
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+@dataclass(frozen=True, slots=True)
+class UserCreated:
+    user_id: UUID
+    username: str
+
+
+class CreateUserCommand(BaseModel, Command[UserCreated]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="identity.users.create", mode="internal"
+    )
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+    username: str
+    password: str = Field(repr=False)
+
+
+@command_handler(CreateUserCommand)
+class CreateUserHandler:
+    def __init__(self, users: UserRepository, passwords: PasswordHasher) -> None:
+        self.users = users
+        self.passwords = passwords
+
+    async def execute(self, command: CreateUserCommand) -> UserCreated:
+        username = Username(command.username)
+        password = NewPassword(command.password)
+        now = datetime.now(UTC)
+        user = User.register(uuid4(), username, now)
+        encoded = await asyncio.to_thread(self.passwords.hash, password.value)
+
+        user_id = await self.users.add(user, encoded)
+        return UserCreated(user_id, user.username.value)

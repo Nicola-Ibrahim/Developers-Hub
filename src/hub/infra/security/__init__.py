@@ -1,1 +1,1 @@
-"""Capability-specific developer platform adapters."""
+"""Capability-specific Hub adapters."""

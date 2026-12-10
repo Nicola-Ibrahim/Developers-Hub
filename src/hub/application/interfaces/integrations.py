@@ -1,4 +1,4 @@
-"""Provider and repository access boundaries for Platform integrations."""
+"""Provider and repository access boundaries for Hub integrations."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field

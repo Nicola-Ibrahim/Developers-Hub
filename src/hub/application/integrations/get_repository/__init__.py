@@ -1,1 +1,0 @@
-"""GetRepositoryQuery use case."""

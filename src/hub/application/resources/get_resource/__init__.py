@@ -1,1 +1,0 @@
-"""Read a resource projection."""

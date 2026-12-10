@@ -1,5 +1,18 @@
 """Safe application-level authorization errors."""
 
+from typing import Literal
+
+HubFailureKind = Literal[
+    "not_found",
+    "conflict",
+    "invalid",
+    "unavailable",
+    "upstream_failure",
+    "forbidden",
+    "response_too_large",
+    "internal",
+]
+
 
 class CatalogForbidden(Exception):
     """The access context cannot read the provisioning catalog."""
@@ -11,17 +24,21 @@ class CatalogForbidden(Exception):
         super().__init__(self.message)
 
 
-class PlatformRequestError(Exception):
-    def __init__(self, code: str, message: str, status: int) -> None:
+class HubApplicationError(Exception):
+    """Expected Hub failure classified by business meaning, independent of HTTP."""
+
+    def __init__(self, code: str, message: str, *, kind: HubFailureKind) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
-        self.status = status
+        self.kind = kind
 
 
-def resource_not_found() -> PlatformRequestError:
-    return PlatformRequestError("not_found", "Resource or project not found", 404)
+def resource_not_found() -> HubApplicationError:
+    return HubApplicationError("not_found", "Resource or project not found", kind="not_found")
 
 
-def ledger_unavailable() -> PlatformRequestError:
-    return PlatformRequestError("platform_unavailable", "Platform database unavailable", 503)
+def ledger_unavailable() -> HubApplicationError:
+    return HubApplicationError(
+        "platform_unavailable", "Platform database unavailable", kind="unavailable"
+    )

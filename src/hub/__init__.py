@@ -1,1 +1,1 @@
-"""Developer platform context: catalog, resources, leases and provisioning policy."""
+"""Hub context for projects, integrations, delivery, and resource management."""

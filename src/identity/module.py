@@ -7,8 +7,18 @@ from identity.application.interfaces.security import PasswordHasher, TokenGenera
 from identity.application.interfaces.session_tokens import SessionTokenIssuer, SessionTokenVerifier
 from identity.application.interfaces.sessions import SessionRepository
 from identity.application.interfaces.users import UserRepository
-from identity.contracts import AuthenticatedPrincipal
-from identity.contracts import IdentityFacade as IdentityFacadeContract
+from identity.contracts import (
+    AuthenticatedPrincipal,
+    IdentitySessionAuthority,
+    IdentityUserDirectory,
+)
+from identity.contracts import (
+    IdentityFacade as IdentityFacadeContract,
+)
+from identity.infra.authority import (
+    SQLAlchemyIdentitySessionAuthority,
+    SQLAlchemyIdentityUserDirectory,
+)
 from identity.infra.facade import IdentityFacade
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
@@ -46,6 +56,16 @@ class IdentityModule(Provider):
     session_repository = provide(
         SQLAlchemySessionRepository,
         provides=SessionRepository,
+        scope=Scope.ACTION,
+    )
+    identity_user_directory = provide(
+        SQLAlchemyIdentityUserDirectory,
+        provides=IdentityUserDirectory,
+        scope=Scope.ACTION,
+    )
+    identity_session_authority = provide(
+        SQLAlchemyIdentitySessionAuthority,
+        provides=IdentitySessionAuthority,
         scope=Scope.ACTION,
     )
 

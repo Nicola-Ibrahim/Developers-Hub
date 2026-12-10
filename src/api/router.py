@@ -5,6 +5,12 @@ from fastapi import APIRouter, Depends
 from api.core.security.request_identity import request_identity
 from api.health.metrics import router as metrics_router
 from api.health.routes import router as health_router
+from api.hub.catalog.routes import router as catalog_router
+from api.hub.delivery.routes import router as delivery_router
+from api.hub.integrations.routes import router as integrations_router
+from api.hub.operations.routes import router as operations_router
+from api.hub.projects.routes import router as projects_router
+from api.hub.resources.routes import router as resources_router
 from api.identity.authentication.routes import (
     router as authentication_router,
 )
@@ -13,12 +19,6 @@ from api.identity.authentication.routes import (
 )
 from api.identity.profile.routes import router as profile_router
 from api.identity.sessions.routes import router as sessions_router
-from api.platform.catalog.routes import router as catalog_router
-from api.platform.delivery.routes import router as delivery_router
-from api.platform.integrations.routes import router as integrations_router
-from api.platform.operations.routes import router as operations_router
-from api.platform.projects.routes import router as projects_router
-from api.platform.resources.routes import router as resources_router
 
 router = APIRouter()
 router.include_router(health_router)
@@ -34,11 +34,11 @@ identity_router.include_router(profile_router)
 identity_router.include_router(sessions_router)
 router.include_router(identity_router)
 
-platform_router = APIRouter(prefix="/api/v1")
-platform_router.include_router(projects_router)
-platform_router.include_router(integrations_router)
-platform_router.include_router(delivery_router)
-platform_router.include_router(catalog_router)
-platform_router.include_router(resources_router)
-platform_router.include_router(operations_router)
-router.include_router(platform_router)
+hub_router = APIRouter(prefix="/api/v1")
+hub_router.include_router(projects_router)
+hub_router.include_router(integrations_router)
+hub_router.include_router(delivery_router)
+hub_router.include_router(catalog_router)
+hub_router.include_router(resources_router)
+hub_router.include_router(operations_router)
+router.include_router(hub_router)

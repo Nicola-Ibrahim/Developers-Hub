@@ -6,15 +6,15 @@ from uuid import uuid4
 import pytest
 
 from hub.application.interfaces.resources import AcceptedResourceRequest
-from hub.application.resources.delete_database.command import DeleteDatabaseCommand
-from hub.application.resources.delete_database.handler import (
+from hub.application.resources.delete_database import (
+    DeleteDatabaseCommand,
     DeleteDatabaseHandler,
 )
-from hub.application.resources.renew_lease.command import RenewDatabaseLeaseCommand
-from hub.application.resources.renew_lease.handler import (
+from hub.application.resources.renew_lease import (
+    RenewDatabaseLeaseCommand,
     RenewDatabaseLeaseHandler,
 )
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 from hub.domain.resources.resource import Resource, ResourceName, ResourceRevision
 from hub.domain.resources.specification import ResourceSpecification
 
@@ -71,7 +71,7 @@ def test_lease_renewal_maps_revision_conflict_without_persisting() -> None:
         expires_at=now + timedelta(hours=1),
     )
 
-    with pytest.raises(PlatformRequestError, match="Resource changed"):
+    with pytest.raises(HubApplicationError, match="Resource changed"):
         asyncio.run(RenewDatabaseLeaseHandler(repository).execute(command))
 
     repository.save_renewal.assert_not_awaited()

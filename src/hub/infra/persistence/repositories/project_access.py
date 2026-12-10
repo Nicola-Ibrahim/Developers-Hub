@@ -2,18 +2,18 @@
 
 from uuid import UUID
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.contracts import HubAccountDeactivation
 from hub.domain.errors import DomainError
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
     ProjectRow,
 )
-from identity.application.interfaces.project_access import IdentityProjectAccess
-from identity.infra.persistence.models.user import UserRow
+from identity.contracts import IdentityUserDirectory
 
 
 async def _project_ids_for_member(session: AsyncSession, user_id: UUID) -> tuple[UUID, ...]:
@@ -25,11 +25,12 @@ async def _project_ids_for_member(session: AsyncSession, user_id: UUID) -> tuple
     return tuple(ids.all())
 
 
-class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
+class SQLAlchemyProjectAccessRules(HubAccountDeactivation):
     """Queries and updates enforcing project membership invariants."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, identity_users: IdentityUserDirectory) -> None:
         self._session = session
+        self._identity_users = identity_users
 
     async def project_membership_role(self, user_id: UUID, project_id: UUID) -> str | None:
         role: str | None = await self._session.scalar(
@@ -72,17 +73,16 @@ class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
         return current
 
     async def active_admin_count(self, project_id: UUID) -> int:
-        count = await self._session.scalar(
-            select(func.count())
-            .select_from(ProjectMembershipRow)
-            .join(UserRow, UserRow.id == ProjectMembershipRow.user_id)
-            .where(
-                ProjectMembershipRow.project_id == project_id,
-                ProjectMembershipRow.role == "admin",
-                UserRow.is_active.is_(True),
+        admin_ids = tuple(
+            await self._session.scalars(
+                select(ProjectMembershipRow.user_id).where(
+                    ProjectMembershipRow.project_id == project_id,
+                    ProjectMembershipRow.role == "admin",
+                )
             )
         )
-        return int(count or 0)
+        active_admins = await self._identity_users.active_user_ids(admin_ids)
+        return len(active_admins)
 
     async def allow_user_deactivation(self, user_id: UUID) -> bool:
         project_ids = await _project_ids_for_member(self._session, user_id)
@@ -115,19 +115,19 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         self,
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
+        identity_users: IdentityUserDirectory,
     ) -> None:
         self._session = session
         self._rules = rules
+        self._identity_users = identity_users
 
     async def membership_state(
         self, *, user_id: UUID, project_id: UUID
     ) -> tuple[bool, ProjectRole | None, int]:
         if not await self.lock_project_membership_admin_scope(project_id):
             return False, None, 0
-        target = await self._session.scalar(
-            select(UserRow).where(UserRow.id == user_id).with_for_update(read=True)
-        )
-        if target is None or not target.is_active:
+        active_users = await self._identity_users.active_user_ids((user_id,))
+        if user_id not in active_users:
             return False, None, 0
         row = await self._session.get(
             ProjectMembershipRow, (user_id, project_id), with_for_update=True
@@ -168,17 +168,16 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
     async def list_project_members(
         self, *, project_id: UUID
     ) -> tuple[tuple[UUID, str, str, bool], ...]:
-        rows = (
+        memberships = tuple(
             await self._session.execute(
-                select(
-                    UserRow.id,
-                    UserRow.username,
-                    ProjectMembershipRow.role,
-                    UserRow.is_active,
+                select(ProjectMembershipRow.user_id, ProjectMembershipRow.role).where(
+                    ProjectMembershipRow.project_id == project_id
                 )
-                .join(UserRow, UserRow.id == ProjectMembershipRow.user_id)
-                .where(ProjectMembershipRow.project_id == project_id)
-                .order_by(UserRow.username)
             )
-        ).all()
-        return tuple((user_id, name, role, active) for user_id, name, role, active in rows)
+        )
+        profiles = await self._identity_users.profiles(tuple(user_id for user_id, _ in memberships))
+        roles: dict[UUID, str] = {user_id: role for user_id, role in memberships}
+        return tuple(
+            (profile.user_id, profile.username, roles[profile.user_id], profile.active)
+            for profile in sorted(profiles, key=lambda item: item.username)
+        )

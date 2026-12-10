@@ -6,16 +6,21 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
-from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
-from hub.application.interfaces.facade import HubFacade as HubFacadeContract
-from hub.application.interfaces.provider_execution import ExternalProviderOperation
-from hub.application.shared.errors import CatalogForbidden, PlatformRequestError, ledger_unavailable
+from hub.application.integrations.list_repositories import ListRepositoriesQuery
+from hub.application.interfaces.provider_execution import (
+    ExternalCall,
+    ExternalProviderOperation,
+    ExternalResultPersistence,
+)
+from hub.application.shared.errors import CatalogForbidden, HubApplicationError, ledger_unavailable
+from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.errors import DomainError
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
 from identity.contracts import (
     AuthenticatedPrincipal,
     IdentityAuthenticationRejected,
     IdentityServiceUnavailable,
+    IdentitySessionAuthority,
 )
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
@@ -29,6 +34,7 @@ from shared.authorization.interfaces import (
 from shared.authorization.models import AuthorizationRequest
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork
 from shared.mediator import Command, HandlerRegistry, Mediator, Query, UnsupportedCommandOrQuery
+from shared.mediator.registry import ExternalOperationRegistration
 from shared.result import Result
 
 ResultT = TypeVar("ResultT")
@@ -36,7 +42,7 @@ ActionResultT = TypeVar("ActionResultT")
 _SYSTEM_SUBJECT = UUID(int=0)
 _EXPECTED_ERRORS = (
     CatalogForbidden,
-    PlatformRequestError,
+    HubApplicationError,
     DomainError,
     AuthenticationRequired,
     AuthorizationDenied,
@@ -68,7 +74,7 @@ class HubFacade(HubFacadeContract):
         """Trusted administrative entry point for bootstrap and host operations."""
         try:
             self._assert_registered(command)
-            if getattr(type(command), "authorization_mode", None) != "internal":
+            if command.authorization.mode != "internal":
                 raise AuthorizationDenied()
             async with self._container(scope=Scope.ACTION) as action:
                 authorizer = await action.get(AuthorizationDecisionPort)
@@ -96,7 +102,7 @@ class HubFacade(HubFacadeContract):
     async def _execute(self, operation: Command[ResultT] | Query[ResultT]) -> Result[ResultT]:
         try:
             self._assert_registered(operation)
-            if getattr(type(operation), "authorization_mode", "protected") != "protected":
+            if operation.authorization.mode != "protected":
                 raise AuthorizationDenied()
             credentials = self._credentials.identity
             if not isinstance(credentials, SessionCredentials):
@@ -118,17 +124,20 @@ class HubFacade(HubFacadeContract):
                     raise identity_error
                 raise AuthenticationRequired() from identity_error
             principal = identity_result.value
+            external_registration = self._registry.external_operations.get(type(operation))
             handler_type = (
-                self._registry.commands.get(type(operation))
+                external_registration.handler_type
+                if external_registration is not None
+                else self._registry.commands.get(type(operation))
                 if isinstance(operation, Command)
                 else self._registry.queries.get(type(operation))
             )
             if handler_type is None:
                 raise UnsupportedCommandOrQuery("Unsupported command or query")
-            if getattr(handler_type, "external_provider_operation", False):
+            if external_registration is not None:
                 return await self._execute_provider_operation(
                     operation,
-                    handler_type,
+                    external_registration,
                     principal,
                     credentials,
                     session_token,
@@ -145,18 +154,19 @@ class HubFacade(HubFacadeContract):
                     authorized_operation = await self._authorized_operation(
                         facts_reader, authorizer, operation, principal.user_id
                     )
-                    result = await mediator.dispatch(authorized_operation)
                     if credentials.csrf_required:
-                        revalidated = await self._identity.authenticate(
-                            session_token,
-                            csrf_required=False,
-                            lock_session=credentials.lock_session,
-                        )
-                        if revalidated.is_fail:
-                            error = revalidated.failure.error
-                            if isinstance(error, IdentityServiceUnavailable):
-                                raise error
+                        session_authority = await action.get(IdentitySessionAuthority)
+                        try:
+                            await session_authority.validate(
+                                principal,
+                                session_token,
+                                csrf_token=credentials.csrf_token,
+                                csrf_required=True,
+                                lock_for_mutation=credentials.lock_session,
+                            )
+                        except IdentityAuthenticationRejected as error:
                             raise AuthenticationRequired() from error
+                    result = await mediator.dispatch(authorized_operation)
                     return result
 
                 try:
@@ -169,56 +179,48 @@ class HubFacade(HubFacadeContract):
     async def _execute_provider_operation(
         self,
         operation: Command[ResultT] | Query[ResultT],
-        handler_type: type[Any],
+        registration: ExternalOperationRegistration,
         principal: AuthenticatedPrincipal,
         credentials: SessionCredentials,
         session_token: str,
     ) -> Result[ResultT]:
         actor_id = principal.user_id
+        handler_type = registration.handler_type
+        external_call: ExternalCall[Any]
         async with self._container(
             context={AuthenticatedPrincipal: principal}, scope=Scope.ACTION
         ) as action:
             facts_reader = await action.get(AuthorizationFactsReader)
             authorizer = await action.get(AuthorizationDecisionPort)
             unit = await action.get(SqlAlchemyUnitOfWork)
-            handler = cast(ExternalProviderOperation[Any, Any, Any], await action.get(handler_type))
+            handler = cast(ExternalProviderOperation[Any, Any], await action.get(handler_type))
 
-            async def prepare() -> tuple[Command[ResultT] | Query[ResultT], Any]:
+            async def prepare() -> tuple[Command[ResultT] | Query[ResultT], ExternalCall[Any]]:
                 authorized = await self._authorized_operation(
                     facts_reader, authorizer, operation, actor_id
                 )
+                if credentials.csrf_required:
+                    await self._validate_identity_in_action(
+                        action, principal, session_token, credentials
+                    )
                 return authorized, await handler.prepare_external(authorized)
 
             try:
-                authorized_operation, prepared = await unit.run(prepare)
+                authorized_operation, external_call = await unit.run(prepare)
             except DatabaseUnavailable as error:
                 raise ledger_unavailable() from error
 
         if credentials.csrf_required:
-            revalidated = await self._identity.authenticate(
-                session_token,
-                csrf_required=False,
-                lock_session=credentials.lock_session,
+            self._require_authentication(
+                await self._identity.authenticate(
+                    session_token,
+                    csrf_required=False,
+                    lock_session=credentials.lock_session,
+                )
             )
-            if revalidated.is_fail:
-                identity_error = revalidated.failure.error
-                if isinstance(identity_error, IdentityServiceUnavailable):
-                    raise identity_error
-                raise AuthenticationRequired() from identity_error
-        provider_result = await handler.execute_external(authorized_operation, prepared)
-        if not getattr(handler_type, "persists_provider_result", False):
+        provider_result = await external_call.execute()
+        if not registration.persists_result:
             return Result.ok(cast(ResultT, provider_result))
-
-        revalidated = await self._identity.authenticate(
-            session_token,
-            csrf_required=False,
-            lock_session=credentials.lock_session,
-        )
-        if revalidated.is_fail:
-            identity_error = revalidated.failure.error
-            if isinstance(identity_error, IdentityServiceUnavailable):
-                raise identity_error
-            raise AuthenticationRequired() from identity_error
 
         async with self._container(
             context={AuthenticatedPrincipal: principal}, scope=Scope.ACTION
@@ -226,19 +228,51 @@ class HubFacade(HubFacadeContract):
             facts_reader = await action.get(AuthorizationFactsReader)
             authorizer = await action.get(AuthorizationDecisionPort)
             unit = await action.get(SqlAlchemyUnitOfWork)
-            persistence_handler = await action.get(handler_type)
+            persistence_handler = cast(
+                ExternalResultPersistence[Any, Any, ResultT], await action.get(handler_type)
+            )
 
             async def persist() -> ResultT:
                 authorized = await self._authorized_operation(
                     facts_reader, authorizer, operation, actor_id
                 )
-                persist_result = persistence_handler.persist_external
-                return cast(ResultT, await persist_result(authorized, provider_result))
+                if credentials.csrf_required:
+                    await self._validate_identity_in_action(
+                        action, principal, session_token, credentials
+                    )
+                return await persistence_handler.persist_external(authorized, provider_result)
 
             try:
                 return Result.ok(await unit.run(persist))
             except DatabaseUnavailable as error:
                 raise ledger_unavailable() from error
+
+    async def _validate_identity_in_action(
+        self,
+        action: AsyncContainer,
+        principal: AuthenticatedPrincipal,
+        session_token: str,
+        credentials: SessionCredentials,
+    ) -> None:
+        authority = await action.get(IdentitySessionAuthority)
+        try:
+            await authority.validate(
+                principal,
+                session_token,
+                csrf_token=credentials.csrf_token,
+                csrf_required=credentials.csrf_required,
+                lock_for_mutation=credentials.lock_session,
+            )
+        except IdentityAuthenticationRejected as error:
+            raise AuthenticationRequired() from error
+
+    @staticmethod
+    def _require_authentication(result: Result[AuthenticatedPrincipal]) -> None:
+        if result.is_fail:
+            error = result.failure.error
+            if isinstance(error, IdentityServiceUnavailable):
+                raise error
+            raise AuthenticationRequired() from error
 
     async def _authorized_operation(
         self,
@@ -269,7 +303,9 @@ class HubFacade(HubFacadeContract):
     @staticmethod
     def _denied(reason: str | None) -> Exception:
         if reason == "not_found":
-            return PlatformRequestError("not_found", "Resource or project not found", 404)
+            return HubApplicationError(
+                "not_found", "Resource or project not found", kind="not_found"
+            )
         return CatalogForbidden()
 
     def _assert_registered(self, operation: object) -> None:

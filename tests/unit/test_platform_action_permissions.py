@@ -2,8 +2,8 @@
 
 from uuid import uuid4
 
-from hub.application.projects.get_project.query import GetProjectQuery
-from hub.application.projects.list_projects.query import ListProjectsQuery
+from hub.application.projects.get_project import GetProjectQuery
+from hub.application.projects.list_projects import ListProjectsQuery
 from hub.authorization import authorization_facts
 from shared.authorization.dispatch import authorization_action_for
 

@@ -8,67 +8,50 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from hub.application.interfaces.project_directory import ProjectReferences
-from hub.application.projects.create_project.command import CreateProjectCommand
-from hub.application.projects.create_project.handler import (
+from hub.application.projects.create_project import (
+    CreateProjectCommand,
     CreateProjectHandler,
 )
-from hub.application.projects.get_project.handler import (
-    ReadProjectHandler,
-)
-from hub.application.projects.get_project.query import (
+from hub.application.projects.get_project import (
     GetProjectQuery,
+    ReadProjectHandler,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
-from hub.application.projects.update_project.command import UpdateProjectCommand
-from hub.application.projects.update_project.handler import UpdateProjectHandler
-from hub.application.resources.catalog.catalog import (
+from hub.application.projects.update_project import UpdateProjectCommand, UpdateProjectHandler
+from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
-)
-from hub.application.resources.catalog.handler import (
-    ReadCatalogQueryHandler,
-)
-from hub.application.resources.catalog.models import (
+    ListCatalogQuery,
     PostgresOption,
+    ReadCatalogQueryHandler,
     ResourceSize,
 )
-from hub.application.resources.catalog.query import ListCatalogQuery
-from hub.application.resources.get_operation.handler import (
+from hub.application.resources.get_operation import (
+    GetOperationQuery,
     ReadOperationHandler,
 )
-from hub.application.resources.get_operation.query import (
-    GetOperationQuery,
-)
-from hub.application.resources.get_resource.handler import (
+from hub.application.resources.get_resource import (
+    GetResourceQuery,
     ReadResourceHandler,
 )
-from hub.application.resources.get_resource.query import (
-    GetResourceQuery,
-)
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.list_resources.handler import (
-    ReadResourcesHandler,
-)
-from hub.application.resources.list_resources.query import (
+from hub.application.resources.list_resources import (
     ListResourcesQuery,
+    ReadResourcesHandler,
 )
 from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resources.request_database.command import (  # noqa: E501
+from hub.application.resources.request_database import (  # noqa: E501  # noqa: E501
+    AcceptedDatabaseRequest,
     DatabaseRequest,
     RequestDatabaseCommand,
-)
-from hub.application.resources.request_database.handler import (  # noqa: E501
     RequestDatabaseHandler,
 )
-from hub.application.resources.request_database.result import (
-    AcceptedDatabaseRequest,
-)
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
@@ -276,7 +259,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             environment_ids=(UUID(int=81),),
         )
 
-        with self.assertRaises(PlatformRequestError):
+        with self.assertRaises(HubApplicationError):
             await UpdateProjectHandler(repository).execute(
                 UpdateProjectCommand(project_id=PROJECT_ID, name="new-name")
             )
@@ -301,7 +284,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             PRINCIPAL,
         )
 
-        with self.assertRaises(PlatformRequestError) as caught:
+        with self.assertRaises(HubApplicationError) as caught:
             await service.execute(
                 RequestDatabaseCommand(
                     project_id=PROJECT_ID,
@@ -310,7 +293,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
-        self.assertEqual(caught.exception.status, 503)
+        self.assertEqual(caught.exception.kind, "unavailable")
         self.assertEqual([call[0] for call in repository.calls], ["replay_request"])
 
     async def test_supported_option_uses_catalog_limits_and_acceptance_expiry(self) -> None:
@@ -360,7 +343,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             PRINCIPAL,
         )
 
-        with self.assertRaises(PlatformRequestError) as caught:
+        with self.assertRaises(HubApplicationError) as caught:
             await service.execute(
                 RequestDatabaseCommand(
                     project_id=PROJECT_ID,
@@ -369,7 +352,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
-        self.assertEqual(caught.exception.status, 422)
+        self.assertEqual(caught.exception.kind, "invalid")
         self.assertNotIn("accept_database_request", [call[0] for call in repository.calls])
 
     async def test_replay_returns_original_ids_before_disabled_catalog_check(self) -> None:
@@ -397,7 +380,9 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idempotency_conflict_propagates_without_acceptance(self) -> None:
         repository = FakePlatformLedgerRepository()
-        repository.replay_error = PlatformRequestError("idempotency_conflict", "Conflict", 409)
+        repository.replay_error = HubApplicationError(
+            "idempotency_conflict", "Conflict", kind="conflict"
+        )
         service = RequestDatabaseHandler(
             repository,
             ApprovedPostgresCatalog(),
@@ -406,7 +391,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             PRINCIPAL,
         )
 
-        with self.assertRaises(PlatformRequestError) as caught:
+        with self.assertRaises(HubApplicationError) as caught:
             await service.execute(
                 RequestDatabaseCommand(
                     project_id=PROJECT_ID,
@@ -415,7 +400,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
-        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(caught.exception.kind, "conflict")
         self.assertNotIn("accept_database_request", [call[0] for call in repository.calls])
 
     def test_resource_query_bounds_pagination(self) -> None:
@@ -431,27 +416,27 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_project_and_resource_reads_hide_other_project_or_missing_records(self) -> None:
         repository = FakePlatformLedgerRepository()
 
-        with self.assertRaises(PlatformRequestError) as project_error:
+        with self.assertRaises(HubApplicationError) as project_error:
             await ReadProjectHandler(repository).execute(
                 GetProjectQuery(project_id=OTHER_PROJECT_ID)
             )
         self.assertEqual(repository.calls, [("get_project", OTHER_PROJECT_ID)])
-        with self.assertRaises(PlatformRequestError):
+        with self.assertRaises(HubApplicationError):
             await ReadProjectHandler(repository).execute(GetProjectQuery(project_id=PROJECT_ID))
-        with self.assertRaises(PlatformRequestError) as resource_error:
+        with self.assertRaises(HubApplicationError) as resource_error:
             await ReadResourceHandler(repository).execute(GetResourceQuery(resource_id=RESOURCE_ID))
-        with self.assertRaises(PlatformRequestError) as operation_error:
+        with self.assertRaises(HubApplicationError) as operation_error:
             await ReadOperationHandler(repository).execute(
                 GetOperationQuery(operation_id=OPERATION_ID)
             )
 
         self.assertEqual(
             (
-                project_error.exception.status,
-                resource_error.exception.status,
-                operation_error.exception.status,
+                project_error.exception.kind,
+                resource_error.exception.kind,
+                operation_error.exception.kind,
             ),
-            (404, 404, 404),
+            ("not_found", "not_found", "not_found"),
         )
         self.assertEqual(
             repository.calls,

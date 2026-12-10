@@ -6,7 +6,7 @@ from zipfile import BadZipFile, ZipFile
 import httpx
 
 from hub.application.interfaces.integrations import AvailableRepository, GitHubProvider
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 
 
 class GitHubProviderAdapter(GitHubProvider):
@@ -17,8 +17,8 @@ class GitHubProviderAdapter(GitHubProvider):
         data = await self._request(access_token, "GET", "/user")
         login = self._object(data).get("login")
         if not isinstance(login, str) or not login:
-            raise PlatformRequestError(
-                "provider_response_invalid", "GitHub response was invalid", 502
+            raise HubApplicationError(
+                "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
             )
         return login
 
@@ -105,8 +105,10 @@ class GitHubProviderAdapter(GitHubProvider):
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
                     if size > 25_000_000:
-                        raise PlatformRequestError(
-                            "workflow_logs_too_large", "Workflow logs exceed the size limit", 413
+                        raise HubApplicationError(
+                            "workflow_logs_too_large",
+                            "Workflow logs exceed the size limit",
+                            kind="response_too_large",
                         )
                     chunks.append(chunk)
         try:
@@ -119,8 +121,10 @@ class GitHubProviderAdapter(GitHubProvider):
                     info = archive.getinfo(name)
                     expanded_size += info.file_size
                     if expanded_size > 25_000_000:
-                        raise PlatformRequestError(
-                            "workflow_logs_too_large", "Workflow logs exceed the size limit", 413
+                        raise HubApplicationError(
+                            "workflow_logs_too_large",
+                            "Workflow logs exceed the size limit",
+                            kind="response_too_large",
                         )
                     data = archive.read(name)
                     logs.append((name, data.decode("utf-8", errors="replace")))
@@ -219,8 +223,8 @@ class GitHubProviderAdapter(GitHubProvider):
                     method, path, headers=headers, params=params, json=json
                 )
             except httpx.HTTPError as error:
-                raise PlatformRequestError(
-                    "provider_unavailable", "GitHub is unavailable", 503
+                raise HubApplicationError(
+                    "provider_unavailable", "GitHub is unavailable", kind="unavailable"
                 ) from error
         self._check(response, expected)
         if response.status_code == 204:
@@ -237,8 +241,8 @@ class GitHubProviderAdapter(GitHubProvider):
         self, access_token: str, *, follow_redirects: bool = False
     ) -> tuple[httpx.AsyncClient, dict[str, str]]:
         if not access_token:
-            raise PlatformRequestError(
-                "connector_unavailable", "GitHub connector is unavailable", 503
+            raise HubApplicationError(
+                "connector_unavailable", "GitHub connector is unavailable", kind="unavailable"
             )
         return httpx.AsyncClient(
             base_url=self.api_url, timeout=20.0, follow_redirects=follow_redirects
@@ -254,19 +258,19 @@ class GitHubProviderAdapter(GitHubProvider):
         if response.status_code in expected:
             return
         if response.status_code == 404:
-            raise PlatformRequestError(
-                "provider_resource_not_found", "GitHub resource was not found", 404
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
             )
         if response.status_code in {401, 403}:
-            raise PlatformRequestError(
-                "provider_access_denied", "GitHub denied connector access", 403
+            raise HubApplicationError(
+                "provider_access_denied", "GitHub denied connector access", kind="forbidden"
             )
         if response.status_code == 422:
-            raise PlatformRequestError(
-                "provider_request_invalid", "GitHub rejected the request", 422
+            raise HubApplicationError(
+                "provider_request_invalid", "GitHub rejected the request", kind="invalid"
             )
-        raise PlatformRequestError(
-            "provider_unavailable", "GitHub request could not be completed", 502
+        raise HubApplicationError(
+            "provider_unavailable", "GitHub request could not be completed", kind="upstream_failure"
         )
 
     @staticmethod
@@ -283,5 +287,7 @@ class GitHubProviderAdapter(GitHubProvider):
         return data
 
     @staticmethod
-    def _invalid_response() -> PlatformRequestError:
-        return PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
+    def _invalid_response() -> HubApplicationError:
+        return HubApplicationError(
+            "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+        )

@@ -13,8 +13,8 @@ from api.app import create_app
 from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
-from hub.application.resources.catalog.query import ListCatalogQuery
-from identity.application.profile.update_profile.command import UpdateProfileCommand
+from hub.application.resources.catalog import ListCatalogQuery
+from identity.application.profile.update_profile import UpdateProfileCommand
 from identity.infra.persistence.models.user import UserRow
 from shared.authorization.dispatch import authorization_action_for
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable

@@ -11,19 +11,17 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
-from api.platform.resources.schemas import RenewRequest, ResourceRequest, ResourceView
+from api.hub.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
-from hub.application.interfaces.facade import HubFacade
-from hub.application.resources.catalog.catalog import (
+from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
-)
-from hub.application.resources.catalog.handler import (
+    ListCatalogQuery,
     ReadCatalogQueryHandler,
 )
-from hub.application.resources.catalog.query import ListCatalogQuery
+from hub.contracts import HubFacade
 from identity.application.interfaces.users import UserProfile
-from identity.application.profile.get_profile.query import GetProfileQuery
+from identity.application.profile.get_profile import GetProfileQuery
 from identity.contracts import AuthenticatedPrincipal, IdentityFacade
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe

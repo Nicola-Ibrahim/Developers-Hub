@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import replace
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -15,19 +16,26 @@ from hub.infra.persistence.authorization import (
 )
 from hub.infra.persistence.models.integrations import ProviderIntegrationRow
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
+from identity.contracts import IdentityUserDirectory
 from shared.authorization.models import AuthorizationRequest
+from shared.mediator.messages import Command, Query
 
 
 class AuthorizationFactsReader(ABC):
     @abstractmethod
-    async def read(self, *, subject_id: UUID, operation: object) -> AuthorizationRequest: ...
+    async def read(
+        self, *, subject_id: UUID, operation: Command[Any] | Query[Any]
+    ) -> AuthorizationRequest: ...
 
 
 class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, identity_users: IdentityUserDirectory) -> None:
         self._session = session
+        self._identity_users = identity_users
 
-    async def read(self, *, subject_id: UUID, operation: object) -> AuthorizationRequest:
+    async def read(
+        self, *, subject_id: UUID, operation: Command[Any] | Query[Any]
+    ) -> AuthorizationRequest:
         requested_project = getattr(operation, "project_id", None)
         resource_project = await target_project_id(self._session, operation)
         actual_project = resource_project or requested_project
@@ -36,6 +44,7 @@ class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
             role = (
                 await project_roles_for_operation(
                     self._session,
+                    self._identity_users,
                     subject_id,
                     (actual_project,),
                     membership_target_id=getattr(operation, "user_id", None),

@@ -1,0 +1,66 @@
+from dataclasses import dataclass
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from hub.application.delivery.provider import connector_for
+from hub.application.interfaces.integrations import (
+    GitHubProvider,
+    IntegrationRepository,
+)
+from hub.application.interfaces.provider_execution import ExternalCall
+from shared.mediator import AuthorizationMetadata, Command, external_command_handler
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowTriggered:
+    repository_id: UUID
+    workflow_id: str
+
+
+class TriggerWorkflowCommand(BaseModel, Command[WorkflowTriggered]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.workflows.trigger", resource="workflow"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+    workflow_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    branch: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9._/-]+$")
+    inputs: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+@external_command_handler(TriggerWorkflowCommand)
+class TriggerWorkflowHandler:
+    def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
+        self.integrations, self.github = integrations, github
+
+    async def prepare_external(
+        self, command: TriggerWorkflowCommand
+    ) -> ExternalCall[WorkflowTriggered]:
+        if any(len(key) > 100 or len(value) > 1000 for key, value in command.inputs.items()):
+            from hub.application.shared.errors import HubApplicationError
+
+            raise HubApplicationError(
+                "workflow_input_invalid", "Workflow inputs are invalid", kind="invalid"
+            )
+        access = await connector_for(
+            self.integrations,
+            command.project_id,
+            command.repository_id,
+        )
+        github = self.github
+
+        async def invoke() -> WorkflowTriggered:
+            await github.trigger_workflow(
+                access.credential.access_token,
+                access.slug,
+                command.workflow_id,
+                command.branch,
+                command.inputs,
+            )
+            return WorkflowTriggered(command.repository_id, command.workflow_id)
+
+        return ExternalCall(invoke)

@@ -1,1 +1,0 @@
-"""Read an operation projection."""

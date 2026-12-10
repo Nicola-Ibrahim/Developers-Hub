@@ -5,23 +5,18 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.projects.list_project_members.handler import (
+from hub.application.projects.list_project_members import (
     ListProjectMembersHandler,
-)
-from hub.application.projects.list_project_members.query import (
     ListProjectMembersQuery,
 )
-from hub.application.projects.manage_project_membership.command import (
+from hub.application.projects.manage_project_membership import (
     ManageProjectMembershipCommand,
-)
-from hub.application.projects.manage_project_membership.handler import (
     ManageProjectMembershipHandler,
 )
 from hub.domain.errors import InvalidProjectRole
 from identity.application.authentication import session_validation
 from identity.application.interfaces.sessions import SessionAuthenticationState
-from identity.application.users.create_user.command import CreateUserCommand
-from identity.application.users.create_user.handler import CreateUserHandler
+from identity.application.users.create_user import CreateUserCommand, CreateUserHandler
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import SessionAuthenticationRejected
 from identity.domain.session.expiry import SessionExpiry

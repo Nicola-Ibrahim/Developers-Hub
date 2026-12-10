@@ -5,15 +5,25 @@ from dataclasses import replace
 
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
+from shared.mediator.messages import Command, Query
 
 
 def authorization_action_for(command_or_query: object) -> str:
-    request_type = (
-        command_or_query if isinstance(command_or_query, type) else type(command_or_query)
-    )
-    configured = getattr(request_type, "authorization_action", None)
-    if isinstance(configured, str) and configured:
-        return configured
+    if isinstance(command_or_query, type):
+        if not issubclass(command_or_query, (Command, Query)):
+            raise ValueError(
+                f"No stable authorization action is configured for {command_or_query.__qualname__}"
+            )
+        authorization = command_or_query.authorization
+        request_type = command_or_query
+    elif isinstance(command_or_query, Command | Query):
+        authorization = command_or_query.authorization
+        request_type = type(command_or_query)
+    else:
+        invalid_type = type(command_or_query).__qualname__
+        raise ValueError(f"No stable authorization action is configured for {invalid_type}")
+    if authorization.action:
+        return authorization.action
     raise ValueError(
         f"No stable authorization action is configured for {request_type.__qualname__}"
     )

@@ -5,8 +5,8 @@ from dishka import Scope
 
 from api.composition import make_api_container
 from backend_settings import BackendSettings
-from hub.application.resources.list_resources.handler import ReadResourcesHandler
-from hub.application.resources.request_database.handler import (  # noqa: E501
+from hub.application.resources.list_resources import ReadResourcesHandler
+from hub.application.resources.request_database import (  # noqa: E501
     RequestDatabaseHandler,
 )
 from identity.contracts import AuthenticatedPrincipal

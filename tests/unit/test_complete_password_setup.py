@@ -2,8 +2,10 @@ import asyncio
 
 import pytest
 
-from identity.application.users.complete_password_setup.command import CompletePasswordSetupCommand
-from identity.application.users.complete_password_setup.handler import CompletePasswordSetupHandler
+from identity.application.users.complete_password_setup import (
+    CompletePasswordSetupCommand,
+    CompletePasswordSetupHandler,
+)
 from identity.domain.errors import IdentityValidationError
 
 

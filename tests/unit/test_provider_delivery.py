@@ -7,7 +7,7 @@ from cryptography.fernet import Fernet
 
 from hub.application.delivery.provider import connector_for, deployment, workflow, workflow_run
 from hub.application.interfaces.integrations import ProviderIntegrationCredential, RepositoryDetails
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 
@@ -18,9 +18,9 @@ def test_provider_credential_cipher_binds_ciphertext_to_connector_and_key():
     ciphertext = cipher.encrypt(connector_id, "github-secret")
 
     assert cipher.decrypt(connector_id, ciphertext, "key-a") == "github-secret"
-    with pytest.raises(PlatformRequestError):
+    with pytest.raises(HubApplicationError):
         cipher.decrypt(uuid4(), ciphertext, "key-a")
-    with pytest.raises(PlatformRequestError):
+    with pytest.raises(HubApplicationError):
         cipher.decrypt(connector_id, ciphertext, "key-b")
 
 
@@ -106,5 +106,5 @@ def test_external_provider_records_map_to_distinct_delivery_contracts():
 
 
 def test_provider_run_identifiers_must_be_numeric():
-    with pytest.raises(PlatformRequestError):
+    with pytest.raises(HubApplicationError):
         workflow_run({"id": "5/../../admin"})

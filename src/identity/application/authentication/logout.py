@@ -1,0 +1,37 @@
+from datetime import UTC, datetime
+from typing import ClassVar
+
+from pydantic import BaseModel, ConfigDict
+
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.sessions.revoke_session import revoke_session
+from identity.contracts import AuthenticatedPrincipal
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class LogoutCommand(BaseModel, Command[None]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="identity.sessions.logout"
+    )
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+@command_handler(LogoutCommand)
+class LogoutHandler:
+    def __init__(
+        self,
+        sessions: SessionRepository,
+        principal: AuthenticatedPrincipal,
+    ) -> None:
+        self.sessions = sessions
+        self.principal = principal
+
+    async def execute(self, command: LogoutCommand) -> None:
+        now = datetime.now(UTC)
+        await revoke_session(
+            self.sessions,
+            user_id=self.principal.user_id,
+            session_id=self.principal.session_id,
+            at=now,
+        )

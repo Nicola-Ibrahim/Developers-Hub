@@ -1,1 +1,0 @@
-"""ListRepositoriesQuery use case."""

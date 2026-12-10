@@ -4,13 +4,11 @@ import asyncio
 import unittest
 from uuid import UUID
 
-from hub.application.resources.catalog.catalog import (
+from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
-)
-from hub.application.resources.catalog.handler import (
+    ListCatalogQuery,
     ReadCatalogQueryHandler,
 )
-from hub.application.resources.catalog.query import ListCatalogQuery
 
 
 class ReadCatalogTests(unittest.TestCase):

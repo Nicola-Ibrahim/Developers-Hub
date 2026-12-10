@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, cast
 
-from shared.mediator.errors import UnsupportedCommandOrQuery
+from shared.mediator.errors import ExternalOperationRequiresFacade, UnsupportedCommandOrQuery
 from shared.mediator.messages import Command, Query
 from shared.mediator.registry import HandlerRegistry
 
@@ -38,6 +38,10 @@ class Mediator:
     async def dispatch[ResponseT](
         self, command_or_query: Command[ResponseT] | Query[ResponseT]
     ) -> ResponseT:
+        if type(command_or_query) in self._registry.external_operations:
+            raise ExternalOperationRequiresFacade(
+                "Provider operations must be dispatched by the bounded-context facade"
+            )
         if isinstance(command_or_query, Command):
             kind = "command"
             handler_type = self._registry.commands.get(type(command_or_query))

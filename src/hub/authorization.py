@@ -1,13 +1,15 @@
 """Build OPA input from identifiers and authorization facts trusted by the Module."""
 
+from typing import Any
 from uuid import UUID
 
 from shared.authorization.interfaces import AuthorizationDenied
 from shared.authorization.models import AuthorizationRequest
+from shared.mediator.messages import Command, Query
 
 
 def authorization_facts(
-    command_or_query: object,
+    command_or_query: Command[Any] | Query[Any],
     *,
     actor_id: UUID,
     project_id: UUID | None,
@@ -17,7 +19,7 @@ def authorization_facts(
     repository_role: str | None = None,
 ) -> AuthorizationRequest:
     """Form the policy request without adding wrappers to commands or queries."""
-    kind = getattr(command_or_query, "authorization_resource", None)
+    kind = command_or_query.authorization.resource
     if not isinstance(kind, str) or not kind:
         raise AuthorizationDenied()
     resource_id = next(
@@ -38,7 +40,7 @@ def authorization_facts(
     )
     return AuthorizationRequest(
         subject_id=actor_id,
-        action=getattr(command_or_query, "authorization_action", ""),
+        action=command_or_query.authorization.action or "",
         resource_kind=kind,
         resource_id=resource_id,
         project_id=project_id,

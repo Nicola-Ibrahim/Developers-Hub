@@ -10,13 +10,11 @@ from hub.application.interfaces.resources import (
     DatabaseCredentials,
     ResourceConnectionSecret,
 )
-from hub.application.resources.read_connection.handler import (
+from hub.application.resources.read_connection import (
+    GetDatabaseConnectionQuery,
     GetDatabaseConnectionQueryHandler,
 )
-from hub.application.resources.read_connection.query import (
-    GetDatabaseConnectionQuery,
-)
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.resource import DesiredState, Resource, ResourceName, ResourceStatus
 from hub.domain.resources.specification import ResourceSpecification
@@ -29,7 +27,7 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
 
     _project_id, resource_id = uuid4(), uuid4()
 
-    with pytest.raises(PlatformRequestError) as error:
+    with pytest.raises(HubApplicationError) as error:
         asyncio.run(
             GetDatabaseConnectionQueryHandler(Repository(), None).execute(
                 GetDatabaseConnectionQuery(resource_id=resource_id)

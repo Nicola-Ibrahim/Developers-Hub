@@ -1,0 +1,52 @@
+from dataclasses import dataclass
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from hub.application.delivery.provider import connector_for
+from hub.application.interfaces.integrations import (
+    GitHubProvider,
+    IntegrationRepository,
+)
+from hub.application.interfaces.provider_execution import ExternalCall
+from shared.mediator import AuthorizationMetadata, Command, external_command_handler
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowRunRetried:
+    repository_id: UUID
+    run_id: str
+
+
+class RetryWorkflowCommand(BaseModel, Command[WorkflowRunRetried]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.workflow_runs.retry", resource="workflow"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+    run_id: str = Field(pattern=r"^[0-9]{1,20}$")
+
+
+@external_command_handler(RetryWorkflowCommand)
+class RetryWorkflowHandler:
+    def __init__(self, integrations: IntegrationRepository, github: GitHubProvider) -> None:
+        self.integrations, self.github = integrations, github
+
+    async def prepare_external(
+        self, command: RetryWorkflowCommand
+    ) -> ExternalCall[WorkflowRunRetried]:
+        access = await connector_for(
+            self.integrations,
+            command.project_id,
+            command.repository_id,
+        )
+        github = self.github
+
+        async def invoke() -> WorkflowRunRetried:
+            await github.retry_workflow(access.credential.access_token, access.slug, command.run_id)
+            return WorkflowRunRetried(command.repository_id, command.run_id)
+
+        return ExternalCall(invoke)

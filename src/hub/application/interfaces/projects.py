@@ -3,8 +3,8 @@
 from abc import ABC, abstractmethod
 from uuid import UUID
 
-from hub.application.projects.list_project_members.query import ProjectMemberDetails
 from hub.application.projects.result import ProjectDetails
+from hub.application.shared.dto import ProjectMemberDetails
 from hub.domain.projects.membership import ProjectMembership, ProjectRole
 from hub.domain.projects.project import Project
 

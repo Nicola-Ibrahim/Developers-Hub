@@ -14,8 +14,8 @@ from api.identity.profile.schemas import (
     ProfileResponse,
     UpdateProfileRequest,
 )
-from identity.application.profile.get_profile.query import GetProfileQuery
-from identity.application.profile.update_profile.command import UpdateProfileCommand
+from identity.application.profile.get_profile import GetProfileQuery
+from identity.application.profile.update_profile import UpdateProfileCommand
 from identity.contracts import IdentityFacade
 
 router = APIRouter()

@@ -19,7 +19,7 @@ from hub.application.resources.read_models import (
     ResourceDetails,
 )
 from hub.application.shared.errors import (
-    PlatformRequestError,
+    HubApplicationError,
     ledger_unavailable,
     resource_not_found,
 )
@@ -109,10 +109,10 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             if prior is None:
                 return None
             if prior.request_hash != request_hash:
-                raise PlatformRequestError(
+                raise HubApplicationError(
                     "idempotency_conflict",
                     "Idempotency key was already used for a different request",
-                    409,
+                    kind="conflict",
                 )
             operation = await self._session.get(Operation, prior.operation_id)
             if operation is None:
@@ -122,7 +122,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 prior.operation_id,
                 cast(OperationStatus, operation.status),
             )
-        except PlatformRequestError:
+        except HubApplicationError:
             raise
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
@@ -212,8 +212,8 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise resource_not_found()
         secret = await self._session.get(ResourceSecret, resource.id)
         if secret is None or resource.endpoint is None:
-            raise PlatformRequestError(
-                "resource_not_ready", "Resource access is not available", 409
+            raise HubApplicationError(
+                "resource_not_ready", "Resource access is not available", kind="conflict"
             )
         return ResourceConnectionSecret(
             resource_id=resource.id,
@@ -367,7 +367,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             )
             await self._session.flush()
             return AcceptedResourceRequest(resource_id, operation.id, operation.status)
-        except PlatformRequestError:
+        except HubApplicationError:
             raise
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
@@ -412,8 +412,10 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                     .with_for_update()
                 )
                 if budget is None:
-                    raise PlatformRequestError(
-                        "quota_unconfigured", "Required resource quota is not configured", 503
+                    raise HubApplicationError(
+                        "quota_unconfigured",
+                        "Required resource quota is not configured",
+                        kind="unavailable",
                     )
                 budgets[(scope, scope_id)] = budget
 
@@ -429,10 +431,10 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             )
             if prior is not None:
                 if prior.request_hash != request_hash:
-                    raise PlatformRequestError(
+                    raise HubApplicationError(
                         "idempotency_conflict",
                         "Idempotency key was already used for a different request",
-                        409,
+                        kind="conflict",
                     )
                 operation = await self._session.get(Operation, prior.operation_id)
                 if operation is None:
@@ -491,7 +493,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 ),
                 accepted_at=accepted_at.astimezone(UTC),
             )
-        except PlatformRequestError:
+        except HubApplicationError:
             raise
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc

@@ -6,14 +6,18 @@ from uuid import uuid4
 from dishka import Scope
 from handler_registries import HUB_HANDLERS
 
-from hub.application.delivery.list_workflows.query import ListWorkflowsQuery
-from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
-from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
-from hub.application.projects.get_project.handler import ReadProjectHandler
-from hub.application.projects.get_project.query import GetProjectQuery
+from hub.application.delivery.list_workflows import ListWorkflowsQuery
+from hub.application.integrations.connect_repository import ConnectRepositoryCommand
+from hub.application.integrations.list_repositories import ListRepositoriesQuery
+from hub.application.interfaces.provider_execution import ExternalCall
+from hub.application.projects.get_project import GetProjectQuery, ReadProjectHandler
 from hub.infra.facade import HubFacade
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
-from identity.contracts import AuthenticatedPrincipal, IdentityServiceUnavailable
+from identity.contracts import (
+    AuthenticatedPrincipal,
+    IdentityServiceUnavailable,
+    IdentitySessionAuthority,
+)
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.interfaces import AuthenticationRequired, AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision, AuthorizationRequest
@@ -61,6 +65,14 @@ class _Container:
             return self.reader
         if dependency is AuthorizationDecisionPort:
             return self.authorizer
+        if dependency is IdentitySessionAuthority:
+            container = self
+
+            class SessionAuthority:
+                async def validate(self, *_args, **_kwargs):
+                    assert container.action_open and container.in_transaction
+
+            return SessionAuthority()
         if dependency is SqlAlchemyUnitOfWork:
             container = self
 
@@ -236,24 +248,22 @@ def test_external_provider_execution_happens_after_action_session_closes():
     container = None
 
     class Handler:
-        external_provider_operation = True
-
-        async def execute(self, query):
-            prepared = await self.prepare_external(query)
-            return await self.execute_external(query, prepared)
-
         async def prepare_external(self, query):
             assert container.action_open
             assert container.in_transaction
-            return "connector-credential"
 
-        async def execute_external(self, query, prepared):
-            assert prepared == "connector-credential"
-            assert not container.action_open
-            assert not container.in_transaction
-            return "provider-result"
+            async def invoke():
+                assert not container.action_open
+                assert not container.in_transaction
+                return "provider-result"
 
-    registry = HandlerRegistry(queries=((ListWorkflowsQuery, Handler),), commands=())
+            return ExternalCall(invoke)
+
+    registry = HandlerRegistry(
+        queries=((ListWorkflowsQuery, Handler),),
+        commands=(),
+        external_operations=((ListWorkflowsQuery, Handler, False),),
+    )
     container = _Container(reader, authorizer, Handler(), Handler)
     reader.container = authorizer.container = container
     facade = HubFacade(
@@ -279,20 +289,14 @@ def test_provider_result_is_persisted_in_a_new_authorized_action():
     container = None
 
     class Handler:
-        external_provider_operation = True
-        persists_provider_result = True
-
-        async def execute(self, command):
-            raise AssertionError("Facade must execute external phases")
-
         async def prepare_external(self, command):
             assert container.action_open and container.in_transaction
-            return "connector-credential"
 
-        async def execute_external(self, command, prepared):
-            assert prepared == "connector-credential"
-            assert not container.action_open and not container.in_transaction
-            return "validated-provider-repository"
+            async def invoke():
+                assert not container.action_open and not container.in_transaction
+                return "validated-provider-repository"
+
+            return ExternalCall(invoke)
 
         async def persist_external(self, command, provider_result):
             assert container.action_open and container.in_transaction
@@ -300,7 +304,11 @@ def test_provider_result_is_persisted_in_a_new_authorized_action():
             assert provider_result == "validated-provider-repository"
             return "repository-view"
 
-    registry = HandlerRegistry(commands=((ConnectRepositoryCommand, Handler),), queries=())
+    registry = HandlerRegistry(
+        commands=((ConnectRepositoryCommand, Handler),),
+        queries=(),
+        external_operations=((ConnectRepositoryCommand, Handler, True),),
+    )
     container = _Container(reader, authorizer, Handler(), Handler)
     reader.container = authorizer.container = container
     facade = HubFacade(
@@ -324,4 +332,4 @@ def test_provider_result_is_persisted_in_a_new_authorized_action():
 
     assert result.is_ok and result.value == "repository-view"
     assert container.commits == 2
-    assert len(identity.credentials) == 3
+    assert len(identity.credentials) == 2

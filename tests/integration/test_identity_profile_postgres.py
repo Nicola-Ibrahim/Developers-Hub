@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
@@ -14,18 +14,24 @@ from test_foundation_postgres import async_engine_for, dispatch_browser
 from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
-from identity.application.authentication.login.command import LoginCommand
-from identity.application.profile.get_profile.query import GetProfileQuery
-from identity.application.profile.update_profile.command import UpdateProfileCommand
-from identity.contracts import IdentityFacade
+from hub.infra.persistence.resource_request_authority import project_roles_for_operation
+from identity.application.authentication.login import LoginCommand
+from identity.application.profile.get_profile import GetProfileQuery
+from identity.application.profile.update_profile import UpdateProfileCommand
+from identity.contracts import AuthenticatedPrincipal, IdentityFacade
 from identity.domain.errors import SessionAuthenticationRejected
 from identity.domain.session.session import Session as BrowserSession
 from identity.domain.user.user import User
 from identity.domain.user.username import Username
+from identity.infra.authority import (
+    SQLAlchemyIdentitySessionAuthority,
+    SQLAlchemyIdentityUserDirectory,
+)
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import PasswordSetupRow, UserRow
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
+from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.db.settings import DatabaseSettings
 
@@ -279,6 +285,70 @@ def test_session_refresh_updates_are_monotonic_and_cannot_overwrite_revocation(p
         assert persisted.last_seen_at == newer_refresh.last_seen_at
         assert persisted.idle_expires_at == newer_refresh.expiry.idle_at
         assert persisted.revoked_at == now + timedelta(minutes=13)
+
+
+def test_hub_authorization_and_identity_session_revalidation_share_lock_order(postgres_engine):
+    user_id, project_id, _username = seed_user(postgres_engine)
+    now = datetime.now(UTC)
+    session_id = uuid4()
+    token = "hub-session-authority-token"
+    csrf = "hub-session-authority-csrf"
+    hasher = PepperedTokenHasher(PEPPER)
+    browser_session = BrowserSession.start(
+        session_id,
+        User.register(user_id, Username("session-authority"), now),
+        now,
+    )
+    with Session(postgres_engine) as session, session.begin():
+        session.add(
+            SessionRow(
+                id=session_id,
+                user_id=user_id,
+                token_digest=hasher.digest(token),
+                csrf_digest=hasher.digest(csrf),
+                security_version=1,
+                created_at=browser_session.created_at,
+                last_seen_at=browser_session.last_seen_at,
+                idle_expires_at=browser_session.expiry.idle_at,
+                absolute_expires_at=browser_session.expiry.absolute_at,
+            )
+        )
+    database = async_engine_for(postgres_engine)
+
+    async def authorize_and_revalidate() -> None:
+        try:
+            async with AsyncSession(database) as action_session, action_session.begin():
+                identity_users = SQLAlchemyIdentityUserDirectory(action_session)
+                roles = await project_roles_for_operation(
+                    action_session, identity_users, user_id, (project_id,)
+                )
+                assert roles[project_id] == "admin"
+
+                # The Hub read must not retain a shared lock on Identity's account
+                # row. Otherwise the independent exclusive check used by nested
+                # authentication can block behind its own still-open ACTION.
+                async with AsyncSession(database) as competing_session, competing_session.begin():
+                    await competing_session.scalar(
+                        select(UserRow).where(UserRow.id == user_id).with_for_update(nowait=True)
+                    )
+
+                authority = SQLAlchemyIdentitySessionAuthority(
+                    SQLAlchemySessionRepository(
+                        action_session, SQLAlchemyUserRepository(action_session)
+                    ),
+                    hasher,
+                )
+                await authority.validate(
+                    AuthenticatedPrincipal(user_id, session_id),
+                    token,
+                    csrf_token=csrf,
+                    csrf_required=True,
+                    lock_for_mutation=True,
+                )
+        finally:
+            await database.dispose()
+
+    asyncio.run(authorize_and_revalidate())
 
 
 def test_invalidated_password_setup_can_be_reconstructed_after_expiration(postgres_engine):

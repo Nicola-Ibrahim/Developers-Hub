@@ -12,12 +12,11 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from identity.application import __name__ as identity_application_package
-from identity.application.authentication.login.command import LoginCommand
-from identity.application.profile.get_profile.handler import GetProfileHandler
-from identity.application.profile.get_profile.query import GetProfileQuery
-from identity.application.sessions.list_sessions.query import ListSessionsQuery
-from identity.application.sessions.revoke_session.command import RevokeSessionCommand
-from identity.application.users.create_user.command import CreateUserCommand
+from identity.application.authentication.login import LoginCommand
+from identity.application.profile.get_profile import GetProfileHandler, GetProfileQuery
+from identity.application.sessions.list_sessions import ListSessionsQuery
+from identity.application.sessions.revoke_session import RevokeSessionCommand
+from identity.application.users.create_user import CreateUserCommand
 from identity.contracts import AuthenticatedPrincipal
 from identity.infra.facade import IdentityFacade
 from shared.authorization.credentials import RequestCredentials
@@ -33,11 +32,11 @@ def test_identity_discovery_contains_only_business_cqrs_types() -> None:
     assert registry.queries == IDENTITY_HANDLERS.queries
     cqrs_types = (*registry.commands, *registry.queries)
     assert all(
-        command_or_query.authorization_mode in {"public", "protected", "internal"}
+        command_or_query.authorization.mode in {"public", "protected", "internal"}
         for command_or_query in cqrs_types
     )
     assert all(
-        command_or_query.authorization_mode == "public"
+        command_or_query.authorization.mode == "public"
         or authorization_action_for(command_or_query)
         for command_or_query in cqrs_types
     )
@@ -49,8 +48,8 @@ def test_identity_discovery_contains_only_business_cqrs_types() -> None:
 
 def test_business_action_ids_and_public_classification_are_explicit() -> None:
     assert authorization_action_for(RevokeSessionCommand) == "identity.sessions.revoke"
-    assert LoginCommand.authorization_mode == "public"
-    assert GetProfileQuery.authorization_action == "identity.profile.get"
+    assert LoginCommand.authorization.mode == "public"
+    assert GetProfileQuery.authorization.action == "identity.profile.get"
     with pytest.raises(ValueError, match="No stable authorization action"):
         authorization_action_for(object())
 

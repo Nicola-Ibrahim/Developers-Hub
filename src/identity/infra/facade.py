@@ -6,22 +6,22 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
-from identity.application.authentication.login.command import LoginCommand
-from identity.application.authentication.login.handler import LoginHandler
-from identity.application.authentication.login.result import LoginRejected, LoginResult
+from identity.application.authentication.login import (
+    LoginCommand,
+    LoginHandler,
+    LoginRejected,
+    LoginResult,
+)
 from identity.application.authentication.session_validation import authenticate_session
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from identity.application.interfaces.sessions import SessionRepository
 from identity.application.interfaces.users import UserCredentials
-from identity.application.sessions.revoke_session.command import RevokeSessionCommand
+from identity.application.sessions.revoke_session import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
-from identity.application.users.change_password.command import ChangePasswordCommand
-from identity.application.users.change_password.handler import ChangePasswordHandler
-from identity.application.users.complete_password_setup.command import (
+from identity.application.users.change_password import ChangePasswordCommand, ChangePasswordHandler
+from identity.application.users.complete_password_setup import (
     CompletePasswordSetupCommand,
-)
-from identity.application.users.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
 from identity.contracts import AuthenticatedPrincipal
@@ -131,7 +131,7 @@ class IdentityFacade(IdentityFacadeContract):
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
         try:
             self._assert_registered(command, self._registry.commands)
-            mode = getattr(type(command), "authorization_mode", "protected")
+            mode = command.authorization.mode
             if mode == "public":
                 if isinstance(command, LoginCommand):
                     return Result.ok(cast(ResultT, await self._login(command)))
@@ -151,7 +151,7 @@ class IdentityFacade(IdentityFacadeContract):
         """Trusted administrative entry point; never exposed as an HTTP dependency."""
         try:
             self._assert_registered(command, self._registry.commands)
-            if getattr(type(command), "authorization_mode", None) != "internal":
+            if command.authorization.mode != "internal":
                 raise AuthorizationDenied()
             async with self._container(scope=Scope.ACTION) as action:
                 authorizer = await action.get(AuthorizationDecisionPort)
@@ -174,7 +174,7 @@ class IdentityFacade(IdentityFacadeContract):
     async def query(self, query: Query[ResultT]) -> Result[ResultT]:
         try:
             self._assert_registered(query, self._registry.queries)
-            if getattr(type(query), "authorization_mode", "protected") != "protected":
+            if query.authorization.mode != "protected":
                 raise AuthorizationDenied()
             return Result.ok(
                 cast(ResultT, await self._dispatch_protected(query, self._session_credentials()))

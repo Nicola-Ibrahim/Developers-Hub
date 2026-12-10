@@ -14,7 +14,7 @@ from hub.application.interfaces.integrations import (
     IntegrationRepository,
     RepositoryProviderAccess,
 )
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 
 
 async def connector_for(
@@ -48,8 +48,8 @@ def workflow_run(value: dict[str, object]) -> WorkflowRunDetails:
     try:
         status = WorkflowRunStatus(_string(value.get("status")))
     except ValueError as error:
-        raise PlatformRequestError(
-            "provider_response_invalid", "GitHub response was invalid", 502
+        raise HubApplicationError(
+            "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
         ) from error
     return WorkflowRunDetails(
         id=_identifier(value.get("id")),
@@ -88,7 +88,9 @@ def _identifier(value: object) -> str:
         return str(value)
     if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
         return value
-    raise PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
+    raise HubApplicationError(
+        "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+    )
 
 
 def _string(value: object) -> str:
@@ -102,13 +104,17 @@ def _optional_string(value: object) -> str | None:
 def _required_string(value: object) -> str:
     if isinstance(value, str) and value.strip():
         return value
-    raise PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
+    raise HubApplicationError(
+        "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+    )
 
 
 def _https(value: object) -> str:
     if isinstance(value, str) and value.startswith("https://"):
         return value
-    raise PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
+    raise HubApplicationError(
+        "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+    )
 
 
 def _optional_https(value: object) -> str | None:
@@ -125,4 +131,6 @@ def _datetime(value: object) -> datetime:
                 return parsed
         except ValueError:
             pass
-    raise PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
+    raise HubApplicationError(
+        "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+    )

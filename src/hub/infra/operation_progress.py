@@ -9,15 +9,15 @@ import psycopg
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from hub.application.interfaces.facade import HubFacade as HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
     OperationProgressSubscription,
 )
-from hub.application.resources.get_operation.query import (
+from hub.application.resources.get_operation import (
     GetOperationQuery,
 )
 from hub.application.resources.read_models import OperationDetails
+from hub.contracts import HubFacade as HubFacade
 from shared.db.settings import DatabaseSettings
 from shared.result import Result
 

@@ -12,6 +12,7 @@ from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
 from hub import application as hub_application
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.contracts import HubAccountDeactivation
 from hub.infra.credentials_provider import ResourceCredentialProvider
 from hub.infra.persistence.repositories.project_access import (
     SQLAlchemyProjectAccessRules,
@@ -19,7 +20,7 @@ from hub.infra.persistence.repositories.project_access import (
 )
 from hub.module import HubModule
 from identity import application as identity_application
-from identity.application.interfaces.project_access import IdentityProjectAccess
+from identity.contracts import IdentityUserDirectory
 from identity.module import IdentityModule
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
@@ -28,7 +29,7 @@ from shared.infra.authorization.provider import AuthorizationProvider
 from shared.mediator import HandlerDiscovery
 
 
-class IdentityPlatformIntegrationProvider(Provider):
+class IdentityHubIntegrationProvider(Provider):
     """Bind the project access contract shared by Identity and Hub."""
 
     def __init__(self) -> None:
@@ -38,18 +39,21 @@ class IdentityPlatformIntegrationProvider(Provider):
     def project_access_rules(
         self,
         session: AsyncSession,
-    ) -> AnyOf[SQLAlchemyProjectAccessRules, IdentityProjectAccess]:
-        return SQLAlchemyProjectAccessRules(session)
+        identity_users: IdentityUserDirectory,
+    ) -> AnyOf[SQLAlchemyProjectAccessRules, HubAccountDeactivation]:
+        return SQLAlchemyProjectAccessRules(session, identity_users)
 
     @provide(provides=ProjectMembershipRepository)
     def project_access_repository(
         self,
         session: AsyncSession,
         rules: SQLAlchemyProjectAccessRules,
+        identity_users: IdentityUserDirectory,
     ) -> SQLAlchemyProjectMembershipRepository:
         return SQLAlchemyProjectMembershipRepository(
             session=session,
             rules=rules,
+            identity_users=identity_users,
         )
 
 
@@ -77,7 +81,7 @@ def make_api_container(
         ResourceCredentialProvider(),
         HubModule(hub_registry),
         IdentityModule(identity_registry),
-        IdentityPlatformIntegrationProvider(),
+        IdentityHubIntegrationProvider(),
         APISettingsProvider(),
         APIProvider(),
         FastapiProvider(),

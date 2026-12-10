@@ -10,14 +10,14 @@ from api.identity.authentication.credentials import (
     browser_credentials,
     require_browser_origin,
 )
-from identity.application.authentication.login.command import LoginCommand
-from identity.application.authentication.login.handler import (
+from identity.application.authentication.login import (
+    LoginCommand,
     LoginHandler,
+    LoginRejected,
 )
-from identity.application.authentication.login.result import LoginRejected
 from identity.application.interfaces.users import LoginAttemptState, UserCredentials
-from identity.application.users.change_password.command import ChangePasswordCommand
-from identity.application.users.change_password.handler import (
+from identity.application.users.change_password import (
+    ChangePasswordCommand,
     ChangePasswordHandler,
     PreparedPasswordChange,
 )

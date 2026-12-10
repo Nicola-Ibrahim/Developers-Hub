@@ -41,7 +41,9 @@ sequenceDiagram
     H-->>API: Result.ok(value)
 ```
 
-An authorization denial returns `Result.fail` without handler execution. OPA failure also denies. ACTION-scoped repositories and the facts reader share one SQLAlchemy session. The Unit of Work commits or rolls back. Facades do not pass transaction adapters to handlers.
+Each command and query declares a typed `AuthorizationMetadata` value containing its stable action, resource kind, and dispatch mode. Handler discovery validates the metadata during module registration. An authorization denial returns `Result.fail` without handler execution. OPA failure also denies. ACTION-scoped repositories and the facts reader share one SQLAlchemy session. The Unit of Work commits or rolls back. Facades do not pass transaction adapters to handlers.
+
+Expected Hub failures carry a stable error code and a semantic kind such as `not_found`, `conflict`, or `unavailable`. They contain no HTTP status. The API error boundary maps those kinds to the existing HTTP status and response contract. Unexpected programming errors remain unhandled by this mapping.
 
 For mutating Hub requests, Identity validates the session and CSRF before dispatch. Hub then checks current membership, repository permissions, ownership, and resource existence inside its ACTION transaction. After the handler returns, Hub revalidates the session and security version through the Identity contract before committing. Identity and Hub transactions are independent; an operation that passes this final check is considered in flight and may complete if revocation commits in the remaining commit window. Later requests are rejected.
 

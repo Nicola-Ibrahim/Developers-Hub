@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from api.platform.operations.routes import _snapshot_revision, _sse_event
+from api.hub.operations.routes import _snapshot_revision, _sse_event
 
 
 def test_sse_snapshot_has_stable_revision_and_standard_frame() -> None:

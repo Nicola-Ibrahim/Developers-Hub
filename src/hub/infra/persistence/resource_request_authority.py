@@ -10,13 +10,14 @@ from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
     ProjectRow,
 )
-from identity.infra.persistence.models.user import UserRow
+from identity.contracts import IdentityUserDirectory
 
 type ProjectRole = Literal["developer", "admin"]
 
 
 async def project_roles_for_operation(
     session: AsyncSession,
+    identity_users: IdentityUserDirectory,
     user_id: UUID,
     project_ids: tuple[UUID, ...],
     *,
@@ -36,14 +37,12 @@ async def project_roles_for_operation(
     ).all()
     if not projects:
         return {}
-    account_ids = (user_id,) if membership_target_id is None else (user_id, membership_target_id)
-    accounts = await session.scalars(
-        select(UserRow)
-        .where(UserRow.id.in_(account_ids))
-        .order_by(UserRow.id)
-        .with_for_update(read=True)
-    )
-    if not any(account.id == user_id and account.is_active for account in accounts):
+    # Project locks serialize membership-sensitive account deactivation. Avoid
+    # locking the Identity account row here: session revalidation later in the
+    # same ACTION may need its stronger lock, and upgrading a shared lock while
+    # another transaction updates credentials can deadlock.
+    active_user_ids = await identity_users.active_user_ids((user_id,))
+    if user_id not in active_user_ids:
         return {}
     rows = await session.execute(
         select(ProjectMembershipRow.project_id, ProjectMembershipRow.role)
@@ -59,9 +58,3 @@ async def project_roles_for_operation(
         for project_id, role in rows
         if role in {"developer", "admin"}
     }
-
-
-async def resource_request_role(
-    session: AsyncSession, user_id: UUID, project_id: UUID
-) -> ProjectRole | None:
-    return (await project_roles_for_operation(session, user_id, (project_id,))).get(project_id)

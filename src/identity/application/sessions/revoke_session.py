@@ -1,0 +1,48 @@
+"""Shared idempotent revocation behavior for owned browser sessions."""
+
+from datetime import UTC, datetime
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from identity.application.interfaces.sessions import SessionRepository
+from identity.contracts import AuthenticatedPrincipal
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class RevokeSessionCommand(BaseModel, Command[None]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="identity.sessions.revoke"
+    )
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+    session_id: UUID
+
+
+async def revoke_session(
+    sessions: SessionRepository, *, user_id: UUID, session_id: UUID, at: datetime
+) -> None:
+    session = await sessions.get_for_update(user_id, session_id)
+    if session is None:
+        return
+    revoked = session.revoke(at)
+    if revoked is not session:
+        await sessions.save(revoked)
+
+
+@command_handler(RevokeSessionCommand)
+class RevokeSessionHandler:
+    def __init__(self, sessions: SessionRepository, principal: AuthenticatedPrincipal) -> None:
+        self.sessions = sessions
+        self.principal = principal
+
+    async def execute(self, command: RevokeSessionCommand) -> None:
+        now = datetime.now(UTC)
+        await revoke_session(
+            self.sessions,
+            user_id=self.principal.user_id,
+            session_id=command.session_id,
+            at=now,
+        )

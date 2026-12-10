@@ -10,17 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
-from hub.application.resources.list_resources.handler import (
+from hub.application.projects.bootstrap_project_admin import BootstrapProjectAdminCommand
+from hub.application.resources.list_resources import (
     ReadResourcesHandler,
 )
-from hub.application.resources.read_connection.handler import (
+from hub.application.resources.read_connection import (
     GetDatabaseConnectionQueryHandler,
 )
-from hub.application.resources.renew_lease.handler import (
+from hub.application.resources.renew_lease import (
     RenewDatabaseLeaseHandler,
 )
-from hub.application.resources.request_database.handler import (  # noqa: E501
+from hub.application.resources.request_database import (  # noqa: E501
     RequestDatabaseHandler,
 )
 from identity.contracts import AuthenticatedPrincipal

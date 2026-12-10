@@ -7,7 +7,7 @@ from uuid import UUID
 from cryptography.fernet import Fernet, InvalidToken
 
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
 
 
 class FernetProviderCredentialCipher(ProviderCredentialCipher):
@@ -25,21 +25,25 @@ class FernetProviderCredentialCipher(ProviderCredentialCipher):
 
     def decrypt(self, connector_id: UUID, ciphertext: bytes, key_id: str) -> str:
         if key_id != self.key_id:
-            raise PlatformRequestError(
+            raise HubApplicationError(
                 "connector_credential_unavailable",
                 "ProviderIntegration credential key is unavailable",
-                503,
+                kind="unavailable",
             )
         try:
             payload = json.loads(self._fernet.decrypt(ciphertext))
         except (InvalidToken, ValueError, TypeError) as error:
-            raise PlatformRequestError(
-                "connector_credential_invalid", "ProviderIntegration credential is invalid", 503
+            raise HubApplicationError(
+                "connector_credential_invalid",
+                "ProviderIntegration credential is invalid",
+                kind="unavailable",
             ) from error
         if payload.get("connector_id") != str(connector_id) or not isinstance(
             payload.get("access_token"), str
         ):
-            raise PlatformRequestError(
-                "connector_credential_invalid", "ProviderIntegration credential is invalid", 503
+            raise HubApplicationError(
+                "connector_credential_invalid",
+                "ProviderIntegration credential is invalid",
+                kind="unavailable",
             )
         return cast(str, payload["access_token"])

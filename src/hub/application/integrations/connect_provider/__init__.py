@@ -1,1 +1,0 @@
-"""ConnectProviderCommand use case."""

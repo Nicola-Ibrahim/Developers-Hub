@@ -8,8 +8,7 @@ import pytest
 
 from hub import application as hub_application
 from identity import application as identity_application
-from identity.application.authentication.login.command import LoginCommand
-from identity.application.authentication.login.handler import LoginHandler
+from identity.application.authentication.login import LoginCommand, LoginHandler
 from shared.mediator import HandlerDiscovery, RegistrationError
 
 

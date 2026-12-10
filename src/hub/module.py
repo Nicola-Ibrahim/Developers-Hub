@@ -6,7 +6,6 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend_settings import BackendSettings
-from hub.application.interfaces.facade import HubFacade as HubFacadeContract
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from hub.application.interfaces.operation_progress import OperationProgressReader
 from hub.application.interfaces.project_directory import ProjectDirectory
@@ -16,7 +15,8 @@ from hub.application.interfaces.resources import (
     RequestFingerprint,
     ResourceRepository,
 )
-from hub.application.resources.catalog.catalog import ApprovedPostgresCatalog
+from hub.application.resources.catalog import ApprovedPostgresCatalog
+from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
@@ -32,6 +32,7 @@ from hub.infra.persistence.repositories.resource import SQLAlchemyResourceReposi
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 from identity.contracts import IdentityFacade as IdentityFacadeContract
+from identity.contracts import IdentityUserDirectory
 from shared.authorization.credentials import RequestCredentials
 from shared.infra.dispatch import register_handlers
 from shared.mediator import HandlerRegistry
@@ -50,8 +51,10 @@ class HubModule(Provider):
         return HubFacade(container, identity, credentials, self._registry)
 
     @provide(scope=Scope.ACTION, provides=AuthorizationFactsReader)
-    def authorization_facts_reader(self, session: AsyncSession) -> AuthorizationFactsReader:
-        return SQLAlchemyAuthorizationFactsReader(session)
+    def authorization_facts_reader(
+        self, session: AsyncSession, identity_users: IdentityUserDirectory
+    ) -> AuthorizationFactsReader:
+        return SQLAlchemyAuthorizationFactsReader(session, identity_users)
 
     operation_progress_reader = provide(
         CurrentOperationProgressReader,
@@ -85,7 +88,7 @@ class HubModule(Provider):
 
     @provide(scope=Scope.APP)
     def approved_catalog(self, settings: BackendSettings) -> ApprovedPostgresCatalog:
-        from hub.application.resources.catalog.models import PostgresOption
+        from hub.application.resources.catalog import PostgresOption
 
         enabled = settings.local_provider_enabled and settings.resource_key is not None
         return ApprovedPostgresCatalog(

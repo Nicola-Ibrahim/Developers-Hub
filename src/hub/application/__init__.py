@@ -1,1 +1,1 @@
-"""DeveloperPlatform application use cases."""
+"""Hub application use cases."""

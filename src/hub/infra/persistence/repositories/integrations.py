@@ -16,7 +16,7 @@ from hub.application.interfaces.integrations import (
     RepositoryMember,
 )
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
-from hub.application.shared.errors import PlatformRequestError, ledger_unavailable
+from hub.application.shared.errors import HubApplicationError, ledger_unavailable
 from hub.domain.integrations.access import RepositoryAccess
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.integrations.repository import Repository
@@ -52,8 +52,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             await self.session.flush()
             return self._integration_details(row)
         except IntegrityError as error:
-            raise PlatformRequestError(
-                "connector_conflict", "This GitHub account is already connected", 409
+            raise HubApplicationError(
+                "connector_conflict", "This GitHub account is already connected", kind="conflict"
             ) from error
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
@@ -67,10 +67,10 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
                 )
             )
             if result.rowcount == 0:  # type: ignore[attr-defined]
-                raise PlatformRequestError(
-                    "connector_not_found", "GitHub connector was not found", 404
+                raise HubApplicationError(
+                    "connector_not_found", "GitHub connector was not found", kind="not_found"
                 )
-        except PlatformRequestError:
+        except HubApplicationError:
             raise
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
@@ -97,7 +97,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             .with_for_update(read=True)
         )
         if row is None:
-            raise PlatformRequestError("connector_not_found", "GitHub connector was not found", 404)
+            raise HubApplicationError(
+                "connector_not_found", "GitHub connector was not found", kind="not_found"
+            )
         return self._integration_credential(row)
 
     def _integration_credential(self, row: ProviderIntegrationRow) -> ProviderIntegrationCredential:
@@ -123,7 +125,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             )
         )
         if connector is None:
-            raise PlatformRequestError("connector_not_found", "GitHub connector was not found", 404)
+            raise HubApplicationError(
+                "connector_not_found", "GitHub connector was not found", kind="not_found"
+            )
         try:
             row = RepositoryRow(
                 id=repository.id,
@@ -139,10 +143,10 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             await self.session.flush()
             return self._repository_details(row)
         except IntegrityError as error:
-            raise PlatformRequestError(
+            raise HubApplicationError(
                 "repository_already_connected",
                 "Repository is already connected to this project",
-                409,
+                kind="conflict",
             ) from error
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
@@ -155,8 +159,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             )
         )
         if result.rowcount == 0:  # type: ignore[attr-defined]
-            raise PlatformRequestError(
-                "repository_not_found", "Connected repository was not found", 404
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
             )
 
     async def get_repository(
@@ -195,7 +199,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
         )
         if project is None:
-            raise PlatformRequestError("project_not_found", "Project was not found", 404)
+            raise HubApplicationError(
+                "project_not_found", "Project was not found", kind="not_found"
+            )
         repository = await self.session.scalar(
             select(RepositoryRow)
             .where(
@@ -205,8 +211,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             .with_for_update()
         )
         if repository is None:
-            raise PlatformRequestError(
-                "repository_not_found", "Connected repository was not found", 404
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
             )
         row = await self.session.get(RepositoryAccessRow, (access.repository_id, access.user_id))
         if row is None:
@@ -272,8 +278,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             )
         )
         if exists is None:
-            raise PlatformRequestError(
-                "repository_not_found", "Connected repository was not found", 404
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
             )
         rows = await self.session.scalars(
             select(RepositoryAccessRow)
@@ -297,8 +303,8 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         )
         found = result.first()
         if found is None:
-            raise PlatformRequestError(
-                "repository_not_found", "Connected repository was not found", 404
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
             )
         repository, connector = found
         return self._repository_details(repository), self._integration_credential(connector)
@@ -329,9 +335,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     def _required_cipher(self) -> ProviderCredentialCipher:
         if self.cipher is None:
-            raise PlatformRequestError(
+            raise HubApplicationError(
                 "credential_encryption_unavailable",
                 "Provider credential encryption is not configured",
-                503,
+                kind="unavailable",
             )
         return self.cipher

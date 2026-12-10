@@ -37,6 +37,39 @@ class AuthenticatedPrincipal:
     session_id: UUID
 
 
+@dataclass(frozen=True, slots=True)
+class IdentityUserProfile:
+    user_id: UUID
+    username: str
+    display_name: str | None
+    active: bool
+
+
+class IdentityUserDirectory(ABC):
+    """Transaction-compatible, read-only account facts for trusted contexts."""
+
+    @abstractmethod
+    async def active_user_ids(self, user_ids: tuple[UUID, ...]) -> frozenset[UUID]: ...
+
+    @abstractmethod
+    async def profiles(self, user_ids: tuple[UUID, ...]) -> tuple[IdentityUserProfile, ...]: ...
+
+
+class IdentitySessionAuthority(ABC):
+    """Revalidate a session using the caller's current ACTION database session."""
+
+    @abstractmethod
+    async def validate(
+        self,
+        principal: AuthenticatedPrincipal,
+        session_token: str,
+        *,
+        csrf_token: str | None,
+        csrf_required: bool,
+        lock_for_mutation: bool,
+    ) -> None: ...
+
+
 class IdentityFacade(ABC):
     """Public cross-context contract for browser authentication and Identity use cases."""
 

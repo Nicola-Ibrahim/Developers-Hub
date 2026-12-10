@@ -13,40 +13,40 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
-from api.platform.resources.schemas import ResourceRequest
+from api.hub.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
-from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
 from hub.application.interfaces.resources import AcceptedResourceRequest
-from hub.application.projects.get_project.query import (
+from hub.application.projects.get_project import (
     GetProjectQuery,
 )
-from hub.application.projects.list_projects.query import (
+from hub.application.projects.list_projects import (
     ListProjectsQuery,
 )
 from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
-from hub.application.resources.get_operation.query import (
+from hub.application.resources.get_operation import (
     GetOperationQuery,
 )
-from hub.application.resources.get_resource.query import (
+from hub.application.resources.get_resource import (
     GetResourceQuery,
 )
-from hub.application.resources.list_resources.query import (
+from hub.application.resources.list_resources import (
     ListResourcesQuery,
 )
 from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resources.request_database.command import (  # noqa: E501
+from hub.application.resources.request_database import (  # noqa: E501
     RequestDatabaseCommand,
 )
-from hub.application.shared.errors import PlatformRequestError
+from hub.application.shared.errors import HubApplicationError
+from hub.contracts import HubFacade
 from identity.domain.errors import AuthenticationRejected
 from shared.authorization.credentials import RequestCredentials
 from shared.result import Result
@@ -422,7 +422,7 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
     async def sleep(_delay):
         assert transaction_open is False
 
-    monkeypatch.setattr("api.platform.operations.routes.asyncio.sleep", sleep)
+    monkeypatch.setattr("api.hub.operations.routes.asyncio.sleep", sleep)
     client, container = _client(queries)
     try:
         with client:
@@ -481,10 +481,16 @@ def test_platform_routes_reject_authorization_headers(authorization):
     [
         (
             "request",
-            PlatformRequestError("idempotency_conflict", "Request conflicts with prior state", 409),
+            HubApplicationError(
+                "idempotency_conflict", "Request conflicts with prior state", kind="conflict"
+            ),
             409,
         ),
-        ("project", PlatformRequestError("not_found", "Resource or project not found", 404), 404),
+        (
+            "project",
+            HubApplicationError("not_found", "Resource or project not found", kind="not_found"),
+            404,
+        ),
     ],
 )
 def test_expected_platform_errors_are_sanitized_correlated_and_uncacheable(route, error, status):

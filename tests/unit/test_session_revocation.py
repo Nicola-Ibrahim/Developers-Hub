@@ -4,12 +4,12 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.authentication.logout.handler import LogoutHandler
-from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
-from identity.application.sessions.revoke_all_sessions.handler import RevokeAllSessionsHandler
-from identity.application.sessions.revoke_session.command import RevokeSessionCommand
-from identity.application.sessions.revoke_session.handler import RevokeSessionHandler
+from identity.application.authentication.logout import LogoutCommand, LogoutHandler
+from identity.application.sessions.revoke_all_sessions import (
+    RevokeAllSessionsCommand,
+    RevokeAllSessionsHandler,
+)
+from identity.application.sessions.revoke_session import RevokeSessionCommand, RevokeSessionHandler
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.session.expiry import SessionExpiry
 from identity.domain.session.session import Session
@@ -59,15 +59,9 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
             assert tz is UTC
             return now
 
-    monkeypatch.setattr(
-        "identity.application.sessions.revoke_session.handler.datetime", FixedDateTime
-    )
-    monkeypatch.setattr(
-        "identity.application.authentication.logout.handler.datetime", FixedDateTime
-    )
-    monkeypatch.setattr(
-        "identity.application.sessions.revoke_all_sessions.handler.datetime", FixedDateTime
-    )
+    monkeypatch.setattr("identity.application.sessions.revoke_session.datetime", FixedDateTime)
+    monkeypatch.setattr("identity.application.authentication.logout.datetime", FixedDateTime)
+    monkeypatch.setattr("identity.application.sessions.revoke_all_sessions.datetime", FixedDateTime)
     repository = Repository()
     asyncio.run(
         RevokeSessionHandler(repository, principal).execute(

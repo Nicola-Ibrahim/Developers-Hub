@@ -51,8 +51,6 @@ IO_LIBRARIES = {
 # Cross-context dependencies of Platform persistence.
 PROJECT_ACCESS_IMPORTS = {
     "hub.infra.persistence.repositories.project_access": {
-        "identity.application.interfaces.project_access",
-        "identity.application.interfaces.project_access.IdentityProjectAccess",
         "identity.infra.persistence.models.user",
         "identity.infra.persistence.models.user.UserRow",
     },
@@ -64,11 +62,11 @@ PROJECT_ACCESS_IMPORTS = {
 
 # These Hub handlers consume only Identity's stable, minimal principal contract.
 HUB_IDENTITY_PRINCIPAL_IMPORTS = {
-    "hub.application.integrations.connect_provider.handler",
-    "hub.application.integrations.list_repositories.handler",
-    "hub.application.projects.list_projects.handler",
-    "hub.application.projects.manage_project_membership.handler",
-    "hub.application.resources.request_database.handler",
+    "hub.application.integrations.connect_provider",
+    "hub.application.integrations.list_repositories",
+    "hub.application.projects.list_projects",
+    "hub.application.projects.manage_project_membership",
+    "hub.application.resources.request_database",
 }
 
 # These Taskiq modules are worker-process composition points. They connect the
@@ -117,7 +115,12 @@ def violation(module, target):
         "identity.contracts.AuthenticatedPrincipal",
     }:
         return False
-    if module in {"hub.module", "hub.infra.facade"} and (
+    if module == "identity.application.users.deactivate_user" and target in {
+        "hub.contracts",
+        "hub.contracts.HubAccountDeactivation",
+    }:
+        return False
+    if (module == "hub.module" or module.startswith("hub.infra.")) and (
         target == "identity.contracts" or target.startswith("identity.contracts.")
     ):
         return False
@@ -288,9 +291,9 @@ def test_source_import_contracts():
     assert not (SRC / "developers_hub").exists()
     assert not (SRC / "devops_hub").exists()
     assert not any((SRC / root).exists() for root in RETIRED_ROOTS)
-    assert not (
-        SRC / "platform.py"
-    ).exists(), "src/platform.py would shadow Python's platform module"
+    assert not (SRC / "platform.py").exists(), (
+        "src/platform.py would shadow Python's platform module"
+    )
     import platform
 
     assert SRC not in Path(platform.__file__).resolve().parents
@@ -363,7 +366,7 @@ def test_indirect_package_reexport_cannot_smuggle_infrastructure_into_core():
         ("identity.domain.model", "from pydantic import BaseModel", True),
         ("hub.application.flow", "from identity import contracts", True),
         (
-            "api.platform.resources.routes",
+            "api.hub.resources.routes",
             "from hub.infra import persistence",
             True,
         ),
@@ -438,10 +441,10 @@ class DenyIO(importlib.abc.MetaPathFinder):
             raise AssertionError('Forbidden dependency: '+fullname)
 sys.meta_path.insert(0,DenyIO())
 if sys.argv[2]=='identity':
-    import identity.application.authentication.login.handler
-    import identity.application.sessions.revoke_session.handler
+    import identity.application.authentication.login
+    import identity.application.sessions.revoke_session
 else:
-    import hub.application.resources.catalog.handler
+    import hub.application.resources.catalog
     import hub.domain
 """
         # Pydantic uses stdlib modules such as secrets internally. The import

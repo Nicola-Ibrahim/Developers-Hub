@@ -245,13 +245,13 @@ import asyncio, json
 from datetime import UTC, datetime
 from pathlib import Path
 from api.composition import make_api_container
-from hub.application.interfaces.facade import HubFacade
-from hub.application.projects.bootstrap_project_admin.command import (
+from hub.contracts import HubFacade
+from hub.application.projects.bootstrap_project_admin import (
     BootstrapProjectAdminCommand,
 )
-from identity.application.users.create_user.command import CreateUserCommand
-from identity.application.users.create_user.handler import CreateUserHandler
-from hub.application.projects.create_project.command import (
+from identity.application.users.create_user import CreateUserCommand
+from identity.application.users.create_user import CreateUserHandler
+from hub.application.projects.create_project import (
     CreateProjectCommand,
 )
 from backend_settings import BackendSettings

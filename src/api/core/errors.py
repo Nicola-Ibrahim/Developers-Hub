@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from api.core.schemas import ErrorResponse, ValidationDetail
-from hub.application.shared.errors import CatalogForbidden, PlatformRequestError
+from hub.application.shared.errors import CatalogForbidden, HubApplicationError, HubFailureKind
 from hub.domain.errors import DomainError
 from identity.application.shared.errors import IdentityUnavailable
 from identity.contracts import IdentityServiceUnavailable
@@ -20,7 +20,7 @@ from shared.result import Failure
 
 APPLICATION_ERRORS = (
     AuthenticationRejected,
-    PlatformRequestError,
+    HubApplicationError,
     CatalogForbidden,
     IdentityUnavailable,
     IdentityServiceUnavailable,
@@ -38,6 +38,18 @@ class APIError(Exception):
         self.status = status
         self.code = code
         self.message = message
+
+
+HUB_FAILURE_STATUS: dict[HubFailureKind, int] = {
+    "not_found": 404,
+    "conflict": 409,
+    "invalid": 422,
+    "unavailable": 503,
+    "upstream_failure": 502,
+    "forbidden": 403,
+    "response_too_large": 413,
+    "internal": 500,
+}
 
 
 def error_response(
@@ -91,8 +103,10 @@ def error_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
 
 def application_error(exc: Exception) -> APIError:
     match exc:
-        case PlatformRequestError() | AuthorizationDenied():
-            return APIError(exc.status, exc.code, exc.message)
+        case HubApplicationError():
+            return APIError(HUB_FAILURE_STATUS[exc.kind], exc.code, exc.message)
+        case AuthorizationDenied():
+            return APIError(403, exc.code, exc.message)
         case AuthenticationRejected():
             return APIError(401, exc.code, exc.message)
         case AuthenticationRequired():

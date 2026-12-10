@@ -7,10 +7,8 @@ from uuid import uuid4
 import pytest
 
 from identity.application.interfaces.users import UserProfile
-from identity.application.profile.get_profile.handler import GetProfileHandler
-from identity.application.profile.get_profile.query import GetProfileQuery
-from identity.application.profile.update_profile.command import UpdateProfileCommand
-from identity.application.profile.update_profile.handler import UpdateProfileHandler
+from identity.application.profile.get_profile import GetProfileHandler, GetProfileQuery
+from identity.application.profile.update_profile import UpdateProfileCommand, UpdateProfileHandler
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import IdentityValidationError
 from identity.domain.user.user import User
