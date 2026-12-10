@@ -190,98 +190,6 @@
         }
       }
     },
-    "/api/v1/auth/project": {
-      "post": {
-        "tags": [
-          "identity"
-        ],
-        "summary": "Select Project",
-        "operationId": "select_project_api_v1_auth_project_post",
-        "parameters": [
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SelectProjectRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BrowserSessionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        }
-      }
-    },
     "/api/v1/auth/logout": {
       "post": {
         "tags": [
@@ -4556,30 +4464,6 @@
         ],
         "title": "BrowserIdentityResponse"
       },
-      "BrowserMembershipResponse": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          },
-          "project_name": {
-            "type": "string",
-            "title": "Project Name"
-          },
-          "role": {
-            "type": "string",
-            "title": "Role"
-          }
-        },
-        "type": "object",
-        "required": [
-          "project_id",
-          "project_name",
-          "role"
-        ],
-        "title": "BrowserMembershipResponse"
-      },
       "BrowserPrincipalIdentityResponse": {
         "properties": {
           "user_id": {
@@ -4587,66 +4471,16 @@
             "format": "uuid",
             "title": "User Id"
           },
-          "user_name": {
-            "type": "string",
-            "title": "User Name"
-          },
           "session_id": {
             "type": "string",
             "format": "uuid",
             "title": "Session Id"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
-          },
-          "project_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Name"
-          },
-          "role": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Role"
-          },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/BrowserMembershipResponse"
-            },
-            "type": "array",
-            "title": "Memberships"
           }
         },
         "type": "object",
         "required": [
           "user_id",
-          "user_name",
-          "session_id",
-          "project_id",
-          "project_name",
-          "role",
-          "memberships"
+          "session_id"
         ],
         "title": "BrowserPrincipalIdentityResponse"
       },
@@ -4657,71 +4491,16 @@
             "format": "uuid",
             "title": "User Id"
           },
-          "user_name": {
-            "type": "string",
-            "title": "User Name"
-          },
           "session_id": {
             "type": "string",
             "format": "uuid",
             "title": "Session Id"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
-          },
-          "project_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Name"
-          },
-          "role": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Role"
-          },
-          "csrf_token": {
-            "type": "string",
-            "title": "Csrf Token"
-          },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/BrowserMembershipResponse"
-            },
-            "type": "array",
-            "title": "Memberships"
           }
         },
         "type": "object",
         "required": [
           "user_id",
-          "user_name",
-          "session_id",
-          "project_id",
-          "project_name",
-          "role",
-          "csrf_token",
-          "memberships"
+          "session_id"
         ],
         "title": "BrowserPrincipalResponse"
       },
@@ -5079,18 +4858,6 @@
             "maxLength": 1024,
             "minLength": 1,
             "title": "Password"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
           }
         },
         "additionalProperties": false,
@@ -5757,21 +5524,6 @@
           "expires_at"
         ],
         "title": "ResourceView"
-      },
-      "SelectProjectRequest": {
-        "properties": {
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Project Id"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id"
-        ],
-        "title": "SelectProjectRequest"
       },
       "SessionPageResponse": {
         "properties": {

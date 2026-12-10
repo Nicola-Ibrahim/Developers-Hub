@@ -22,11 +22,9 @@ from hub.application.resource_management.catalog.handler import (
     ReadCatalogQueryHandler,
 )
 from hub.application.resource_management.catalog.query import ListCatalogQuery
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
-from identity.application.interfaces.session_tokens import SessionTokenVerifier
-from identity.application.profile.read_profile.query import ProfileQuery
-from identity.contracts import IdentityFacade
-from identity.domain.records import AccountProfile, SessionPrincipal
+from identity.application.profile.get_profile.query import GetProfileQuery
+from identity.contracts import AuthenticatedPrincipal, IdentityFacade
+from identity.domain.records import AccountProfile
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe
 from shared.authorization.credentials import RequestCredentials
@@ -34,11 +32,6 @@ from shared.authorization.interfaces import AuthorizationDecisionPort
 from shared.authorization.models import AuthorizationDecision
 from shared.db.settings import DatabaseSettings
 from shared.result import Result
-
-
-class RejectBrowserSessionTokens:
-    def verify(self, token: str) -> bool:
-        return False
 
 
 class AllowAuthorization:
@@ -202,8 +195,9 @@ def test_database_errors_do_not_echo_credentials_or_internals():
     from identity.infra.security.jwt import JwtSessionTokens
 
     now = datetime.now(UTC)
+    user_id, session_id = uuid4(), uuid4()
     session = JwtSessionTokens(backend_settings.token_pepper.get_secret_value()).issue(
-        "account", now, now + timedelta(minutes=5)
+        str(user_id), session_id, now, now + timedelta(minutes=5)
     )
     with TestClient(create_app(backend_settings, database_settings=database_settings)) as client:
         response = client.get("/api/v1/me/profile", headers={"Cookie": f"devops_session={session}"})
@@ -338,12 +332,11 @@ def test_http_transport_works_with_fake_browser_application_ports():
 
     class FakeIdentityQuery:
         async def query(self, query):
-            if isinstance(query, AuthenticateSessionQuery):
-                return Result.ok(
-                    SessionPrincipal(user_id, "alice", uuid4(), project, "p", "admin", (), "csrf")
-                )
-            assert isinstance(query, ProfileQuery)
+            assert isinstance(query, GetProfileQuery)
             return Result.ok(AccountProfile(user_id, "alice", None))
+
+        async def authenticate(self, session_token, **kwargs):
+            return Result.ok(AuthenticatedPrincipal(user_id, uuid4()))
 
     class FakeHubFacade:
         async def query(self, query):
@@ -372,10 +365,6 @@ def test_http_transport_works_with_fake_browser_application_ports():
         @provide(scope=Scope.APP)
         def authorization(self) -> AuthorizationDecisionPort:
             return AllowAuthorization()
-
-        @provide(scope=Scope.APP)
-        def session_tokens(self) -> SessionTokenVerifier:
-            return RejectBrowserSessionTokens()
 
         @provide(scope=Scope.APP)
         def browser_cookie_policy(self) -> BrowserCookiePolicy:

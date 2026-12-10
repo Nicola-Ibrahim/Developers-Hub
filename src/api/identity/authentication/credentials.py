@@ -1,7 +1,5 @@
 """Cookie and project-header parsing for internal browser authentication."""
 
-from uuid import UUID
-
 from fastapi import Request
 
 from api.core.errors import APIError
@@ -15,20 +13,15 @@ CSRF_HEADER = "X-CSRF-Token"
 
 
 def browser_credentials(request: Request) -> BrowserCredentials:
-    """Extract only the browser session credential and requested project context."""
+    """Extract browser credentials; target project context belongs to Hub."""
     cookie = request.cookies.get(SESSION_COOKIE)
     if request.headers.get("authorization") is not None:
         raise APIError(401, "authentication_required", "Browser session is required")
-    raw_project = request.headers.get(PROJECT_HEADER)
-    try:
-        project_id = UUID(raw_project) if raw_project else None
-    except ValueError:
-        raise APIError(400, "invalid_project", "Project header must be a UUID") from None
     return BrowserCredentials(
         session_token=cookie,
-        project_id=project_id,
         csrf_token=request.headers.get(CSRF_HEADER),
-        mutate=request.method not in {"GET", "HEAD", "OPTIONS"},
+        csrf_required=request.method not in {"GET", "HEAD", "OPTIONS"},
+        lock_session=request.method not in {"GET", "HEAD", "OPTIONS"},
     )
 
 

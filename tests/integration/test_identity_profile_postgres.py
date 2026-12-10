@@ -13,7 +13,7 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from identity.application.authentication.login.command import LoginCommand
-from identity.application.profile.read_profile.query import ProfileQuery
+from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.contracts import IdentityFacade
 from identity.domain.session_errors import SessionAuthenticationRejected
@@ -46,12 +46,12 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                 identity = await scope.get(IdentityFacade)
                 credentials = await scope.get(RequestCredentials)
                 first_login_result = await identity.execute(
-                    LoginCommand(user_name=first_user_name, password=PASSWORD, project_id=None)
+                    LoginCommand(user_name=first_user_name, password=PASSWORD)
                 )
                 assert first_login_result.is_ok
                 first_login = first_login_result.value
                 second_login_result = await identity.execute(
-                    LoginCommand(user_name=second_user_name, password=PASSWORD, project_id=None)
+                    LoginCommand(user_name=second_user_name, password=PASSWORD)
                 )
                 assert second_login_result.is_ok
                 second_login = second_login_result.value
@@ -60,13 +60,13 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     identity.query,
                     credentials,
                     SessionCredentials(first_login.session_token),
-                    ProfileQuery(actor_id=first_user_id),
+                    GetProfileQuery(),
                 )
                 second_profile = await dispatch_browser(
                     identity.query,
                     credentials,
                     SessionCredentials(second_login.session_token),
-                    ProfileQuery(actor_id=second_user_id),
+                    GetProfileQuery(),
                 )
                 assert first_profile.user_id == first_user_id
                 assert first_profile.user_name == first_user_name
@@ -79,16 +79,19 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     identity.execute,
                     credentials,
                     SessionCredentials(
-                        first_login.session_token, csrf_token=first_login.csrf_token
+                        first_login.session_token,
+                        csrf_token=first_login.csrf_token,
+                        csrf_required=True,
+                        lock_session=True,
                     ),
-                    UpdateProfileCommand(actor_id=first_user_id, display_name="First User Display"),
+                    UpdateProfileCommand(display_name="First User Display"),
                 )
                 assert changed.display_name == "First User Display"
                 second_profile_after_change = await dispatch_browser(
                     identity.query,
                     credentials,
                     SessionCredentials(second_login.session_token),
-                    ProfileQuery(actor_id=second_user_id),
+                    GetProfileQuery(),
                 )
                 assert second_profile_after_change.display_name is None
 
@@ -96,12 +99,20 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     await dispatch_browser(
                         identity.execute,
                         credentials,
-                        SessionCredentials(first_login.session_token, csrf_token="invalid-csrf"),
-                        UpdateProfileCommand(actor_id=first_user_id, display_name="Must Roll Back"),
+                        SessionCredentials(
+                            first_login.session_token,
+                            csrf_token="invalid-csrf",
+                            csrf_required=True,
+                            lock_session=True,
+                        ),
+                        UpdateProfileCommand(display_name="Must Roll Back"),
                     )
 
                 session = SessionCredentials(
-                    first_login.session_token, csrf_token=first_login.csrf_token
+                    first_login.session_token,
+                    csrf_token=first_login.csrf_token,
+                    csrf_required=True,
+                    lock_session=True,
                 )
                 async with database.begin() as connection:
                     await connection.execute(
@@ -114,13 +125,11 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                         identity.execute,
                         credentials,
                         session,
-                        UpdateProfileCommand(
-                            actor_id=first_user_id, display_name="Must Stay Revoked"
-                        ),
+                        UpdateProfileCommand(display_name="Must Stay Revoked"),
                     )
 
                 fresh_login_result = await identity.execute(
-                    LoginCommand(user_name=first_user_name, password=PASSWORD, project_id=None)
+                    LoginCommand(user_name=first_user_name, password=PASSWORD)
                 )
                 assert fresh_login_result.is_ok
                 fresh_login = fresh_login_result.value
@@ -128,7 +137,7 @@ def test_profile_is_user_owned_and_csrf_failure_rolls_back(
                     identity.query,
                     credentials,
                     SessionCredentials(fresh_login.session_token),
-                    ProfileQuery(actor_id=first_user_id),
+                    GetProfileQuery(),
                 )
                 assert persisted.display_name == "First User Display"
         finally:

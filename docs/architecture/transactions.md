@@ -112,9 +112,6 @@ sequenceDiagram
         R->>DB: Lock and update account state
         H->>R: Persist session and security state on success
         R->>DB: Write changes
-        opt Project selected
-            H->>R: Validate and select project
-        end
         H-->>M: LoginResult
         M-->>U: Callback result
         U->>DB: Commit
@@ -123,7 +120,7 @@ sequenceDiagram
     M-->>API: Result.ok(LoginResult)
 ```
 
-This is the successful login path. Each action resolves its own handler and session. The first ACTION scope remains open during password verification, but its transaction has completed. Dishka closes the session when the scope exits. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
+This is the successful login path. The first ACTION reads the account and closes its transaction before password verification. The second ACTION rechecks the credential version and persists the throttle outcome and session together. Project selection is managed by the client and is not stored in Identity sessions. Password changes also use separate read and write phases; password setup prepares the hash before opening its write transaction.
 
 ## Transaction boundaries
 

@@ -19,7 +19,6 @@ class Session:
     expiry: SessionExpiry
     revoked_at: datetime | None
     credential_version: int
-    selected_project_id: UUID | None = None
 
     def __post_init__(self) -> None:
         timestamps = (self.created_at, self.last_seen_at)
@@ -47,16 +46,6 @@ class Session:
             return self
         return replace(
             self,
-            last_seen_at=at,
-            expiry=self.expiry.renew_idle(at),
-        )
-
-    def select_project(self, project_id: UUID, at: datetime) -> "Session":
-        if at.tzinfo is None or at.utcoffset() is None:
-            raise IdentityValidationError("Session touch time must be timezone-aware")
-        return replace(
-            self,
-            selected_project_id=project_id,
             last_seen_at=at,
             expiry=self.expiry.renew_idle(at),
         )

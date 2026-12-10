@@ -1,4 +1,4 @@
-"""Identity authentication and CQRS execution boundary."""
+"""Identity authentication, authorization, and CQRS execution boundary."""
 
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, TypeVar, cast
@@ -14,21 +14,16 @@ from identity.application.accounts.complete_password_setup.command import (
 from identity.application.accounts.complete_password_setup.handler import (
     CompletePasswordSetupHandler,
 )
-from identity.application.authentication.authenticate_session.handler import authenticate_session
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.handler import LoginHandler
 from identity.application.authentication.login.result import LoginRejected, LoginResult
-from identity.application.interfaces.security import TokenHasher
+from identity.application.authentication.session_validation import authenticate_session
+from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
+from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
-from identity.application.shared.results import PasswordChanged, PasswordSetupCompleted
-from identity.contracts import (
-    AuthenticatedPrincipal,
-)
-from identity.contracts import (
-    IdentityFacade as IdentityFacadeContract,
-)
+from identity.contracts import AuthenticatedPrincipal
+from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.records import AccountCredentials, SessionPrincipal
@@ -71,21 +66,64 @@ class IdentityFacade(IdentityFacadeContract):
         self,
         session_token: str,
         *,
-        project_id: UUID | None = None,
         csrf_token: str | None = None,
-        mutate: bool = False,
+        csrf_required: bool = False,
+        lock_session: bool = False,
     ) -> Result[AuthenticatedPrincipal]:
-        query = AuthenticateSessionQuery(
-            session_token=session_token,
-            project_id=project_id,
-            csrf_token=csrf_token,
-            mutate=mutate,
-        )
-        result = await self.query(query)
-        if result.is_fail:
-            return Result.fail(result.failure.error, details=result.failure.details)
-        principal = result.value
-        return Result.ok(AuthenticatedPrincipal(principal.user_id, principal.session_id))
+        """Validate a browser session for trusted cross-context use by Hub."""
+        try:
+            credentials = SessionCredentials(
+                session_token=session_token,
+                csrf_token=csrf_token,
+                csrf_required=csrf_required,
+                lock_session=lock_session,
+            )
+            principal = await self._validate_in_new_action(credentials)
+            return Result.ok(AuthenticatedPrincipal(principal.user_id, principal.session_id))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
+
+    async def recover_csrf(self) -> Result[str]:
+        """Rotate a lost CSRF token after origin-checked, cookie-backed session validation."""
+        try:
+            browser_credentials = self._session_credentials()
+            credentials = SessionCredentials(
+                session_token=browser_credentials.session_token,
+                csrf_required=False,
+                lock_session=True,
+            )
+            claims = await self._signed_principal(credentials.session_token)
+            async with self._container(
+                context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
+            ) as action:
+                sessions = await action.get(SessionRepository)
+                unit = await action.get(SqlAlchemyUnitOfWork)
+                hasher = await action.get(TokenHasher)
+                generator = cast(TokenGenerator, await action.get(TokenGenerator))
+                authorizer = await action.get(AuthorizationDecisionPort)
+
+                async def rotate() -> str:
+                    principal = await self._validate_in_action(action, sessions, credentials)
+                    await require_authorized(
+                        authorizer,
+                        _CsrfRecoveryAction,
+                        AuthorizationRequest(
+                            subject_id=principal.user_id,
+                            action="",
+                            resource_kind="session",
+                            resource_id=principal.session_id,
+                            owner_id=principal.user_id,
+                            target_exists=True,
+                        ),
+                        AuthorizationDenied(),
+                    )
+                    raw = generator.generate()
+                    await sessions.rotate_csrf(principal.session_id, hasher.digest(raw))
+                    return raw
+
+                return Result.ok(await self._run_uow(unit, rotate))
+        except _EXPECTED_ERRORS as error:
+            return Result.fail(error)
 
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]:
         try:
@@ -102,7 +140,7 @@ class IdentityFacade(IdentityFacadeContract):
             credentials = self._session_credentials()
             if isinstance(command, ChangePasswordCommand):
                 return Result.ok(cast(ResultT, await self._change_password(command, credentials)))
-            return Result.ok(cast(ResultT, await self._run_authorized(command, credentials)))
+            return Result.ok(cast(ResultT, await self._dispatch_protected(command, credentials)))
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
@@ -121,12 +159,7 @@ class IdentityFacade(IdentityFacadeContract):
                     await require_authorized(
                         authorizer,
                         command,
-                        AuthorizationRequest(
-                            _SYSTEM_SUBJECT,
-                            "",
-                            "system",
-                            subject_type="system",
-                        ),
+                        AuthorizationRequest(_SYSTEM_SUBJECT, "", "system", subject_type="system"),
                         AuthorizationDenied(),
                     )
                     return await mediator.execute(command)
@@ -138,129 +171,73 @@ class IdentityFacade(IdentityFacadeContract):
     async def query(self, query: Query[ResultT]) -> Result[ResultT]:
         try:
             self._assert_registered(query, self._registry.queries)
-            mode = getattr(type(query), "authorization_mode", "protected")
-            if mode == "public" and isinstance(query, AuthenticateSessionQuery):
-                verifier = await self._container.get(SessionTokenVerifier)
-                if not verifier.verify(query.session_token):
-                    raise SessionAuthenticationRejected()
-                async with self._container(scope=Scope.ACTION) as action:
-                    mediator = Mediator(self._registry, action.get)
-                    unit = await action.get(SqlAlchemyUnitOfWork)
-                    value = await self._run_uow(unit, lambda: mediator.query(query))
-                return Result.ok(cast(ResultT, value))
-            if mode != "protected":
+            if getattr(type(query), "authorization_mode", "protected") != "protected":
                 raise AuthorizationDenied()
-            credentials = self._session_credentials()
-            return Result.ok(cast(ResultT, await self._run_authorized(query, credentials)))
+            return Result.ok(
+                cast(ResultT, await self._dispatch_protected(query, self._session_credentials()))
+            )
         except _EXPECTED_ERRORS as error:
             return Result.fail(error)
 
-    async def _run_authorized(
+    async def _dispatch_protected(
         self,
-        operation: Command[ResultT] | Query[ResultT],
+        command_or_query: Command[ResultT] | Query[ResultT],
         credentials: SessionCredentials,
     ) -> ActionResultT:
-        token = credentials.session_token
-        if token is None:
-            raise SessionAuthenticationRejected()
-        verifier = await self._container.get(SessionTokenVerifier)
-        if not verifier.verify(token):
-            raise SessionAuthenticationRejected()
-        async with self._container(scope=Scope.ACTION) as action:
+        claims = await self._signed_principal(credentials.session_token)
+        async with self._container(
+            context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
+        ) as action:
             sessions = await action.get(SessionRepository)
             unit = await action.get(SqlAlchemyUnitOfWork)
+            authorizer = await action.get(AuthorizationDecisionPort)
+            mediator = Mediator(self._registry, action.get)
 
             async def run() -> ActionResultT:
-                principal = await self._authorize_in_action(
-                    action,
-                    sessions,
-                    operation,
-                    credentials,
+                principal = await self._validate_in_action(action, sessions, credentials)
+                resource_id = principal.session_id
+                owner_id: UUID | None = principal.user_id
+                target_exists = True
+                if isinstance(command_or_query, RevokeSessionCommand):
+                    resource_id = command_or_query.session_id
+                    owner_id, target_exists = await sessions.session_authority(resource_id)
+                await require_authorized(
+                    authorizer,
+                    command_or_query,
+                    AuthorizationRequest(
+                        subject_id=principal.user_id,
+                        action="",
+                        resource_kind="identity",
+                        resource_id=resource_id,
+                        owner_id=owner_id,
+                        target_exists=target_exists,
+                    ),
+                    AuthorizationDenied(),
                 )
-                authorized = self._with_trusted_actor(operation, principal)
-                return await Mediator(self._registry, action.get).dispatch(
-                    cast(Command[ActionResultT] | Query[ActionResultT], authorized)
+                return await mediator.dispatch(
+                    cast(Command[ActionResultT] | Query[ActionResultT], command_or_query)
                 )
 
             return await self._run_uow(unit, run)
 
-    async def _authorize_in_action(
-        self,
-        action: AsyncContainer,
-        sessions: SessionRepository,
-        operation: object,
-        credentials: SessionCredentials,
-    ) -> SessionPrincipal:
-        if (
-            getattr(operation, "session_token", credentials.session_token)
-            != credentials.session_token
-        ):
-            raise SessionAuthenticationRejected()
-        principal = await self._locked_principal(
-            action,
-            sessions,
-            credentials,
-            credentials.project_id,
-        )
-        actor_id = getattr(operation, "actor_id", None)
-        if actor_id is not None and actor_id != principal.user_id:
-            raise SessionAuthenticationRejected()
-        project_id = getattr(operation, "project_id", None) or principal.project_id
-        role = next(
-            (
-                membership.role
-                for membership in principal.memberships
-                if membership.project_id == project_id
-            ),
-            None,
-        )
-        resource_id = principal.session_id
-        owner_id: UUID | None = principal.user_id
-        target_exists = True
-        targeted_session_id = getattr(operation, "session_id", None)
-        if isinstance(targeted_session_id, UUID):
-            resource_id = targeted_session_id
-            owner_id, target_exists = await sessions.session_authority(targeted_session_id)
-        authorizer = await action.get(AuthorizationDecisionPort)
-        await require_authorized(
-            authorizer,
-            operation,
-            AuthorizationRequest(
-                subject_id=principal.user_id,
-                action="",
-                resource_kind=getattr(operation, "authorization_resource", "identity"),
-                resource_id=resource_id,
-                project_id=project_id,
-                role=role,
-                owner_id=owner_id,
-                target_exists=target_exists,
-                requested_project_id=project_id,
-            ),
-            AuthorizationDenied(),
-        )
-        return principal
+    async def _validate_in_new_action(self, credentials: SessionCredentials) -> SessionPrincipal:
+        claims = await self._signed_principal(credentials.session_token)
+        async with self._container(
+            context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
+        ) as action:
+            sessions = await action.get(SessionRepository)
+            unit = await action.get(SqlAlchemyUnitOfWork)
+            return await self._run_uow(
+                unit, lambda: self._validate_in_action(action, sessions, credentials)
+            )
 
-    @staticmethod
-    def _with_trusted_actor(operation: Any, principal: SessionPrincipal) -> Any:
-        fields = getattr(type(operation), "model_fields", {})
-        updates: dict[str, object] = {}
-        if "actor_id" in fields:
-            updates["actor_id"] = principal.user_id
-        if "actor_name" in fields:
-            updates["actor_name"] = principal.user_name
-        if "current_session_id" in fields:
-            updates["current_session_id"] = principal.session_id
-        if "authenticated_session_id" in fields:
-            updates["authenticated_session_id"] = principal.session_id
-        return operation.model_copy(update=updates) if updates else operation
-
-    async def _locked_principal(
+    async def _validate_in_action(
         self,
         action: AsyncContainer,
         sessions: SessionRepository,
         credentials: SessionCredentials,
-        project_id: UUID | None,
     ) -> SessionPrincipal:
+        principal = await action.get(AuthenticatedPrincipal)
         token = credentials.session_token
         if token is None:
             raise SessionAuthenticationRejected()
@@ -269,11 +246,21 @@ class IdentityFacade(IdentityFacadeContract):
             sessions,
             hasher,
             token,
-            project_id,
-            mutate=credentials.mutate,
+            principal.user_id,
+            principal.session_id,
+            csrf_required=credentials.csrf_required,
             csrf_token=credentials.csrf_token,
-            lock_for_mutation=credentials.mutate,
+            lock_for_mutation=credentials.lock_session,
         )
+
+    async def _signed_principal(self, token: str | None) -> AuthenticatedPrincipal:
+        if token is None:
+            raise SessionAuthenticationRejected()
+        verifier = await self._container.get(SessionTokenVerifier)
+        identity = verifier.principal(token)
+        if identity is None:
+            raise SessionAuthenticationRejected()
+        return AuthenticatedPrincipal(*identity)
 
     async def _login(self, command: LoginCommand) -> LoginResult:
         async with self._container(scope=Scope.ACTION) as action:
@@ -296,46 +283,64 @@ class IdentityFacade(IdentityFacadeContract):
 
     async def _change_password(
         self, command: ChangePasswordCommand, credentials: SessionCredentials
-    ) -> PasswordChanged:
-        token = credentials.session_token
-        verifier = await self._container.get(SessionTokenVerifier)
-        if token is None or not verifier.verify(token):
-            raise SessionAuthenticationRejected()
-        async with self._container(scope=Scope.ACTION) as action:
+    ) -> None:
+        claims = await self._signed_principal(credentials.session_token)
+        async with self._container(
+            context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
+        ) as action:
             handler = await action.get(ChangePasswordHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
             sessions = await action.get(SessionRepository)
-            authorized_command = command
+            authorizer = await action.get(AuthorizationDecisionPort)
 
             async def load_authorized_account() -> AccountCredentials | None:
-                nonlocal authorized_command
-                principal = await self._authorize_in_action(action, sessions, command, credentials)
-                authorized_command = cast(
-                    ChangePasswordCommand, self._with_trusted_actor(command, principal)
-                )
-                return await handler.load_account(authorized_command)
+                principal = await self._validate_in_action(action, sessions, credentials)
+                await self._authorize(authorizer, command, principal)
+                return await handler.load_account()
 
             account = await self._run_uow(unit, load_authorized_account)
-            prepared = await handler.prepare_password_change(authorized_command, account)
-        async with self._container(scope=Scope.ACTION) as action:
+            prepared = await handler.prepare_password_change(command, account)
+        async with self._container(
+            context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
+        ) as action:
             handler = await action.get(ChangePasswordHandler)
             unit = await action.get(SqlAlchemyUnitOfWork)
             sessions = await action.get(SessionRepository)
+            authorizer = await action.get(AuthorizationDecisionPort)
 
-            async def persist() -> PasswordChanged:
-                await self._locked_principal(action, sessions, credentials, credentials.project_id)
-                return await handler.persist_password_change(authorized_command, prepared)
+            async def persist() -> None:
+                principal = await self._validate_in_action(action, sessions, credentials)
+                await self._authorize(authorizer, command, principal)
+                await handler.persist_password_change(command, prepared)
 
-            return await self._run_uow(unit, persist)
+            await self._run_uow(unit, persist)
 
-    async def _complete_password_setup(
-        self, command: CompletePasswordSetupCommand
-    ) -> PasswordSetupCompleted:
+    @staticmethod
+    async def _authorize(
+        authorizer: AuthorizationDecisionPort,
+        command_or_query: Command[Any] | Query[Any],
+        principal: SessionPrincipal,
+    ) -> None:
+        await require_authorized(
+            authorizer,
+            command_or_query,
+            AuthorizationRequest(
+                subject_id=principal.user_id,
+                action="",
+                resource_kind="identity",
+                resource_id=principal.session_id,
+                owner_id=principal.user_id,
+                target_exists=True,
+            ),
+            AuthorizationDenied(),
+        )
+
+    async def _complete_password_setup(self, command: CompletePasswordSetupCommand) -> None:
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(CompletePasswordSetupHandler)
             prepared = await handler.prepare(command)
             unit = await action.get(SqlAlchemyUnitOfWork)
-            return await self._run_uow(unit, lambda: handler.persist(command, prepared))
+            await self._run_uow(unit, lambda: handler.persist(command, prepared))
 
     @staticmethod
     async def _run_uow(
@@ -357,3 +362,7 @@ class IdentityFacade(IdentityFacadeContract):
     ) -> None:
         if type(command_or_query) not in registry:
             raise TypeError("Unsupported command or query")
+
+
+class _CsrfRecoveryAction:
+    authorization_action = "identity.csrf.recover"

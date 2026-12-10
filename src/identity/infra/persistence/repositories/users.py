@@ -64,6 +64,18 @@ class SQLAlchemyUserRepository(UserRepository):
             active=user.active,
         )
 
+    async def load_credentials(self, user_id: UUID) -> AccountCredentials | None:
+        user = await self._session.get(InternalUserRow, user_id)
+        if user is None or user.password_hash is None:
+            return None
+        return AccountCredentials(
+            user_id=user.id,
+            user_name=user.name,
+            password_hash=user.password_hash,
+            credential_version=user.credential_version,
+            active=user.active,
+        )
+
     async def load_login_attempt_state(
         self,
         *,

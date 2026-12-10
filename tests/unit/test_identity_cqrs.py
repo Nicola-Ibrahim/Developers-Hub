@@ -1,6 +1,5 @@
 import asyncio
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -20,13 +19,7 @@ from hub.application.projects.manage_project_membership.handler import (
 from hub.domain.errors import InvalidProjectRole
 from identity.application.accounts.create_user.command import CreateUserCommand
 from identity.application.accounts.create_user.handler import CreateUserHandler
-from identity.application.authentication.authenticate_session import (
-    handler as authenticate_session_module,
-)
-from identity.application.authentication.authenticate_session.handler import (
-    AuthenticateSessionHandler,
-)
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
+from identity.application.authentication import session_validation
 from identity.domain.aggregates.session import Session
 from identity.domain.records import (
     AccountSessionDetails,
@@ -105,14 +98,11 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
     assert repository.project_id == project_id
 
 
-def test_session_refresh_is_explicitly_a_command(monkeypatch) -> None:
+def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
-    principal = SessionPrincipal(user_id, "dev", session_id, None, None, None, (), "")
     state = SessionAuthenticationState(
         Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
         AccountSessionDetails(user_id, "dev", True, 1),
-        (),
-        None,
         "stored-csrf-digest",
     )
 
@@ -132,56 +122,48 @@ def test_session_refresh_is_explicitly_a_command(monkeypatch) -> None:
             assert tz is UTC
             return NOW
 
-    monkeypatch.setattr(authenticate_session_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(session_validation, "datetime", FixedDateTime)
     result = asyncio.run(
-        AuthenticateSessionHandler(
-            repository, SimpleNamespace(digest=lambda value: f"digest:{value}")
-        ).execute(AuthenticateSessionQuery(session_token="private-session"))
+        session_validation.authenticate_session(
+            repository,
+            type("Hasher", (), {"digest": lambda _self, value: f"digest:{value}"})(),
+            "private-session",
+            user_id,
+            session_id,
+        )
     )
 
-    assert result == principal
+    assert result == SessionPrincipal(user_id, "dev", session_id)
     assert repository.values == {
         "token_digest": "digest:private-session",
-        "project_id": None,
+        "session_id": session_id,
         "lock_for_mutation": False,
     }
-    assert "private-session" not in repr(AuthenticateSessionQuery(session_token="private-session"))
 
 
-def test_session_mutation_requires_explicit_csrf_even_when_token_is_absent(monkeypatch) -> None:
+def test_mutating_session_validation_requires_csrf_before_database_access(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
-    principal = SessionPrincipal(user_id, "dev", session_id, None, None, None, (), "")
 
     class Repository:
         async def load_authentication_state(self, **values):
             self.values = values
-            return principal
+            raise AssertionError("missing CSRF must fail before loading session state")
 
-    class FixedDateTime:
-        @staticmethod
-        def now(tz=None):
-            assert tz is UTC
-            return NOW
-
-    monkeypatch.setattr(authenticate_session_module, "datetime", FixedDateTime)
     repository = Repository()
-    handler = AuthenticateSessionHandler(
-        repository, SimpleNamespace(digest=lambda value: f"digest:{value}")
-    )
     with pytest.raises(SessionAuthenticationRejected):
         asyncio.run(
-            handler.execute(AuthenticateSessionQuery(session_token="private-session", mutate=True))
+            session_validation.authenticate_session(
+                repository, object(), "private", user_id, session_id, csrf_required=True
+            )
         )
     assert not hasattr(repository, "values")
 
 
-def test_valid_session_authenticates_without_membership_in_requested_project(monkeypatch) -> None:
-    user_id, session_id, project_id = uuid4(), uuid4(), uuid4()
+def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None:
+    user_id, session_id = uuid4(), uuid4()
     state = SessionAuthenticationState(
         Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
         AccountSessionDetails(user_id, "dev", True, 1),
-        (),
-        project_id,
         "stored-csrf-digest",
     )
 
@@ -195,21 +177,18 @@ def test_valid_session_authenticates_without_membership_in_requested_project(mon
             assert tz is UTC
             return NOW
 
-    monkeypatch.setattr(authenticate_session_module, "datetime", FixedDateTime)
+    monkeypatch.setattr(session_validation, "datetime", FixedDateTime)
     principal = asyncio.run(
-        AuthenticateSessionHandler(
-            Repository(), SimpleNamespace(digest=lambda value: f"digest:{value}")
-        ).execute(
-            AuthenticateSessionQuery(
-                session_token="private-session",
-                project_id=project_id,
-            )
+        session_validation.authenticate_session(
+            Repository(),
+            type("Hasher", (), {"digest": lambda _self, value: f"digest:{value}"})(),
+            "private-session",
+            user_id,
+            session_id,
         )
     )
     assert principal.user_id == user_id
-    assert principal.project_id is None
-    assert principal.role is None
-    assert principal.memberships == ()
+    assert principal.session_id == session_id
 
 
 def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
@@ -217,8 +196,6 @@ def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
     state = SessionAuthenticationState(
         Session(session_id, user_id, NOW, NOW, SessionExpiry.from_login(NOW), None, 1),
         AccountSessionDetails(user_id, "dev", True, 1),
-        (),
-        None,
         "stored-csrf-digest",
     )
 
@@ -235,21 +212,24 @@ def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
             assert tz is UTC
             return NOW
 
-    monkeypatch.setattr(authenticate_session_module, "datetime", FixedDateTime)
-    handler = AuthenticateSessionHandler(
-        Repository(),
-        SimpleNamespace(
-            digest=lambda value: f"digest:{value}",
-            matches=lambda _value, _expected: False,
-        ),
-    )
+    monkeypatch.setattr(session_validation, "datetime", FixedDateTime)
+    hasher = type(
+        "Hasher",
+        (),
+        {
+            "digest": lambda _self, value: f"digest:{value}",
+            "matches": lambda _self, _value, _expected: False,
+        },
+    )()
     with pytest.raises(SessionAuthenticationRejected):
         asyncio.run(
-            handler.execute(
-                AuthenticateSessionQuery(
-                    session_token="private-session",
-                    csrf_token="wrong-token",
-                    mutate=True,
-                )
+            session_validation.authenticate_session(
+                Repository(),
+                hasher,
+                "private-session",
+                user_id,
+                session_id,
+                csrf_required=True,
+                csrf_token="wrong-token",
             )
         )

@@ -8,13 +8,12 @@ from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
-from identity.application.shared.principal import principal_for_project
 from identity.domain.aggregates.login_throttle import LoginThrottlePolicy
 from identity.domain.aggregates.session import Session
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.records import AccountCredentials, MembershipDetails
+from identity.domain.records import AccountCredentials, SessionPrincipal
 from identity.domain.value_objects.credential_version import CredentialVersion
 from identity.domain.value_objects.session_expiry import SessionExpiry
 from identity.domain.value_objects.user_name import UserName
@@ -123,26 +122,13 @@ class LoginHandler:
                 )
                 return LoginRejected()
 
-        result = await self._issue_credentials(
+        session, token, csrf = await self._issue_credentials(
             self.sessions,
             state.user_id,
             state.credential_version,
             now,
         )
-        (session, memberships), token, csrf = result
-        if command.project_id is not None and any(
-            membership.project_id == command.project_id for membership in memberships
-        ):
-            session = session.select_project(command.project_id, now)
-            await self.sessions.save(session)
-        principal = principal_for_project(
-            user_id=state.user_id,
-            user_name=state.user_name,
-            session_id=session.id,
-            memberships=memberships,
-            project_id=session.selected_project_id,
-            csrf_token=csrf,
-        )
+        principal = SessionPrincipal(state.user_id, state.user_name, session.id)
         return LoginResult(token, csrf, principal, session.expiry.absolute_at)
 
     async def _issue_credentials(
@@ -151,14 +137,18 @@ class LoginHandler:
         user_id: UUID,
         credential_version: int,
         now: datetime,
-    ) -> tuple[tuple[Session, tuple[MembershipDetails, ...]], str, str]:
-        token = self.session_token_issuer.issue(
-            str(user_id), now, SessionExpiry.from_login(now).absolute_at
-        )
+    ) -> tuple[Session, str, str]:
+        from uuid import uuid4
+
+        session_id = uuid4()
+        expiry = SessionExpiry.from_login(now)
+        token = self.session_token_issuer.issue(str(user_id), session_id, now, expiry.absolute_at)
         csrf = self.tokens.generate()
         session = await sessions.create_login_session(
+            session_id=session_id,
             user_id=user_id,
             credential_version=credential_version,
+            expiry=expiry,
             token_digest=self.hasher.digest(token),
             csrf_digest=self.hasher.digest(csrf),
             now=now,

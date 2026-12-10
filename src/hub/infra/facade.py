@@ -101,9 +101,9 @@ class HubFacade(HubFacadeContract):
             session_token = credentials.session_token
             identity_result = await self._identity.authenticate(
                 session_token,
-                project_id=credentials.project_id,
                 csrf_token=credentials.csrf_token,
-                mutate=credentials.mutate,
+                csrf_required=credentials.csrf_required,
+                lock_session=credentials.lock_session,
             )
             if identity_result.is_fail:
                 identity_error = identity_result.failure.error
@@ -139,11 +139,11 @@ class HubFacade(HubFacadeContract):
                         facts_reader, authorizer, operation, principal.user_id
                     )
                     result = await mediator.dispatch(authorized_operation)
-                    if credentials.mutate:
+                    if credentials.csrf_required:
                         revalidated = await self._identity.authenticate(
                             session_token,
-                            project_id=credentials.project_id,
-                            mutate=False,
+                            csrf_required=False,
+                            lock_session=credentials.lock_session,
                         )
                         if revalidated.is_fail:
                             error = revalidated.failure.error
@@ -184,11 +184,11 @@ class HubFacade(HubFacadeContract):
             except DatabaseUnavailable as error:
                 raise ledger_unavailable() from error
 
-        if credentials.mutate:
+        if credentials.csrf_required:
             revalidated = await self._identity.authenticate(
                 session_token,
-                project_id=credentials.project_id,
-                mutate=False,
+                csrf_required=False,
+                lock_session=credentials.lock_session,
             )
             if revalidated.is_fail:
                 identity_error = revalidated.failure.error
@@ -201,8 +201,8 @@ class HubFacade(HubFacadeContract):
 
         revalidated = await self._identity.authenticate(
             session_token,
-            project_id=credentials.project_id,
-            mutate=False,
+            csrf_required=False,
+            lock_session=credentials.lock_session,
         )
         if revalidated.is_fail:
             identity_error = revalidated.failure.error

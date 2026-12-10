@@ -124,7 +124,7 @@ def _facade(identity_result, *, allowed=True):
 
     container = _Container(reader, authorizer, Handler())
     reader.container = authorizer.container = container
-    credentials = RequestCredentials(SessionCredentials("browser-jwt", project_id=project_id))
+    credentials = RequestCredentials(SessionCredentials("browser-jwt"))
     facade = HubFacade(container, identity, credentials, HUB_HANDLERS)
     return facade, identity, reader, authorizer, calls, container, user_id, project_id
 
@@ -266,7 +266,7 @@ def test_provider_result_is_persisted_in_a_new_authorized_action():
         container,
         identity,
         RequestCredentials(
-            SessionCredentials("browser-jwt", project_id=project_id, csrf_token="csrf", mutate=True)
+            SessionCredentials("browser-jwt", csrf_token="csrf", csrf_required=True)
         ),
         registry,
     )

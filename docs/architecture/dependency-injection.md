@@ -46,25 +46,21 @@ flowchart TB
             HM["HubFacade"] -->|"IdentityFacade contract"| IM["IdentityFacade"]
             Credentials -.-> HM
             subgraph A0["ACTION — Browser session validation"]
-                IAuth["Identity session validation"] --> IS["Identity repository / AsyncSession"]
+                IClaims["Verify signed session claims"] --> IAuth["Revalidate account, session, credential version and CSRF"]
+                IAuth --> IOpa["OPA decision"] --> IMed["Mediator"] --> IH["Identity handler"] --> IS["Identity repository / AsyncSession"]
                 IU["UnitOfWork"] --> IS
             end
-            IM --> IAuth
-            subgraph A1["ACTION 1 — Authentication"]
-                M1["Mediator"] --> H1["Authentication Handler"] --> R1["Identity Repository"] --> S1["AsyncSession A"]
+            IM --> IClaims
+            Context["AuthenticatedPrincipal from ACTION context"] -.-> IH
+            subgraph A1["ACTION — Hub operation"]
+                M1["OPA then Mediator"] --> H1["Hub Handler"] --> R1["Hub Repository"] --> S1["AsyncSession A"]
                 U1["UnitOfWork"] --> S1
             end
-            subgraph A2["ACTION 2 — Platform Operation"]
-                M2["Mediator"] --> H2["Application Handler"] --> R2["Hub Repository"] --> S2["AsyncSession B"]
-                U2["UnitOfWork"] --> S2
-            end
-            IM --> M1
-            IM --> U1
-            HM --> M2
-            HM --> U2
+            HM --> M1
+            HM --> U1
         end
+        Factory -.->|Create| IS
         Factory -.->|Create| S1
-        Factory -.->|Create| S2
     end
     classDef module fill:#172b42,stroke:#60a5fa,color:#f1f5f9
     classDef transaction fill:#17342e,stroke:#4ade80,color:#f1f5f9
@@ -72,7 +68,7 @@ flowchart TB
     class U1,U2,S1,S2 transaction
 ```
 
-The sibling ACTION scopes are opened sequentially for this representative request. Repositories within an action share its session. Ordinary handlers resolve in that action; domain models are not scoped DI services by default.
+An Identity protected operation validates and authorizes the browser session inside the same ACTION transaction used by its handler. The facade installs the verified immutable principal in that action's Dishka context before resolving the handler. For Hub operations, `IdentityFacade.authenticate()` validates the session in a short Identity action before Hub opens its own action; Hub then authorizes the requested project independently. Repositories within each action share its session. Domain models are not scoped DI services by default.
 
 ## REQUEST versus ACTION
 

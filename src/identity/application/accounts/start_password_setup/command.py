@@ -13,4 +13,3 @@ class StartPasswordSetupCommand(BaseModel, Command[PasswordSetupStarted]):
     authorization_action: ClassVar[str] = "identity.password_setup.start"
 
     user_id: UUID
-    actor_id: UUID

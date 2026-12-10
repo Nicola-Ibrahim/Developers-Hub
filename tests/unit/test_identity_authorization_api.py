@@ -24,7 +24,12 @@ def test_openapi_has_no_personal_token_or_bearer_auth_contract():
     assert "/api/v1/me/tokens/{token_id}" not in paths
     assert "/api/v1/me/tokens/{token_id}/rotate" not in paths
     assert "/api/v1/me" not in paths
+    assert "/api/v1/auth/project" not in paths
     assert "HTTPBearer" not in schema["components"].get("securitySchemes", {})
+    assert "project_id" not in schema["components"]["schemas"]["LoginRequest"]["properties"]
+    principal_properties = schema["components"]["schemas"]["BrowserPrincipalResponse"]["properties"]
+    assert "project_id" not in principal_properties
+    assert "memberships" not in principal_properties
 
 
 def test_bearer_header_is_rejected_before_application_dispatch():

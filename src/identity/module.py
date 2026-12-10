@@ -1,10 +1,11 @@
 """Identity bounded-context Dishka module."""
 
-from dishka import AsyncContainer, Provider, Scope, alias, provide
+from dishka import AsyncContainer, Provider, Scope, alias, from_context, provide
 
 from backend_settings import BackendSettings
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer, SessionTokenVerifier
+from identity.contracts import AuthenticatedPrincipal
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
@@ -30,6 +31,8 @@ class IdentityModule(Provider):
         super().__init__(scope=Scope.ACTION)
         self._registry = registry
         register_handlers(self, registry)
+
+    authenticated_principal = from_context(AuthenticatedPrincipal, scope=Scope.ACTION)
 
     session_token_issuer = alias(JwtSessionTokens, provides=SessionTokenIssuer)
     session_token_verifier = alias(JwtSessionTokens, provides=SessionTokenVerifier)

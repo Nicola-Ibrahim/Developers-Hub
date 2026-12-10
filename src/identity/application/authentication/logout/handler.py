@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from identity.application.authentication.logout.command import LogoutCommand
-from identity.application.shared.results import SessionLogout
+from identity.contracts import AuthenticatedPrincipal
 from identity.domain.interfaces.session_repository import SessionRepository
 from shared.mediator import command_handler
 
@@ -11,20 +11,19 @@ class LogoutHandler:
     def __init__(
         self,
         sessions: SessionRepository,
+        principal: AuthenticatedPrincipal,
     ) -> None:
         self.sessions = sessions
+        self.principal = principal
 
-    async def execute(self, command: LogoutCommand) -> SessionLogout:
-        assert command.actor_id is not None
-        assert command.authenticated_session_id is not None
+    async def execute(self, command: LogoutCommand) -> None:
         now = datetime.now(UTC)
         session = await self.sessions.load_for_revocation(
-            command.actor_id, command.authenticated_session_id
+            self.principal.user_id, self.principal.session_id
         )
         if session is None:
-            return SessionLogout(None, revoked=False)
+            return None
         revoked = session.revoke(now)
         if revoked is session:
-            return SessionLogout(session.id, revoked=False)
+            return None
         await self.sessions.save(revoked)
-        return SessionLogout(session.id, revoked=True)

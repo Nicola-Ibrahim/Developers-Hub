@@ -31,17 +31,6 @@ class SQLAlchemyProjectAccessRules(IdentityProjectAccess):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def project_memberships(self, user_id: UUID) -> tuple[tuple[UUID, str, str], ...]:
-        rows = (
-            await self._session.execute(
-                select(ProjectMembershipRow.project_id, ProjectRow.name, ProjectMembershipRow.role)
-                .join(ProjectRow, ProjectRow.id == ProjectMembershipRow.project_id)
-                .where(ProjectMembershipRow.user_id == user_id)
-                .order_by(ProjectRow.name)
-            )
-        ).all()
-        return tuple((project_id, name, role) for project_id, name, role in rows)
-
     async def project_membership_role(self, user_id: UUID, project_id: UUID) -> str | None:
         role: str | None = await self._session.scalar(
             self._membership_role_query(user_id, project_id)

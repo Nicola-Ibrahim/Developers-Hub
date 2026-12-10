@@ -13,19 +13,19 @@ test_fake_system_subject_denied if {
 }
 
 test_profile_owner_allowed if {
-	allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.profile.get", "resource": {"kind": "profile", "owner_id": "user-a"}}
+	allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.profile.get", "resource": {"kind": "profile", "owner_id": "user-a", "target_exists": true}}
 }
 
 test_profile_other_owner_denied if {
-	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.profile.get", "resource": {"kind": "profile", "owner_id": "user-b"}}
+	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.profile.get", "resource": {"kind": "profile", "owner_id": "user-b", "target_exists": true}}
 }
 
 test_session_owner_allowed if {
-	allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": "user-a"}}
+	allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": "user-a", "target_exists": true}}
 }
 
 test_session_other_owner_denied if {
-	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": "user-b"}}
+	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": "user-b", "target_exists": true}}
 }
 
 test_unknown_token_action_denied if {
@@ -33,17 +33,17 @@ test_unknown_token_action_denied if {
 }
 
 test_missing_subject_denied if {
-	not allow with input as {"subject": {"id": null, "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": null}}
+	not allow with input as {"subject": {"id": null, "type": "user"}, "action": "identity.sessions.list", "resource": {"kind": "session", "owner_id": null, "target_exists": true}}
 }
 
-test_select_current_membership_allowed if {
-	allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"}}
+test_session_operation_requires_confirmed_target if {
+	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.sessions.revoke", "resource": {"kind": "session", "owner_id": "user-a", "target_exists": false}}
 }
 
-test_select_other_membership_denied if {
-	not allow with input as {"subject": {"id": "user-a", "type": "user", "project_role": "developer"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-b"}}
+test_csrf_recovery_is_scoped_to_authenticated_session_owner if {
+	allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.csrf.recover", "resource": {"kind": "session", "owner_id": "user-a", "target_exists": true}}
 }
 
-test_select_project_without_membership_role_denied if {
-	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.projects.select_active", "requested_project_id": "project-a", "resource": {"kind": "session", "owner_id": "user-a", "project_id": "project-a"}}
+test_csrf_recovery_missing_owner_denied if {
+	not allow with input as {"subject": {"id": "user-a", "type": "user"}, "action": "identity.csrf.recover", "resource": {"kind": "session", "target_exists": true}}
 }

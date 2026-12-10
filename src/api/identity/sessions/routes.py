@@ -20,8 +20,12 @@ from api.identity.authentication.credentials import (
     SESSION_COOKIE,
     require_cookie_session,
 )
-from api.identity.authentication.schemas import BrowserIdentityResponse, BrowserSessionResponse
-from api.identity.sessions.mapping import _principal, _principal_identity
+from api.identity.authentication.schemas import (
+    BrowserIdentityResponse,
+    BrowserPrincipalIdentityResponse,
+    BrowserPrincipalResponse,
+    BrowserSessionResponse,
+)
 from api.identity.sessions.schemas import (
     ChangePasswordRequest,
     SessionPageResponse,
@@ -29,10 +33,8 @@ from api.identity.sessions.schemas import (
 )
 from api.settings.config import BrowserCookiePolicy
 from identity.application.accounts.change_password.command import ChangePasswordCommand
-from identity.application.authentication.authenticate_session.query import AuthenticateSessionQuery
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
-from identity.application.sessions.rotate_csrf.command import RotateCsrfCommand
 from identity.contracts import IdentityFacade
 
 router = APIRouter()
@@ -45,15 +47,13 @@ async def browser_me(
     response: Response,
     module: FromDishka[IdentityFacade],
 ) -> BrowserIdentityResponse:
-    query = AuthenticateSessionQuery(
-        session_token=require_cookie_session(credentials),
-        project_id=credentials.project_id,
-    )
-    result = await module.query(query)
+    result = await module.authenticate(require_cookie_session(credentials))
 
-    view = result.on_match(
-        lambda principal: BrowserIdentityResponse(principal=_principal_identity(principal)),
-        raise_application_error,
+    principal = result.on_match(lambda value: value, raise_application_error)
+    view = BrowserIdentityResponse(
+        principal=BrowserPrincipalIdentityResponse(
+            user_id=principal.user_id, session_id=principal.session_id
+        )
     )
     response.headers["Cache-Control"] = "no-store"
     return view
@@ -70,19 +70,15 @@ async def rotate_browser_csrf(
     response: Response,
     module: FromDishka[IdentityFacade],
 ) -> BrowserSessionResponse:
-    command = RotateCsrfCommand()
-    result = await module.execute(command)
-    rotated = result.on_match(lambda value: value, raise_application_error)
-    principal_result = await module.query(
-        AuthenticateSessionQuery(
-            session_token=require_cookie_session(credentials),
-            project_id=credentials.project_id,
-        )
-    )
+    result = await module.recover_csrf()
+    csrf_token = result.on_match(lambda value: value, raise_application_error)
+    principal_result = await module.authenticate(require_cookie_session(credentials))
     principal = principal_result.on_match(lambda value: value, raise_application_error)
     view = BrowserSessionResponse(
-        csrf_token=rotated.csrf_token,
-        principal=_principal(principal),
+        csrf_token=csrf_token,
+        principal=BrowserPrincipalResponse(
+            user_id=principal.user_id, session_id=principal.session_id
+        ),
     )
     response.headers["Cache-Control"] = "no-store"
     return view

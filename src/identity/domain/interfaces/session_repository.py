@@ -5,10 +5,8 @@ from datetime import datetime
 from uuid import UUID
 
 from identity.domain.aggregates.session import Session
-from identity.domain.records import (
-    MembershipDetails,
-    SessionAuthenticationState,
-)
+from identity.domain.records import SessionAuthenticationState
+from identity.domain.value_objects.session_expiry import SessionExpiry
 
 
 class SessionRepository(ABC):
@@ -25,19 +23,21 @@ class SessionRepository(ABC):
     async def create_login_session(
         self,
         *,
+        session_id: UUID,
         user_id: UUID,
         credential_version: int,
+        expiry: SessionExpiry,
         token_digest: str,
         csrf_digest: str,
         now: datetime,
-    ) -> tuple[Session, tuple[MembershipDetails, ...]]: ...
+    ) -> Session: ...
 
     @abstractmethod
     async def load_authentication_state(
         self,
         *,
         token_digest: str,
-        project_id: UUID | None,
+        session_id: UUID,
         lock_for_mutation: bool = False,
     ) -> SessionAuthenticationState | None: ...
 

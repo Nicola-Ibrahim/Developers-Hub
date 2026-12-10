@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from identity.application.accounts.change_password.command import ChangePasswordCommand
 from identity.application.interfaces.security import PasswordHasher
-from identity.application.shared.results import PasswordChanged
+from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.user import User
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
@@ -58,36 +58,33 @@ class ChangePasswordHandler:
         users: UserRepository,
         sessions: SessionRepository,
         passwords: PasswordHasher,
+        principal: AuthenticatedPrincipal,
     ) -> None:
         self.users = users
         self.sessions = sessions
         self.passwords = passwords
+        self.principal = principal
 
-    async def execute(self, command: ChangePasswordCommand) -> PasswordChanged:
-        assert command.actor_id is not None
-        assert command.actor_name is not None
-        account = await self.load_account(command)
-        if account is None or account.user_id != command.actor_id:
+    async def execute(self, command: ChangePasswordCommand) -> None:
+        account = await self.load_account()
+        if account is None:
             raise SessionAuthenticationRejected()
         prepared = await verify_password_change(self.passwords, account, command)
         return await self.persist_password_change(command, prepared)
 
-    async def load_account(self, command: ChangePasswordCommand) -> AccountCredentials | None:
-        assert command.actor_name is not None
-        return await self.users.find_login_account(command.actor_name)
+    async def load_account(self) -> AccountCredentials | None:
+        return await self.users.load_credentials(self.principal.user_id)
 
     async def prepare_password_change(
         self, command: ChangePasswordCommand, account: AccountCredentials | None
     ) -> PreparedPasswordChange:
-        assert command.actor_id is not None
-        if account is None or account.user_id != command.actor_id:
+        if account is None or account.user_id != self.principal.user_id:
             raise SessionAuthenticationRejected()
         return await verify_password_change(self.passwords, account, command)
 
     async def persist_password_change(
         self, command: ChangePasswordCommand, prepared: PreparedPasswordChange
-    ) -> PasswordChanged:
-        assert command.actor_id is not None
+    ) -> None:
         now = datetime.now(UTC)
         if not await self.users.change_password(
             account=prepared.user,
@@ -96,5 +93,5 @@ class ChangePasswordHandler:
             now=now,
         ):
             raise SessionAuthenticationRejected()
-        await self.sessions.revoke_user_sessions(command.actor_id, now)
-        return PasswordChanged(command.actor_id)
+        await self.sessions.revoke_user_sessions(self.principal.user_id, now)
+        return None

@@ -15,7 +15,6 @@ from api.core.middlewares.request_boundary import request_boundary
 from api.core.pagination import decode_cursor, encode_cursor, parse_cursor_timestamp
 from api.core.schemas import Contract
 from api.settings.config import BrowserCookiePolicy
-from identity.application.interfaces.session_tokens import SessionTokenVerifier
 from shared.authorization.credentials import RequestCredentials
 
 
@@ -67,18 +66,10 @@ def test_validation_details_hide_inputs_and_unknown_property_names():
 
 
 def test_project_credentials_validate_path_and_preserve_credentials():
-    class SessionVerifier:
-        def verify(self, token: str) -> bool:
-            return token == "session"
-
     class CredentialsProvider(Provider):
         @provide(scope=Scope.REQUEST)
         def credentials(self) -> RequestCredentials:
             return RequestCredentials()
-
-        @provide(scope=Scope.APP)
-        def verifier(self) -> SessionTokenVerifier:
-            return SessionVerifier()
 
         @provide(scope=Scope.APP)
         def browser_policy(self) -> BrowserCookiePolicy:
@@ -110,9 +101,9 @@ def test_project_credentials_validate_path_and_preserve_credentials():
             "item_id": 101,
             "credentials": {
                 "session_token": "session",
-                "project_id": None,
                 "csrf_token": None,
-                "mutate": False,
+                "csrf_required": False,
+                "lock_session": False,
             },
         }
         conflict = client.get(path, headers={"X-Project-ID": str(uuid4())})

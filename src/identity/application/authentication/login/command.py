@@ -1,5 +1,4 @@
 from typing import ClassVar
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,4 +12,3 @@ class LoginCommand(BaseModel, Command[LoginResult]):
 
     user_name: str
     password: str = Field(min_length=1, max_length=1024, repr=False)
-    project_id: UUID | None

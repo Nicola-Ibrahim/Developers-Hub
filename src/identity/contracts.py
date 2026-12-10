@@ -45,10 +45,13 @@ class IdentityFacade(ABC):
         self,
         session_token: str,
         *,
-        project_id: UUID | None = None,
         csrf_token: str | None = None,
-        mutate: bool = False,
+        csrf_required: bool = False,
+        lock_session: bool = False,
     ) -> Result[AuthenticatedPrincipal]: ...
+
+    @abstractmethod
+    async def recover_csrf(self) -> Result[str]: ...
 
     @abstractmethod
     async def execute(self, command: Command[ResultT]) -> Result[ResultT]: ...

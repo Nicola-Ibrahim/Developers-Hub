@@ -1,5 +1,4 @@
 from typing import ClassVar
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,4 +13,3 @@ class CreateUserCommand(BaseModel, Command[UserCreated]):
 
     user_name: str
     password: str = Field(repr=False)
-    actor_id: UUID | None = None

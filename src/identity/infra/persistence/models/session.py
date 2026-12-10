@@ -20,9 +20,6 @@ class SessionRow(Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     csrf_digest: Mapped[str] = mapped_column(String(64))
-    selected_project_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("projects.id"), nullable=True
-    )
     credential_version: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

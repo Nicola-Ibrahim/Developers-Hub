@@ -36,7 +36,7 @@ def login(client, name, project_id, password=PASSWORD):
     response = client.post(
         "/api/v1/auth/login",
         headers={"Origin": ORIGIN},
-        json={"user_name": name, "password": password, "project_id": str(project_id)},
+        json={"user_name": name, "password": password},
     )
     assert response.status_code == 200
     assert "httponly" in response.headers["set-cookie"].lower()
@@ -106,7 +106,7 @@ def test_session_controls_password_change_and_logout_all(postgres_engine):
             current.post(
                 "/api/v1/auth/login",
                 headers={"Origin": ORIGIN},
-                json={"user_name": name, "password": PASSWORD, "project_id": str(project_id)},
+                json={"user_name": name, "password": PASSWORD},
             ).status_code
             == 401
         )

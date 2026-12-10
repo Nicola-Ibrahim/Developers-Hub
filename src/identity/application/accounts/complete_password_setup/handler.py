@@ -5,7 +5,6 @@ from identity.application.accounts.complete_password_setup.command import (
     CompletePasswordSetupCommand,
 )
 from identity.application.interfaces.security import PasswordHasher, TokenHasher
-from identity.application.shared.results import PasswordSetupCompleted
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import PasswordSetup
@@ -27,7 +26,7 @@ class CompletePasswordSetupHandler:
         self.passwords = passwords
         self.hasher = hasher
 
-    async def execute(self, command: CompletePasswordSetupCommand) -> PasswordSetupCompleted:
+    async def execute(self, command: CompletePasswordSetupCommand) -> None:
         encoded = await self.prepare(command)
         return await self.persist(command, encoded)
 
@@ -38,17 +37,17 @@ class CompletePasswordSetupHandler:
 
     async def persist(
         self, command: CompletePasswordSetupCommand, prepared: tuple[Password, str]
-    ) -> PasswordSetupCompleted:
+    ) -> None:
         password, encoded = prepared
         now = datetime.now(UTC)
         digest = self.hasher.digest(command.secret)
         loaded = await self.users.load_password_setup_for_update(digest)
         if loaded is None:
-            return PasswordSetupCompleted(None)
+            return None
         user, setup = loaded
         consumed_setup: PasswordSetup | None = setup.consume(now=now, user_active=user.active)
         if consumed_setup is None:
-            return PasswordSetupCompleted(None)
+            return None
         updated_user = user.change_credentials(password)
         user_id = user.id
         await self.users.save_password_setup(
@@ -59,4 +58,3 @@ class CompletePasswordSetupHandler:
             now=now,
         )
         await self.sessions.revoke_user_sessions(user_id, now)
-        return PasswordSetupCompleted(user_id)

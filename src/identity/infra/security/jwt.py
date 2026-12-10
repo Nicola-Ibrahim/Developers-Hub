@@ -1,7 +1,7 @@
 """JWT transport for browser sessions; database session rows remain authoritative."""
 
-import secrets
 from datetime import datetime
+from uuid import UUID
 
 import jwt
 from cryptography.hazmat.primitives import hashes
@@ -22,13 +22,15 @@ class JwtSessionTokens(SessionTokenIssuer, SessionTokenVerifier):
             token_pepper.encode()
         )
 
-    def issue(self, subject: str, issued_at: datetime, expires_at: datetime) -> str:
+    def issue(
+        self, subject: str, session_id: UUID, issued_at: datetime, expires_at: datetime
+    ) -> str:
         return jwt.encode(
             {
                 "iss": _ISSUER,
                 "aud": _AUDIENCE,
                 "sub": subject,
-                "jti": secrets.token_urlsafe(24),
+                "jti": str(session_id),
                 "iat": int(issued_at.timestamp()),
                 "exp": int(expires_at.timestamp()),
             },
@@ -36,9 +38,9 @@ class JwtSessionTokens(SessionTokenIssuer, SessionTokenVerifier):
             algorithm=_ALGORITHM,
         )
 
-    def verify(self, token: str) -> bool:
+    def principal(self, token: str) -> tuple[UUID, UUID] | None:
         try:
-            jwt.decode(
+            claims = jwt.decode(
                 token,
                 self._key,
                 algorithms=[_ALGORITHM],
@@ -46,6 +48,8 @@ class JwtSessionTokens(SessionTokenIssuer, SessionTokenVerifier):
                 audience=_AUDIENCE,
                 options={"require": ["iss", "aud", "sub", "jti", "iat", "exp"]},
             )
-            return True
+            return UUID(claims["sub"]), UUID(claims["jti"])
         except InvalidTokenError:
-            return False
+            return None
+        except (KeyError, TypeError, ValueError):
+            return None

@@ -24,13 +24,6 @@ class PasswordSetup:
 
 
 @dataclass(frozen=True)
-class MembershipDetails:
-    project_id: UUID
-    project_name: str
-    role: str
-
-
-@dataclass(frozen=True)
 class AccountCredentials:
     user_id: UUID
     user_name: str
@@ -69,19 +62,12 @@ class SessionPrincipal:
     user_id: UUID
     user_name: str
     session_id: UUID
-    project_id: UUID | None
-    project_name: str | None
-    role: str | None
-    memberships: tuple[MembershipDetails, ...]
-    csrf_token: str = field(repr=False)
 
 
 @dataclass(frozen=True)
 class SessionAuthenticationState:
     session: Session
     account: AccountSessionDetails
-    memberships: tuple[MembershipDetails, ...]
-    project_id: UUID | None
     csrf_digest: str = field(repr=False)
 
 

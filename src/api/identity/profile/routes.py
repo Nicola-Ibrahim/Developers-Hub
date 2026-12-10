@@ -14,7 +14,7 @@ from api.identity.profile.schemas import (
     ProfileResponse,
     UpdateProfileRequest,
 )
-from identity.application.profile.read_profile.query import ProfileQuery
+from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.contracts import IdentityFacade
 
@@ -34,7 +34,7 @@ async def get_profile(
     module: FromDishka[IdentityFacade],
 ) -> ProfileResponse:
     response.headers["Cache-Control"] = "no-store"
-    query = ProfileQuery()
+    query = GetProfileQuery()
     result = await module.query(query)
 
     return result.on_match(

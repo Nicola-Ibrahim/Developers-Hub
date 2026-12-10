@@ -7,12 +7,10 @@ from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity.domain.aggregates.session import Session
-from identity.domain.interfaces.project_access import IdentityProjectAccess
 from identity.domain.interfaces.session_repository import SessionRepository
 from identity.domain.interfaces.user_repository import UserRepository
 from identity.domain.records import (
     AccountSessionDetails,
-    MembershipDetails,
     SessionAuthenticationState,
 )
 from identity.domain.value_objects.session_expiry import SessionExpiry
@@ -26,11 +24,9 @@ class SQLAlchemySessionRepository(SessionRepository):
         self,
         session: AsyncSession,
         users: UserRepository,
-        project_access: IdentityProjectAccess,
     ) -> None:
         self._session = session
         self._users = users
-        self._project_access = project_access
         self._locked_rows: dict[UUID, SessionRow] = {}
 
     @staticmethod
@@ -43,12 +39,7 @@ class SQLAlchemySessionRepository(SessionRepository):
             SessionExpiry(row.idle_expires_at, row.absolute_expires_at),
             row.revoked_at,
             row.credential_version,
-            row.selected_project_id,
         )
-
-    async def _memberships(self, user_id: UUID) -> tuple[MembershipDetails, ...]:
-        rows = await self._project_access.project_memberships(user_id)
-        return tuple(MembershipDetails(project_id, name, role) for project_id, name, role in rows)
 
     async def session_authority(self, session_id: UUID) -> tuple[UUID | None, bool]:
         owner_id = await self._session.scalar(
@@ -59,14 +50,16 @@ class SQLAlchemySessionRepository(SessionRepository):
     async def create_login_session(
         self,
         *,
+        session_id: UUID,
         user_id: UUID,
         credential_version: int,
+        expiry: SessionExpiry,
         token_digest: str,
         csrf_digest: str,
         now: datetime,
-    ) -> tuple[Session, tuple[MembershipDetails, ...]]:
-        expiry = SessionExpiry.from_login(now)
+    ) -> Session:
         row = SessionRow(
+            id=session_id,
             user_id=user_id,
             token_digest=token_digest,
             csrf_digest=csrf_digest,
@@ -79,28 +72,23 @@ class SQLAlchemySessionRepository(SessionRepository):
         self._session.add(row)
         await self._session.flush()
         self._locked_rows[row.id] = row
-        memberships = await self._memberships(user_id)
-        return self._domain_session(row), memberships
+        return self._domain_session(row)
 
     async def load_authentication_state(
         self,
         *,
         token_digest: str,
-        project_id: UUID | None,
+        session_id: UUID,
         lock_for_mutation: bool = False,
     ) -> SessionAuthenticationState | None:
         snapshot = await self._session.scalar(
-            select(SessionRow).where(SessionRow.token_digest == token_digest)
+            select(SessionRow).where(
+                SessionRow.token_digest == token_digest, SessionRow.id == session_id
+            )
         )
         if snapshot is None:
             return None
-        selected = project_id if project_id is not None else snapshot.selected_project_id
         if lock_for_mutation:
-            project_ids = await self._project_access.lock_user_project_access(
-                snapshot.user_id, (selected,) if selected is not None else ()
-            )
-            if project_ids is None:
-                return None
             user = await self._users.load_session_account(snapshot.user_id, lock_for_update=True)
             row = await self._session.scalar(
                 select(SessionRow)
@@ -116,10 +104,6 @@ class SQLAlchemySessionRepository(SessionRepository):
         if row is None or row.user_id != snapshot.user_id or user is None:
             return None
         self._locked_rows[row.id] = row
-        current_selected = project_id if project_id is not None else row.selected_project_id
-        if current_selected != selected:
-            return None
-        memberships = await self._memberships(user.user_id)
         return SessionAuthenticationState(
             session=self._domain_session(row),
             account=AccountSessionDetails(
@@ -128,8 +112,6 @@ class SQLAlchemySessionRepository(SessionRepository):
                 user.active,
                 user.credential_version,
             ),
-            memberships=memberships,
-            project_id=selected,
             csrf_digest=row.csrf_digest,
         )
 
@@ -211,6 +193,5 @@ class SQLAlchemySessionRepository(SessionRepository):
         if row is None or row.user_id != session.user_id:
             raise ValueError("Session must be loaded by this repository before it can be saved.")
         row.revoked_at = session.revoked_at
-        row.selected_project_id = session.selected_project_id
         row.last_seen_at = session.last_seen_at
         row.idle_expires_at = session.expiry.idle_at

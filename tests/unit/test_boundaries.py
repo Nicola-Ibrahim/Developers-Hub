@@ -461,6 +461,7 @@ def test_initial_migration_is_explicit_snapshot():
         "3c719e4a6b22_external_delivery.py",
         "71e63b29f0c4_remove_persistent_activity.py",
         "2a9c6e14b7d3_remove_personal_api_tokens.py",
+        "91dc3a7b2f10_remove_selected_project_from_sessions.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

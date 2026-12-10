@@ -23,7 +23,7 @@ async def request_identity(
     request_credentials: FromDishka[RequestCredentials],
 ) -> RequestIdentity:
     browser = browser_credentials(request)
-    if browser.mutate:
+    if browser.csrf_required:
         require_browser_mutation(request, cookie_policy.allowed_origins)
     request_credentials.identity = browser
     return browser
@@ -38,7 +38,7 @@ async def browser_request_identity(
     """Cookie-only authentication for browser routes with no bearer security scheme."""
     credentials = browser_credentials(request)
     require_cookie_session(credentials)
-    if credentials.mutate:
+    if credentials.csrf_required:
         require_browser_origin(request, cookie_policy.allowed_origins)
     request_credentials.identity = credentials
     return credentials

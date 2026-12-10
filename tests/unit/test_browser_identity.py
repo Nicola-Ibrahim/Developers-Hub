@@ -20,10 +20,10 @@ from identity.application.authentication.login.handler import (
     LoginHandler,
 )
 from identity.application.authentication.login.result import LoginRejected
-from identity.application.shared.principal import principal_for_project
+from identity.contracts import AuthenticatedPrincipal
 from identity.domain.aggregates.login_throttle import LoginThrottle
 from identity.domain.errors import IdentityValidationError
-from identity.domain.records import AccountCredentials, LoginAttemptState, MembershipDetails
+from identity.domain.records import AccountCredentials, LoginAttemptState
 from identity.domain.session_errors import SessionAuthenticationRejected
 from identity.domain.value_objects.password import Password
 from identity.domain.value_objects.session_expiry import SessionExpiry
@@ -49,7 +49,7 @@ def test_browser_mutation_checks_origin_before_locking_and_rejects_invalid_csrf(
     credentials = browser_credentials(valid_request)
     assert credentials.session_token == "session"
     assert credentials.csrf_token == "csrf"
-    assert credentials.mutate
+    assert credentials.csrf_required
 
 
 def request(headers=(), cookies=b"", method="GET"):
@@ -85,35 +85,14 @@ def test_browser_session_expiry_sets_idle_and_absolute_deadlines():
     assert expiry.absolute_at == now + timedelta(hours=8)
 
 
-def test_browser_principal_has_only_live_selected_project_authority():
-    user_id, session_id, project_id = uuid4(), uuid4(), uuid4()
-    member = MembershipDetails(project_id, "service", "developer")
-    selected = principal_for_project(
-        user_id=user_id,
-        user_name="alice",
-        session_id=session_id,
-        memberships=(member,),
-        project_id=project_id,
-        csrf_token="csrf",
-    )
-    projectless = principal_for_project(
-        user_id=user_id,
-        user_name="alice",
-        session_id=session_id,
-        memberships=(member,),
-        project_id=uuid4(),
-        csrf_token="csrf",
-    )
-    assert selected.project_id == project_id
-    assert selected.role == "developer"
-    assert "csrf" not in repr(selected)
-    assert projectless.project_id is None
-    assert projectless.role is None
+def test_authenticated_principal_contains_only_trusted_identity_identifiers():
+    principal = AuthenticatedPrincipal(uuid4(), uuid4())
+    assert set(principal.__dataclass_fields__) == {"user_id", "session_id"}
 
 
-def test_browser_transport_parses_project_header_and_rejects_authorization_header():
+def test_browser_transport_ignores_project_context_and_rejects_authorization_header():
     parsed = browser_credentials(request(headers=[("X-Project-ID", str(uuid4()))]))
-    assert parsed.session_token is None and parsed.project_id is not None
+    assert parsed.session_token is None
     with pytest.raises(APIError) as error:
         browser_credentials(
             request(headers=[("Authorization", "Bearer token")], cookies=b"devops_session=session")
@@ -167,7 +146,7 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
             return "opaque-secret"
 
     class SessionTokenIssuer:
-        def issue(self, subject, issued_at, expires_at):
+        def issue(self, subject, session_id, issued_at, expires_at):
             events.append("jwt-issued")
             return "session-jwt"
 
@@ -180,9 +159,7 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
         SessionTokenIssuer(),
     )
 
-    outcome = asyncio.run(
-        handler.execute(LoginCommand(user_name=" Alice ", password="wrong", project_id=None))
-    )
+    outcome = asyncio.run(handler.execute(LoginCommand(user_name=" Alice ", password="wrong")))
     assert isinstance(outcome, LoginRejected)
     assert events == [
         ("find", "alice"),
@@ -200,8 +177,6 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
             hasher,
             account,
             ChangePasswordCommand(
-                actor_id=account.user_id,
-                actor_name=account.user_name,
                 current_password="current-password-value",
                 new_password="new-password-value",
             ),
@@ -215,8 +190,6 @@ def test_password_change_checks_current_password_and_preserves_version_fence():
                 hasher,
                 account,
                 ChangePasswordCommand(
-                    actor_id=account.user_id,
-                    actor_name=account.user_name,
                     current_password="incorrect-current-password",
                     new_password="short",
                 ),

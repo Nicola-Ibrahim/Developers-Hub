@@ -41,6 +41,9 @@ class UserRepository(ABC):
     async def find_login_account(self, user_name: str) -> AccountCredentials | None: ...
 
     @abstractmethod
+    async def load_credentials(self, user_id: UUID) -> AccountCredentials | None: ...
+
+    @abstractmethod
     async def load_login_attempt_state(
         self,
         *,

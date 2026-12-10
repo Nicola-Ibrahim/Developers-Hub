@@ -6,9 +6,6 @@ from uuid import UUID
 
 class IdentityProjectAccess(ABC):
     @abstractmethod
-    async def project_memberships(self, user_id: UUID) -> tuple[tuple[UUID, str, str], ...]: ...
-
-    @abstractmethod
     async def lock_user_project_access(
         self, user_id: UUID, additional_project_ids: tuple[UUID, ...] = ()
     ) -> tuple[UUID, ...] | None: ...
