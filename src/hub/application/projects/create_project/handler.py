@@ -2,16 +2,15 @@
 
 from uuid import uuid4
 
+from hub.application.interfaces.project_directory import ProjectDirectory
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
-from hub.domain.projects.project import Project
-from hub.domain.projects.project_directory import ProjectDirectory
-from hub.domain.projects.project_identifier import ProjectIdentifier
-from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
+from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.resources.capacity import ProjectQuotaPolicy
 from shared.mediator import command_handler
 
 
@@ -29,8 +28,8 @@ class CreateProjectHandler:
 
     async def execute(self, command: CreateProjectCommand) -> ProjectDetails:
         try:
-            name = ProjectIdentifier(command.name)
-            team_name = ProjectIdentifier(command.owning_team)
+            name = ProjectName(command.name)
+            team_name = TeamName(command.owning_team)
             environment_names = Project.validate_environment_names(command.environments)
         except DomainError as error:
             raise PlatformRequestError(

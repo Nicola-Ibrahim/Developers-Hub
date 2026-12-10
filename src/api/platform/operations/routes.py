@@ -19,7 +19,7 @@ from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
-from hub.application.resource_management.get_operation.query import (
+from hub.application.resources.get_operation.query import (
     GetOperationQuery,
 )
 

@@ -3,8 +3,7 @@ from hub.application.integrations.grant_repository_access.command import (
 )
 from hub.application.interfaces.integrations import IntegrationRepository
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.integrations.repository_access import RepositoryAccess
-from hub.domain.integrations.repository_role import RepositoryRole
+from hub.domain.integrations.access import RepositoryAccess, RepositoryRole
 from shared.mediator import command_handler
 
 

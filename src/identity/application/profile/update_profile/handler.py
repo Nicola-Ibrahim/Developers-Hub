@@ -1,7 +1,7 @@
+from identity.application.interfaces.users import UserProfile, UserRepository
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.interfaces.user_repository import UserProfile, UserRepository
-from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.errors import SessionAuthenticationRejected
 from shared.mediator import command_handler
 
 

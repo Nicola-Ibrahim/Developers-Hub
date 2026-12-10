@@ -7,7 +7,7 @@ from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from hub.application.interfaces.resources import ProvisioningQueue
-from hub.application.resource_management.workers.resource_operations.handler import (
+from hub.application.resources.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
 from hub.infra.task_topics import RESOURCE_OPERATION

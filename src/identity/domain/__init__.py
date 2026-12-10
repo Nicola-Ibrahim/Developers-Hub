@@ -1,1 +1,1 @@
-"""Pure identity policy and value objects."""
+"""Identity business rules."""

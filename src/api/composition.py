@@ -19,7 +19,7 @@ from hub.infra.persistence.repositories.project_access import (
 )
 from hub.module import HubModule
 from identity import application as identity_application
-from identity.domain.interfaces.project_access import IdentityProjectAccess
+from identity.application.interfaces.project_access import IdentityProjectAccess
 from identity.module import IdentityModule
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase

@@ -41,4 +41,4 @@ class GetDeploymentHandler:
         row = await self.github.get_deployment(
             access.credential.access_token, access.slug, query.deployment_id
         )
-        return deployment(row, query.repository_id)
+        return deployment(row)

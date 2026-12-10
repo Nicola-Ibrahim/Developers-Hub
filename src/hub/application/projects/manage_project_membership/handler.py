@@ -5,9 +5,7 @@ from hub.application.projects.manage_project_membership.command import (
 from hub.application.projects.manage_project_membership.result import ProjectMembershipChanged
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
-from hub.domain.projects.membership_policy import ProjectMembershipPolicy
-from hub.domain.projects.project_membership import ProjectMembership
-from hub.domain.projects.project_role import ProjectRole
+from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import command_handler
 

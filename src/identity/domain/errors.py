@@ -6,6 +6,11 @@ class AuthenticationRejected(Exception):
         super().__init__(self.message)
 
 
+class SessionAuthenticationRejected(AuthenticationRejected):
+    code = "authentication_rejected"
+    message = "Credentials or browser session are invalid"
+
+
 class IdentityValidationError(Exception):
     code = "invalid_identity_input"
 

@@ -26,22 +26,22 @@ from api.platform.resources.schemas import (
     ResourceView,
 )
 from hub.application.interfaces.facade import HubFacade
-from hub.application.resource_management.delete_database.command import (
+from hub.application.resources.delete_database.command import (
     DeleteDatabaseCommand,
 )
-from hub.application.resource_management.get_resource.query import (
+from hub.application.resources.get_resource.query import (
     GetResourceQuery,
 )
-from hub.application.resource_management.list_resources.query import (
+from hub.application.resources.list_resources.query import (
     ListResourcesQuery,
 )
-from hub.application.resource_management.read_connection.query import (
+from hub.application.resources.read_connection.query import (
     GetDatabaseConnectionQuery,
 )
-from hub.application.resource_management.renew_lease.command import (
+from hub.application.resources.renew_lease.command import (
     RenewDatabaseCommand,
 )
-from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
     RequestTemporaryDatabaseCommand,
 )

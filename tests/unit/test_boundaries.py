@@ -51,8 +51,8 @@ IO_LIBRARIES = {
 # Cross-context dependencies of Platform persistence.
 PROJECT_ACCESS_IMPORTS = {
     "hub.infra.persistence.repositories.project_access": {
-        "identity.domain.interfaces.project_access",
-        "identity.domain.interfaces.project_access.IdentityProjectAccess",
+        "identity.application.interfaces.project_access",
+        "identity.application.interfaces.project_access.IdentityProjectAccess",
         "identity.infra.persistence.models.user",
         "identity.infra.persistence.models.user.UserRow",
     },
@@ -68,7 +68,7 @@ HUB_IDENTITY_PRINCIPAL_IMPORTS = {
     "hub.application.integrations.list_repositories.handler",
     "hub.application.projects.list_projects.handler",
     "hub.application.projects.manage_project_membership.handler",
-    "hub.application.resource_management.submit_database_request.handler",
+    "hub.application.resources.submit_database_request.handler",
 }
 
 # These Taskiq modules are worker-process composition points. They connect the
@@ -441,7 +441,7 @@ if sys.argv[2]=='identity':
     import identity.application.authentication.login.handler
     import identity.application.sessions.revoke_session.handler
 else:
-    import hub.application.resource_management.catalog.handler
+    import hub.application.resources.catalog.handler
     import hub.domain
 """
         # Pydantic uses stdlib modules such as secrets internally. The import

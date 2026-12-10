@@ -9,15 +9,15 @@ from backend_settings import BackendSettings
 from hub.application.interfaces.facade import HubFacade as HubFacadeContract
 from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from hub.application.interfaces.operation_progress import OperationProgressReader
+from hub.application.interfaces.project_directory import ProjectDirectory
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
 from hub.application.interfaces.resources import (
     RequestFingerprint,
     ResourceRepository,
 )
-from hub.application.resource_management.catalog.catalog import ApprovedPostgresCatalog
-from hub.domain.projects.project_directory import ProjectDirectory
-from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
+from hub.application.resources.catalog.catalog import ApprovedPostgresCatalog
+from hub.domain.resources.capacity import ProjectQuotaPolicy
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
 from hub.infra.operation_progress import CurrentOperationProgressReader
@@ -85,7 +85,7 @@ class HubModule(Provider):
 
     @provide(scope=Scope.APP)
     def approved_catalog(self, settings: BackendSettings) -> ApprovedPostgresCatalog:
-        from hub.application.resource_management.catalog.models import PostgresOption
+        from hub.application.resources.catalog.models import PostgresOption
 
         enabled = settings.local_provider_enabled and settings.resource_key is not None
         return ApprovedPostgresCatalog(

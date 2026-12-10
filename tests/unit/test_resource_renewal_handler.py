@@ -5,20 +5,18 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.resource_management.delete_database.command import DeleteDatabaseCommand
-from hub.application.resource_management.delete_database.handler import (
+from hub.application.interfaces.resources import AcceptedResourceRequest
+from hub.application.resources.delete_database.command import DeleteDatabaseCommand
+from hub.application.resources.delete_database.handler import (
     DeleteDatabaseHandler,
 )
-from hub.application.resource_management.renew_lease.command import RenewDatabaseCommand
-from hub.application.resource_management.renew_lease.handler import (
+from hub.application.resources.renew_lease.command import RenewDatabaseCommand
+from hub.application.resources.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.resource_management.operation import AcceptedResourceRequest
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.revision import ResourceRevision
+from hub.domain.resources.resource import Resource, ResourceName, ResourceRevision
+from hub.domain.resources.specification import ResourceSpec
 
 
 def _lifecycle(now: datetime) -> Resource:

@@ -12,6 +12,8 @@ from identity.application.authentication.login.result import LoginRejected, Logi
 from identity.application.authentication.session_validation import authenticate_session
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenVerifier
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserCredentials
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
 from identity.application.users.change_password.command import ChangePasswordCommand
@@ -24,11 +26,12 @@ from identity.application.users.complete_password_setup.handler import (
 )
 from identity.contracts import AuthenticatedPrincipal
 from identity.contracts import IdentityFacade as IdentityFacadeContract
-from identity.domain.errors import AuthenticationRejected, IdentityValidationError
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserCredentials
-from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.username import Username
+from identity.domain.errors import (
+    AuthenticationRejected,
+    IdentityValidationError,
+    SessionAuthenticationRejected,
+)
+from identity.domain.user.username import Username
 from shared.authorization.credentials import RequestCredentials, SessionCredentials
 from shared.authorization.dispatch import require_authorized
 from shared.authorization.interfaces import (

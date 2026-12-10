@@ -8,12 +8,12 @@ from identity.application.authentication.login.command import LoginCommand
 from identity.application.authentication.login.result import LoginRejected, LoginResult
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserCredentials, UserRepository
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.login_throttle import LoginThrottlePolicy
-from identity.domain.aggregates.session import Session
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserCredentials, UserRepository
-from identity.domain.value_objects.username import Username
+from identity.domain.authentication.login_throttle import LoginThrottlePolicy
+from identity.domain.session.session import Session
+from identity.domain.user.username import Username
 from shared.mediator import command_handler
 
 

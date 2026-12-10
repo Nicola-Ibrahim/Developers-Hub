@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
-from hub.application.resource_management.read_models import OperationDetails
+from hub.application.resources.read_models import OperationDetails
 from shared.result import Result
 
 

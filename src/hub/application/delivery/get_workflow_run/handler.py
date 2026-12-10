@@ -42,5 +42,4 @@ class GetWorkflowRunHandler:
             await self.github.get_workflow_run(
                 access.credential.access_token, access.slug, query.run_id
             ),
-            query.repository_id,
         )

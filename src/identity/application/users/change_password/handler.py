@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from identity.application.interfaces.security import PasswordHasher
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserCredentials, UserRepository
 from identity.application.users.change_password.command import ChangePasswordCommand
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.user import User
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserCredentials, UserRepository
-from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.new_password import NewPassword
+from identity.domain.errors import SessionAuthenticationRejected
+from identity.domain.user.password import NewPassword
+from identity.domain.user.user import User
 from shared.mediator import command_handler
 
 

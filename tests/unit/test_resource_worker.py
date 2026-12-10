@@ -11,7 +11,7 @@ from hub.application.interfaces.resources import (
     ProviderFailure,
     ProvisioningJob,
 )
-from hub.application.resource_management.workers.resource_operations.handler import (
+from hub.application.resources.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
 

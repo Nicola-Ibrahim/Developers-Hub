@@ -11,16 +11,16 @@ from api.composition import make_api_container
 from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.projects.bootstrap_project_admin.command import BootstrapProjectAdminCommand
-from hub.application.resource_management.list_resources.handler import (
+from hub.application.resources.list_resources.handler import (
     ReadResourcesHandler,
 )
-from hub.application.resource_management.read_connection.handler import (
+from hub.application.resources.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
-from hub.application.resource_management.renew_lease.handler import (
+from hub.application.resources.renew_lease.handler import (
     RenewDatabaseLeaseHandler,
 )
-from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
+from hub.application.resources.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
 from identity.contracts import AuthenticatedPrincipal

@@ -9,11 +9,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.resources import (
+    AcceptedResourceRequest,
     ResourceConnectionSecret,
     ResourceRepository,
     ResourceSnapshot,
 )
-from hub.application.resource_management.read_models import (
+from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
@@ -22,16 +24,13 @@ from hub.application.shared.errors import (
     ledger_unavailable,
     resource_not_found,
 )
-from hub.domain.resource_management.admission import ResourceAdmission
-from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.operation import (
-    AcceptedResourceRequest,
+from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.operation import (
     OperationStatus,
     ResourceOperation,
 )
-from hub.domain.resource_management.resource import Resource as DomainResource
-from hub.domain.resource_management.statuses import ResourceStatus
+from hub.domain.resources.resource import Resource as DomainResource
+from hub.domain.resources.resource import ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow
 from hub.infra.persistence.models.resources import (

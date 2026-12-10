@@ -14,10 +14,10 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
     OperationProgressSubscription,
 )
-from hub.application.resource_management.get_operation.query import (
+from hub.application.resources.get_operation.query import (
     GetOperationQuery,
 )
-from hub.application.resource_management.read_models import OperationDetails
+from hub.application.resources.read_models import OperationDetails
 from shared.db.settings import DatabaseSettings
 from shared.result import Result
 

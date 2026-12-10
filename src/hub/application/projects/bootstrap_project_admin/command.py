@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.domain.projects.project_membership import ProjectMembership
+from hub.domain.projects.membership import ProjectMembership
 from shared.mediator import Command
 
 

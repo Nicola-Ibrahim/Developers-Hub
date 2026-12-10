@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 
+from identity.application.interfaces.users import UserRepository
 from identity.application.users.activate_user.command import ActivateUserCommand
 from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.user_repository import UserRepository
 from shared.mediator import command_handler
 
 

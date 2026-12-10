@@ -1,1 +1,0 @@
-"""ListConnectorsQuery use case."""

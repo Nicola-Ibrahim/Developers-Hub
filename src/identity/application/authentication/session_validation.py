@@ -4,11 +4,11 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from identity.application.interfaces.security import TokenHasher
-from identity.contracts import AuthenticatedPrincipal
-from identity.domain.interfaces.session_repository import (
+from identity.application.interfaces.sessions import (
     SessionRepository,
 )
-from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.contracts import AuthenticatedPrincipal
+from identity.domain.errors import SessionAuthenticationRejected
 
 
 async def authenticate_session(

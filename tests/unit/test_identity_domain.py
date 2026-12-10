@@ -4,14 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from identity.domain.aggregates.password_setup import PasswordSetup
-from identity.domain.aggregates.session import Session
-from identity.domain.aggregates.user import User
-from identity.domain.errors import IdentityValidationError
-from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.display_name import DisplayName
-from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.domain.value_objects.username import Username
+from identity.domain.authentication.password_setup import PasswordSetup
+from identity.domain.errors import IdentityValidationError, SessionAuthenticationRejected
+from identity.domain.session.expiry import SessionExpiry
+from identity.domain.session.session import Session
+from identity.domain.user.profile import DisplayName
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

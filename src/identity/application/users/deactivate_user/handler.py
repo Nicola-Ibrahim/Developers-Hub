@@ -1,10 +1,10 @@
 from datetime import UTC, datetime
 
+from identity.application.interfaces.project_access import IdentityProjectAccess
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserRepository
 from identity.application.users.deactivate_user.command import DeactivateUserCommand
 from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.project_access import IdentityProjectAccess
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserRepository
 from shared.mediator import command_handler
 
 

@@ -16,8 +16,8 @@ from sqlalchemy.pool import NullPool
 from api.app import create_app
 from api.composition import make_api_container
 from backend_settings import BackendSettings
+from identity.application.interfaces.sessions import SessionRepository
 from identity.contracts import IdentityFacade
-from identity.domain.interfaces.session_repository import SessionRepository
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from shared.db.settings import DatabaseSettings
 from shared.db.unit_of_work import DatabaseUnavailable, SqlAlchemyUnitOfWork

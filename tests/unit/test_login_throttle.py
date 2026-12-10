@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from identity.domain.aggregates.login_throttle import LoginThrottle, LoginThrottlePolicy
+from identity.domain.authentication.login_throttle import LoginThrottle, LoginThrottlePolicy
 
 
 def test_login_throttle_locks_after_policy_limit_and_preserves_lock_until_expiry():

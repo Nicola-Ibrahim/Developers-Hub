@@ -15,20 +15,19 @@ from identity.application.authentication.login.handler import (
     LoginHandler,
 )
 from identity.application.authentication.login.result import LoginRejected
+from identity.application.interfaces.users import LoginAttemptState, UserCredentials
 from identity.application.users.change_password.command import ChangePasswordCommand
 from identity.application.users.change_password.handler import (
     ChangePasswordHandler,
     PreparedPasswordChange,
 )
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.login_throttle import LoginThrottle
-from identity.domain.aggregates.user import User
-from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.user_repository import LoginAttemptState, UserCredentials
-from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.new_password import NewPassword
-from identity.domain.value_objects.session_expiry import SessionExpiry
-from identity.domain.value_objects.username import Username
+from identity.domain.authentication.login_throttle import LoginThrottle
+from identity.domain.errors import IdentityValidationError, SessionAuthenticationRejected
+from identity.domain.session.expiry import SessionExpiry
+from identity.domain.user.password import NewPassword
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 from identity.infra.security.opaque_secrets import PepperedTokenHasher
 from identity.infra.security.passwords import Argon2idPasswordHasher
 

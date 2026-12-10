@@ -26,18 +26,20 @@ class FernetProviderCredentialCipher(ProviderCredentialCipher):
     def decrypt(self, connector_id: UUID, ciphertext: bytes, key_id: str) -> str:
         if key_id != self.key_id:
             raise PlatformRequestError(
-                "connector_credential_unavailable", "Connector credential key is unavailable", 503
+                "connector_credential_unavailable",
+                "ProviderIntegration credential key is unavailable",
+                503,
             )
         try:
             payload = json.loads(self._fernet.decrypt(ciphertext))
         except (InvalidToken, ValueError, TypeError) as error:
             raise PlatformRequestError(
-                "connector_credential_invalid", "Connector credential is invalid", 503
+                "connector_credential_invalid", "ProviderIntegration credential is invalid", 503
             ) from error
         if payload.get("connector_id") != str(connector_id) or not isinstance(
             payload.get("access_token"), str
         ):
             raise PlatformRequestError(
-                "connector_credential_invalid", "Connector credential is invalid", 503
+                "connector_credential_invalid", "ProviderIntegration credential is invalid", 503
             )
         return cast(str, payload["access_token"])

@@ -5,18 +5,23 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from hub.application.resource_management.read_models import (
+from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.domain.resource_management.admission import ResourceAdmission
-from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.operation import AcceptedResourceRequest, ResourceOperation
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.statuses import ResourceStatus
+from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.operation import OperationStatus, ResourceOperation
+from hub.domain.resources.resource import Resource, ResourceStatus
 
 """Resource lifecycle ports and private worker values."""
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedResourceRequest:
+    resource_id: UUID
+    operation_id: UUID
+    status: OperationStatus = "pending"
 
 
 @dataclass(frozen=True)

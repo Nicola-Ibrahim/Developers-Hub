@@ -7,13 +7,13 @@ from uuid import UUID
 from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity.domain.aggregates.session import Session
-from identity.domain.interfaces.session_repository import (
+from identity.application.interfaces.sessions import (
     SessionAuthenticationState,
     SessionRepository,
 )
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.value_objects.session_expiry import SessionExpiry
+from identity.application.interfaces.users import UserRepository
+from identity.domain.session.expiry import SessionExpiry
+from identity.domain.session.session import Session
 from identity.infra.persistence.models.session import SessionRow
 
 

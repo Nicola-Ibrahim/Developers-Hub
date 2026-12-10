@@ -3,12 +3,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from identity.application.interfaces.security import PasswordHasher
+from identity.application.interfaces.users import UserRepository
 from identity.application.users.create_user.command import CreateUserCommand
 from identity.application.users.create_user.result import UserCreated
-from identity.domain.aggregates.user import User
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.value_objects.new_password import NewPassword
-from identity.domain.value_objects.username import Username
+from identity.domain.user.password import NewPassword
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 from shared.mediator import command_handler
 
 

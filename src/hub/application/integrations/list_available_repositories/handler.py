@@ -5,9 +5,9 @@ from hub.application.integrations.list_available_repositories.query import (
 )
 from hub.application.interfaces.integrations import (
     AvailableRepository,
-    ConnectorCredential,
     GitHubProvider,
     IntegrationRepository,
+    ProviderIntegrationCredential,
 )
 from shared.mediator import query_handler
 
@@ -25,9 +25,11 @@ class ListAvailableRepositoriesHandler:
         credential = await self.prepare_external(query)
         return await self.execute_external(query, credential)
 
-    async def prepare_external(self, query: ListAvailableRepositoriesQuery) -> ConnectorCredential:
+    async def prepare_external(
+        self, query: ListAvailableRepositoriesQuery
+    ) -> ProviderIntegrationCredential:
         assert query.project_id is not None
-        credential = await self.repository.get_connector_credential(
+        credential = await self.repository.get_provider_integration_credential(
             project_id=query.project_id, connector_id=query.connector_id
         )
         return credential
@@ -35,6 +37,6 @@ class ListAvailableRepositoriesHandler:
     async def execute_external(
         self, query: ListAvailableRepositoriesQuery, prepared: object
     ) -> tuple[AvailableRepository, ...]:
-        if not isinstance(prepared, ConnectorCredential):
+        if not isinstance(prepared, ProviderIntegrationCredential):
             raise TypeError("Provider repository discovery requires connector credentials.")
         return await self.github.list_repositories(prepared.access_token)

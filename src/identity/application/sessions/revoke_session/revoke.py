@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from identity.domain.interfaces.session_repository import SessionRepository
+from identity.application.interfaces.sessions import SessionRepository
 
 
 async def revoke_session(

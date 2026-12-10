@@ -6,18 +6,17 @@ import pytest
 
 from hub.domain.errors import DomainError, InvalidProjectRole
 from hub.domain.projects.environment import EnvironmentName
-from hub.domain.projects.membership_policy import ProjectMembershipPolicy
-from hub.domain.projects.project import Project
-from hub.domain.projects.project_identifier import ProjectIdentifier
-from hub.domain.projects.project_membership import ProjectMembership
-from hub.domain.projects.project_role import ProjectRole
-from hub.domain.resource_management.admission import ResourceAdmission
-from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.revision import ResourceRevision
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
+from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.resource import (
+    DesiredState,
+    Resource,
+    ResourceName,
+    ResourceRevision,
+    ResourceStatus,
+)
+from hub.domain.resources.specification import ResourceSpec
 
 
 def test_membership_role_change_preserves_identity_and_validates_role() -> None:
@@ -66,9 +65,9 @@ def test_project_factory_builds_valid_unique_environments() -> None:
     project_id = uuid4()
     project = Project.register(
         project_id=project_id,
-        name=ProjectIdentifier("developers-hub"),
+        name=ProjectName("developers-hub"),
         owning_team_id=uuid4(),
-        owning_team_name=ProjectIdentifier("platform"),
+        owning_team_name=TeamName("platform"),
         environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
         environment_ids=(uuid4(), uuid4()),
     )
@@ -78,9 +77,9 @@ def test_project_factory_builds_valid_unique_environments() -> None:
     with pytest.raises(DomainError, match="unique"):
         Project.register(
             project_id=project_id,
-            name=ProjectIdentifier("developers-hub"),
+            name=ProjectName("developers-hub"),
             owning_team_id=uuid4(),
-            owning_team_name=ProjectIdentifier("platform"),
+            owning_team_name=TeamName("platform"),
             environment_names=(EnvironmentName("dev"), EnvironmentName("dev")),
             environment_ids=(uuid4(), uuid4()),
         )

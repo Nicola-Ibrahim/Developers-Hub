@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from api.core.schemas import ErrorResponse, ValidationDetail
 from hub.application.shared.errors import CatalogForbidden, PlatformRequestError
-from hub.domain import DomainError
+from hub.domain.errors import DomainError
 from identity.application.shared.errors import IdentityUnavailable
 from identity.contracts import IdentityServiceUnavailable
 from identity.domain.errors import AuthenticationRejected, IdentityValidationError

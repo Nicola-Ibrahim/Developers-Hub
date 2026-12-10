@@ -2,11 +2,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
+from identity.application.interfaces.users import UserRepository
 from identity.application.users.start_password_setup.command import StartPasswordSetupCommand
 from identity.application.users.start_password_setup.result import PasswordSetupStarted
-from identity.domain.aggregates.password_setup import PasswordSetup
+from identity.domain.authentication.password_setup import PasswordSetup
 from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.user_repository import UserRepository
 from shared.mediator import command_handler
 
 

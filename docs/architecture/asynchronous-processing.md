@@ -239,4 +239,4 @@ These are allowed observed-state transitions defined by the domain. Desired stat
 
 Local Docker provisioning is implemented. Operation progress is read through the API; SSE progress streaming and cloud resource provisioning are not implemented.
 
-Sources: [Request handler](../../src/hub/application/resource_management/submit_database_request/handler.py) · [Resource repository](../../src/hub/infra/persistence/repositories/resource.py) · [Relay](../../src/shared/outbox/relay.py) · [Resource worker](../../src/hub/application/resource_management/workers/resource_operations/handler.py) · [Lifecycle](../../src/hub/domain/resource_management/resource_lifecycle.py)
+Sources: [Request handler](../../src/hub/application/resources/submit_database_request/handler.py) · [Resource repository](../../src/hub/infra/persistence/repositories/resource.py) · [Relay](../../src/shared/outbox/relay.py) · [Resource worker](../../src/hub/application/resources/workers/resource_operations/handler.py) · [Lifecycle](../../src/hub/domain/resources/resource.py)

@@ -3,13 +3,13 @@
 import asyncio
 from uuid import uuid4
 
-from hub.application.resource_management.catalog.catalog import (
+from hub.application.resources.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
-from hub.application.resource_management.catalog.handler import (
+from hub.application.resources.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ListCatalogQuery
+from hub.application.resources.catalog.query import ListCatalogQuery
 
 
 def test_catalog_handler_returns_catalog_without_rechecking_transport_scope() -> None:

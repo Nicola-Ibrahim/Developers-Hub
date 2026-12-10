@@ -5,9 +5,8 @@ from uuid import UUID
 
 from hub.application.projects.list_project_members.query import ProjectMemberDetails
 from hub.application.projects.result import ProjectDetails
+from hub.domain.projects.membership import ProjectMembership, ProjectRole
 from hub.domain.projects.project import Project
-from hub.domain.projects.project_membership import ProjectMembership
-from hub.domain.projects.project_role import ProjectRole
 
 
 class ProjectRepository(ABC):

@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from hub.application.interfaces.project_directory import ProjectReferences
 from hub.application.projects.create_project.command import CreateProjectCommand
 from hub.application.projects.create_project.handler import (
     CreateProjectHandler,
@@ -21,60 +22,56 @@ from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
-from hub.application.resource_management.catalog.catalog import (
+from hub.application.resources.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
-from hub.application.resource_management.catalog.handler import (
+from hub.application.resources.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.models import (
+from hub.application.resources.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resource_management.catalog.query import ListCatalogQuery
-from hub.application.resource_management.get_operation.handler import (
+from hub.application.resources.catalog.query import ListCatalogQuery
+from hub.application.resources.get_operation.handler import (
     ReadOperationHandler,
 )
-from hub.application.resource_management.get_operation.query import (
+from hub.application.resources.get_operation.query import (
     GetOperationQuery,
 )
-from hub.application.resource_management.get_resource.handler import (
+from hub.application.resources.get_resource.handler import (
     ReadResourceHandler,
 )
-from hub.application.resource_management.get_resource.query import (
+from hub.application.resources.get_resource.query import (
     GetResourceQuery,
 )
-from hub.application.resource_management.list_resources.handler import (
+from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.list_resources.handler import (
     ReadResourcesHandler,
 )
-from hub.application.resource_management.list_resources.query import (
+from hub.application.resources.list_resources.query import (
     ListResourcesQuery,
 )
-from hub.application.resource_management.read_models import (
+from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
     RequestTemporaryDatabaseCommand,
 )
-from hub.application.resource_management.submit_database_request.handler import (  # noqa: E501
+from hub.application.resources.submit_database_request.handler import (  # noqa: E501
     RequestTemporaryDatabaseHandler,
 )
-from hub.application.resource_management.submit_database_request.result import (
+from hub.application.resources.submit_database_request.result import (
     AcceptedDatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project import Project
-from hub.domain.projects.project_directory import ProjectAccessReferences
-from hub.domain.projects.project_identifier import ProjectIdentifier
-from hub.domain.resource_management.admission import ResourceAdmission
-from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.project_quota_policy import ProjectQuotaPolicy
-from hub.domain.resource_management.resource_name import ResourceName
+from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.resources.capacity import Capacity, ProjectQuotaPolicy, ResourceAdmission
+from hub.domain.resources.resource import ResourceName
 from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from identity.contracts import AuthenticatedPrincipal
 
@@ -209,9 +206,9 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(DomainError):
             Project(
                 PROJECT_ID,
-                ProjectIdentifier("demo"),
+                ProjectName("demo"),
                 TEAM_ID,
-                ProjectIdentifier("platform"),
+                TeamName("platform"),
                 (
                     Environment(ENVIRONMENT_ID, PROJECT_ID, EnvironmentName("dev")),
                     Environment(UUID(int=56), PROJECT_ID, EnvironmentName("dev")),
@@ -225,7 +222,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         class Directory:
             async def register_references(self, project_name, team_name):
                 assert (project_name, team_name) == ("demo", "platform")
-                return ProjectAccessReferences(PROJECT_ID, TEAM_ID)
+                return ProjectReferences(PROJECT_ID, TEAM_ID)
 
         result = await CreateProjectHandler(
             Directory(), repository, repository, ProjectQuotaPolicy()

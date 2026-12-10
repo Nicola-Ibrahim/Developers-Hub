@@ -18,14 +18,14 @@ from hub.application.projects.manage_project_membership.handler import (
 )
 from hub.domain.errors import InvalidProjectRole
 from identity.application.authentication import session_validation
+from identity.application.interfaces.sessions import SessionAuthenticationState
 from identity.application.users.create_user.command import CreateUserCommand
 from identity.application.users.create_user.handler import CreateUserHandler
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.session import Session
-from identity.domain.aggregates.user import User
-from identity.domain.interfaces.session_repository import SessionAuthenticationState
-from identity.domain.session_errors import SessionAuthenticationRejected
-from identity.domain.value_objects.username import Username
+from identity.domain.errors import SessionAuthenticationRejected
+from identity.domain.session.session import Session
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

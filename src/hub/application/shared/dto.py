@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 if TYPE_CHECKING:
-    from hub.application.resource_management.catalog.models import (
+    from hub.application.resources.catalog.models import (
         PostgresOption,
     )
 

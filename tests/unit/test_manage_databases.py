@@ -10,18 +10,16 @@ from hub.application.interfaces.resources import (
     DatabaseCredentials,
     ResourceConnectionSecret,
 )
-from hub.application.resource_management.read_connection.handler import (
+from hub.application.resources.read_connection.handler import (
     GetDatabaseConnectionQueryHandler,
 )
-from hub.application.resource_management.read_connection.query import (
+from hub.application.resources.read_connection.query import (
     GetDatabaseConnectionQuery,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.resource_management.lease import ResourceLease
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.resources.lease import ResourceLease
+from hub.domain.resources.resource import DesiredState, Resource, ResourceName, ResourceStatus
+from hub.domain.resources.specification import ResourceSpec
 
 
 def test_connection_handler_requires_cipher_before_sensitive_read():

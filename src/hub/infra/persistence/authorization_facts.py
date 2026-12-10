@@ -13,7 +13,7 @@ from hub.infra.persistence.authorization import (
     target_project_id,
     trusted_ownership_facts,
 )
-from hub.infra.persistence.models.integrations import ConnectorRow
+from hub.infra.persistence.models.integrations import ProviderIntegrationRow
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
 from shared.authorization.models import AuthorizationRequest
 
@@ -55,10 +55,10 @@ class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
         connector_id = getattr(operation, "connector_id", None)
         if isinstance(connector_id, UUID) and actual_project is not None:
             connector = await self._session.scalar(
-                select(ConnectorRow.id)
+                select(ProviderIntegrationRow.id)
                 .where(
-                    ConnectorRow.id == connector_id,
-                    ConnectorRow.project_id == actual_project,
+                    ProviderIntegrationRow.id == connector_id,
+                    ProviderIntegrationRow.project_id == actual_project,
                 )
                 .with_for_update(read=True)
             )

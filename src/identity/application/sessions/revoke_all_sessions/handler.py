@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 
+from identity.application.interfaces.sessions import SessionRepository
 from identity.application.sessions.revoke_all_sessions.command import RevokeAllSessionsCommand
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.interfaces.session_repository import SessionRepository
 from shared.mediator import command_handler
 
 

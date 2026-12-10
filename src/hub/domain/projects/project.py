@@ -1,19 +1,39 @@
-"""Project identity, owning team, and configured deployment environments."""
+"""Project identity, ownership, configuration, and environments."""
 
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project_identifier import ProjectIdentifier
+
+_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectName:
+    value: str
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.value):
+            raise DomainError("Project name is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class TeamName:
+    value: str
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.value):
+            raise DomainError("Team name is invalid.")
 
 
 @dataclass(frozen=True, slots=True)
 class Project:
     id: UUID
-    name: ProjectIdentifier
+    name: ProjectName
     owning_team_id: UUID | None
-    owning_team_name: ProjectIdentifier | None
+    owning_team_name: TeamName | None
     environments: tuple[Environment, ...]
     configured: bool
 
@@ -34,9 +54,9 @@ class Project:
         cls,
         *,
         project_id: UUID,
-        name: ProjectIdentifier,
+        name: ProjectName,
         owning_team_id: UUID,
-        owning_team_name: ProjectIdentifier,
+        owning_team_name: TeamName,
         environment_names: tuple[EnvironmentName, ...],
         environment_ids: tuple[UUID, ...],
     ) -> "Project":
@@ -47,14 +67,7 @@ class Project:
             Environment(environment_id, project_id, environment_name)
             for environment_id, environment_name in zip(environment_ids, names, strict=True)
         )
-        return cls(
-            project_id,
-            name,
-            owning_team_id,
-            owning_team_name,
-            environments,
-            True,
-        )
+        return cls(project_id, name, owning_team_id, owning_team_name, environments, True)
 
     @staticmethod
     def validate_environment_names(
@@ -88,7 +101,7 @@ class Project:
             raise DomainError("Project is already configured with different settings.")
         return desired
 
-    def rename(self, name: ProjectIdentifier) -> "Project":
+    def rename(self, name: ProjectName) -> "Project":
         return Project(
             self.id,
             name,

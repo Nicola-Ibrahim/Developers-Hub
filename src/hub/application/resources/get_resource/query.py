@@ -1,0 +1,16 @@
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from hub.application.resources.read_models import ResourceDetails
+from shared.mediator import Query
+
+
+class GetResourceQuery(BaseModel, Query[ResourceDetails]):
+    authorization_action: ClassVar[str] = "resources.get"
+    authorization_resource: ClassVar[str] = "resource"
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID | None = None
+    resource_id: UUID

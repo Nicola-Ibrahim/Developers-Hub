@@ -16,9 +16,9 @@ from hub.application.interfaces.resources import (
     DeletionObservation,
     ProviderFailure,
 )
-from hub.domain.resource_management.lease import LeasePolicy
-from hub.domain.resource_management.operation import OperationRetryPolicy
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.resources.lease import LeasePolicy
+from hub.domain.resources.operation import OperationRetryPolicy
+from hub.domain.resources.resource import DesiredState, ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (

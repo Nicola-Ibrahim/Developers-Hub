@@ -19,10 +19,10 @@ from test_foundation_postgres import (
 )
 
 from backend_settings import BackendSettings
-from hub.application.resource_management.workers.resource_operations.handler import (
+from hub.application.resources.workers.resource_operations.handler import (
     ResourceWorkerHandler,
 )
-from hub.domain.resource_management.operation import OperationRetryPolicy
+from hub.domain.resources.operation import OperationRetryPolicy
 from hub.infra.persistence.models.resources import (
     Operation,
     QuotaBudget,

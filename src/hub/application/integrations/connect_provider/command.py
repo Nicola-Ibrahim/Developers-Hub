@@ -4,11 +4,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from hub.application.interfaces.integrations import ConnectorDetails
+from hub.application.interfaces.integrations import ProviderIntegrationDetails
 from shared.mediator import Command
 
 
-class ConnectProviderCommand(BaseModel, Command[ConnectorDetails]):
+class ConnectProviderCommand(BaseModel, Command[ProviderIntegrationDetails]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization_action: ClassVar[str] = "integrations.provider.connect"
     authorization_resource: ClassVar[str] = "repository"

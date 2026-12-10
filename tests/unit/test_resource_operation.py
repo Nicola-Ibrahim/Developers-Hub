@@ -5,12 +5,10 @@ from uuid import uuid4
 import pytest
 
 from hub.domain.errors import TransitionViolation
-from hub.domain.resource_management.lease import ResourceLease
-from hub.domain.resource_management.operation import OperationRetryPolicy, ResourceOperation
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.resources.lease import ResourceLease
+from hub.domain.resources.operation import OperationRetryPolicy, ResourceOperation
+from hub.domain.resources.resource import DesiredState, Resource, ResourceName, ResourceStatus
+from hub.domain.resources.specification import ResourceSpec
 
 
 def operation(action="provision", now=None) -> ResourceOperation:

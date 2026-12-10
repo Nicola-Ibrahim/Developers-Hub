@@ -16,7 +16,7 @@ from identity.application.authentication.login.command import LoginCommand
 from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.contracts import IdentityFacade
-from identity.domain.session_errors import SessionAuthenticationRejected
+from identity.domain.errors import SessionAuthenticationRejected
 from identity.infra.persistence.models.session import SessionRow
 from identity.infra.persistence.models.user import UserRow
 from shared.authorization.credentials import RequestCredentials, SessionCredentials

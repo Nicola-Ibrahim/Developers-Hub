@@ -1,1 +1,0 @@
-"""External software delivery concepts."""

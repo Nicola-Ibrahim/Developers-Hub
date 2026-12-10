@@ -5,10 +5,10 @@ from dishka import AsyncContainer, Provider, Scope, alias, from_context, provide
 from backend_settings import BackendSettings
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer, SessionTokenVerifier
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserRepository
 from identity.contracts import AuthenticatedPrincipal
 from identity.contracts import IdentityFacade as IdentityFacadeContract
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserRepository
 from identity.infra.facade import IdentityFacade
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository

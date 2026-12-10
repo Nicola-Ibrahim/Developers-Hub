@@ -39,4 +39,4 @@ class ListDeploymentsHandler:
     ) -> tuple[DeploymentDetails, ...]:
         access = require_repository_provider_access(prepared)
         rows = await self.github.list_deployments(access.credential.access_token, access.slug)
-        return tuple(deployment(row, query.repository_id) for row in rows)
+        return tuple(deployment(row) for row in rows)

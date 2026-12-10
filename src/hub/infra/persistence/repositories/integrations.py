@@ -9,22 +9,21 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.integrations import (
-    ConnectorCredential,
-    ConnectorDetails,
     IntegrationRepository,
+    ProviderIntegrationCredential,
+    ProviderIntegrationDetails,
     RepositoryDetails,
     RepositoryMember,
 )
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
 from hub.application.shared.errors import PlatformRequestError, ledger_unavailable
-from hub.domain.integrations.connected_repository import ConnectedRepository
-from hub.domain.integrations.connector import Connector
-from hub.domain.integrations.provider import Provider
-from hub.domain.integrations.repository_access import RepositoryAccess
+from hub.domain.integrations.access import RepositoryAccess
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository
 from hub.infra.persistence.models.integrations import (
-    ConnectedRepositoryRow,
-    ConnectorRow,
+    ProviderIntegrationRow,
     RepositoryAccessRow,
+    RepositoryRow,
 )
 from hub.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 
@@ -35,23 +34,23 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         self.cipher = cipher
 
     async def connect_provider(
-        self, *, connector: Connector, access_token: str, now: datetime
-    ) -> ConnectorDetails:
+        self, *, integration: ProviderIntegration, access_token: str, now: datetime
+    ) -> ProviderIntegrationDetails:
         cipher = self._required_cipher()
         try:
-            row = ConnectorRow(
-                id=connector.id,
-                project_id=connector.project_id,
-                provider=connector.provider.value,
-                external_account_id=connector.external_account_id,
-                access_token_ciphertext=cipher.encrypt(connector.id, access_token),
+            row = ProviderIntegrationRow(
+                id=integration.id,
+                project_id=integration.project_id,
+                provider=integration.provider.value,
+                external_account_id=integration.external_account_id,
+                access_token_ciphertext=cipher.encrypt(integration.id, access_token),
                 credential_key_id=cipher.key_id,
-                connected_by=connector.connected_by,
+                connected_by=integration.connected_by,
                 created_at=now,
             )
             self.session.add(row)
             await self.session.flush()
-            return self._connector_details(row)
+            return self._integration_details(row)
         except IntegrityError as error:
             raise PlatformRequestError(
                 "connector_conflict", "This GitHub account is already connected", 409
@@ -62,9 +61,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
     async def disconnect_provider(self, *, project_id: UUID, connector_id: UUID) -> None:
         try:
             result = await self.session.execute(
-                delete(ConnectorRow).where(
-                    ConnectorRow.id == connector_id,
-                    ConnectorRow.project_id == project_id,
+                delete(ProviderIntegrationRow).where(
+                    ProviderIntegrationRow.id == connector_id,
+                    ProviderIntegrationRow.project_id == project_id,
                 )
             )
             if result.rowcount == 0:  # type: ignore[attr-defined]
@@ -76,58 +75,60 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def list_connectors(self, *, project_id: UUID) -> tuple[ConnectorDetails, ...]:
+    async def list_provider_integrations(
+        self, *, project_id: UUID
+    ) -> tuple[ProviderIntegrationDetails, ...]:
         rows = await self.session.scalars(
-            select(ConnectorRow)
-            .where(ConnectorRow.project_id == project_id)
-            .order_by(ConnectorRow.created_at, ConnectorRow.id)
+            select(ProviderIntegrationRow)
+            .where(ProviderIntegrationRow.project_id == project_id)
+            .order_by(ProviderIntegrationRow.created_at, ProviderIntegrationRow.id)
         )
-        return tuple(self._connector_details(row) for row in rows)
+        return tuple(self._integration_details(row) for row in rows)
 
-    async def get_connector_credential(
+    async def get_provider_integration_credential(
         self, *, project_id: UUID, connector_id: UUID
-    ) -> ConnectorCredential:
+    ) -> ProviderIntegrationCredential:
         row = await self.session.scalar(
-            select(ConnectorRow)
+            select(ProviderIntegrationRow)
             .where(
-                ConnectorRow.id == connector_id,
-                ConnectorRow.project_id == project_id,
+                ProviderIntegrationRow.id == connector_id,
+                ProviderIntegrationRow.project_id == project_id,
             )
             .with_for_update(read=True)
         )
         if row is None:
             raise PlatformRequestError("connector_not_found", "GitHub connector was not found", 404)
-        return self._connector_credential(row)
+        return self._integration_credential(row)
 
-    def _connector_credential(self, row: ConnectorRow) -> ConnectorCredential:
+    def _integration_credential(self, row: ProviderIntegrationRow) -> ProviderIntegrationCredential:
         cipher = self._required_cipher()
-        connector = Connector(
+        connector = ProviderIntegration(
             id=row.id,
             project_id=row.project_id,
             provider=Provider(row.provider),
             external_account_id=row.external_account_id,
             connected_by=row.connected_by,
         )
-        return ConnectorCredential(
+        return ProviderIntegrationCredential(
             connector,
             cipher.decrypt(row.id, row.access_token_ciphertext, row.credential_key_id),
         )
 
-    async def connect_repository(self, repository: ConnectedRepository) -> RepositoryDetails:
+    async def connect_repository(self, repository: Repository) -> RepositoryDetails:
         connector = await self.session.scalar(
-            select(ConnectorRow).where(
-                ConnectorRow.id == repository.connector_id,
-                ConnectorRow.project_id == repository.project_id,
-                ConnectorRow.provider == repository.provider.value,
+            select(ProviderIntegrationRow).where(
+                ProviderIntegrationRow.id == repository.integration_id,
+                ProviderIntegrationRow.project_id == repository.project_id,
+                ProviderIntegrationRow.provider == repository.provider.value,
             )
         )
         if connector is None:
             raise PlatformRequestError("connector_not_found", "GitHub connector was not found", 404)
         try:
-            row = ConnectedRepositoryRow(
+            row = RepositoryRow(
                 id=repository.id,
                 project_id=repository.project_id,
-                connector_id=repository.connector_id,
+                connector_id=repository.integration_id,
                 provider=repository.provider.value,
                 provider_repository_id=repository.provider_repository_id,
                 slug=repository.slug.value,
@@ -148,9 +149,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def disconnect_repository(self, *, project_id: UUID, repository_id: UUID) -> None:
         result = await self.session.execute(
-            delete(ConnectedRepositoryRow).where(
-                ConnectedRepositoryRow.id == repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
+            delete(RepositoryRow).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
             )
         )
         if result.rowcount == 0:  # type: ignore[attr-defined]
@@ -162,9 +163,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         self, *, project_id: UUID, repository_id: UUID
     ) -> RepositoryDetails | None:
         row = await self.session.scalar(
-            select(ConnectedRepositoryRow).where(
-                ConnectedRepositoryRow.id == repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
+            select(RepositoryRow).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
             )
         )
         return self._repository_details(row) if row is not None else None
@@ -176,21 +177,17 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         user_id: UUID,
         visibility: Literal["all", "assigned"],
     ) -> tuple[RepositoryDetails, ...]:
-        statement = select(ConnectedRepositoryRow).where(
-            ConnectedRepositoryRow.project_id == project_id
-        )
+        statement = select(RepositoryRow).where(RepositoryRow.project_id == project_id)
         if visibility == "assigned":
             statement = statement.where(
                 select(RepositoryAccessRow.repository_id)
                 .where(
-                    RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id,
+                    RepositoryAccessRow.repository_id == RepositoryRow.id,
                     RepositoryAccessRow.user_id == user_id,
                 )
                 .exists()
             )
-        rows = await self.session.scalars(
-            statement.order_by(ConnectedRepositoryRow.slug, ConnectedRepositoryRow.id)
-        )
+        rows = await self.session.scalars(statement.order_by(RepositoryRow.slug, RepositoryRow.id))
         return tuple(self._repository_details(row) for row in rows)
 
     async def grant_repository_access(self, *, project_id: UUID, access: RepositoryAccess) -> None:
@@ -200,10 +197,10 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         if project is None:
             raise PlatformRequestError("project_not_found", "Project was not found", 404)
         repository = await self.session.scalar(
-            select(ConnectedRepositoryRow)
+            select(RepositoryRow)
             .where(
-                ConnectedRepositoryRow.id == access.repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
+                RepositoryRow.id == access.repository_id,
+                RepositoryRow.project_id == project_id,
             )
             .with_for_update()
         )
@@ -249,10 +246,10 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         if project is None:
             return
         repository = await self.session.scalar(
-            select(ConnectedRepositoryRow)
+            select(RepositoryRow)
             .where(
-                ConnectedRepositoryRow.id == repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
             )
             .with_for_update()
         )
@@ -269,9 +266,9 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         self, *, project_id: UUID, repository_id: UUID
     ) -> tuple[RepositoryMember, ...]:
         exists = await self.session.scalar(
-            select(ConnectedRepositoryRow.id).where(
-                ConnectedRepositoryRow.id == repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
+            select(RepositoryRow.id).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
             )
         )
         if exists is None:
@@ -287,14 +284,14 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def repository_for_project(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryDetails, ConnectorCredential]:
+    ) -> tuple[RepositoryDetails, ProviderIntegrationCredential]:
         result = await self.session.execute(
-            select(ConnectedRepositoryRow, ConnectorRow)
-            .join(ConnectorRow, ConnectorRow.id == ConnectedRepositoryRow.connector_id)
+            select(RepositoryRow, ProviderIntegrationRow)
+            .join(ProviderIntegrationRow, ProviderIntegrationRow.id == RepositoryRow.connector_id)
             .where(
-                ConnectedRepositoryRow.id == repository_id,
-                ConnectedRepositoryRow.project_id == project_id,
-                ConnectorRow.project_id == project_id,
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
+                ProviderIntegrationRow.project_id == project_id,
             )
             .with_for_update(read=True)
         )
@@ -304,11 +301,11 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
                 "repository_not_found", "Connected repository was not found", 404
             )
         repository, connector = found
-        return self._repository_details(repository), self._connector_credential(connector)
+        return self._repository_details(repository), self._integration_credential(connector)
 
     @staticmethod
-    def _connector_details(row: ConnectorRow) -> ConnectorDetails:
-        return ConnectorDetails(
+    def _integration_details(row: ProviderIntegrationRow) -> ProviderIntegrationDetails:
+        return ProviderIntegrationDetails(
             row.id,
             row.project_id,
             row.provider,
@@ -318,7 +315,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         )
 
     @staticmethod
-    def _repository_details(row: ConnectedRepositoryRow) -> RepositoryDetails:
+    def _repository_details(row: RepositoryRow) -> RepositoryDetails:
         return RepositoryDetails(
             row.id,
             row.project_id,

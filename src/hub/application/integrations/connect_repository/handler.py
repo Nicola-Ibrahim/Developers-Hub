@@ -3,15 +3,14 @@ from uuid import uuid4
 
 from hub.application.integrations.connect_repository.command import ConnectRepositoryCommand
 from hub.application.interfaces.integrations import (
-    ConnectorCredential,
     GitHubProvider,
     IntegrationRepository,
+    ProviderIntegrationCredential,
     RepositoryDetails,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.integrations.connected_repository import ConnectedRepository
-from hub.domain.integrations.provider import Provider
-from hub.domain.integrations.repository_slug import RepositorySlug
+from hub.domain.integrations.integration import Provider
+from hub.domain.integrations.repository import Repository, RepositorySlug
 from shared.mediator import command_handler
 
 
@@ -28,18 +27,20 @@ class ConnectRepositoryHandler:
         repository = await self.execute_external(command, credential)
         return await self.persist_external(command, repository)
 
-    async def prepare_external(self, command: ConnectRepositoryCommand) -> ConnectorCredential:
+    async def prepare_external(
+        self, command: ConnectRepositoryCommand
+    ) -> ProviderIntegrationCredential:
         assert command.project_id is not None
-        credential = await self.repository.get_connector_credential(
+        credential = await self.repository.get_provider_integration_credential(
             project_id=command.project_id, connector_id=command.connector_id
         )
         return credential
 
     async def execute_external(
         self, command: ConnectRepositoryCommand, prepared: object
-    ) -> ConnectedRepository:
+    ) -> Repository:
         assert command.project_id is not None
-        if not isinstance(prepared, ConnectorCredential):
+        if not isinstance(prepared, ProviderIntegrationCredential):
             raise TypeError("Repository connection requires connector credentials.")
         available = await self.github.list_repositories(prepared.access_token)
         selected = next(
@@ -54,7 +55,7 @@ class ConnectRepositoryHandler:
             raise PlatformRequestError(
                 "provider_repository_not_found", "GitHub repository was not found", 404
             )
-        return ConnectedRepository(
+        return Repository(
             uuid4(),
             command.project_id,
             command.connector_id,
@@ -68,6 +69,6 @@ class ConnectRepositoryHandler:
     async def persist_external(
         self, command: ConnectRepositoryCommand, provider_result: object
     ) -> RepositoryDetails:
-        if not isinstance(provider_result, ConnectedRepository):
+        if not isinstance(provider_result, Repository):
             raise TypeError("Repository connection requires a validated repository.")
         return await self.repository.connect_repository(provider_result)

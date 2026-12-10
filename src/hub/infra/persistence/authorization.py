@@ -8,9 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.infra.persistence.models.integrations import (
-    ConnectedRepositoryRow,
-    ConnectorRow,
+    ProviderIntegrationRow,
     RepositoryAccessRow,
+    RepositoryRow,
 )
 from hub.infra.persistence.models.resources import Operation, Resource
 from shared.authorization.models import AuthorizationRequest
@@ -39,9 +39,7 @@ async def target_project_id(session: AsyncSession, command_or_query: object) -> 
         return cast(
             UUID | None,
             await session.scalar(
-                select(ConnectedRepositoryRow.project_id).where(
-                    ConnectedRepositoryRow.id == repository_id
-                )
+                select(RepositoryRow.project_id).where(RepositoryRow.id == repository_id)
             ),
         )
     connector_id = getattr(command_or_query, "connector_id", None)
@@ -49,7 +47,9 @@ async def target_project_id(session: AsyncSession, command_or_query: object) -> 
         return cast(
             UUID | None,
             await session.scalar(
-                select(ConnectorRow.project_id).where(ConnectorRow.id == connector_id)
+                select(ProviderIntegrationRow.project_id).where(
+                    ProviderIntegrationRow.id == connector_id
+                )
             ),
         )
     return None
@@ -107,18 +107,18 @@ async def repository_role_for_operation(
 ) -> tuple[bool, str | None]:
     """Resolve repository permissions while locking the project-scoped repository target."""
     result = await session.execute(
-        select(ConnectedRepositoryRow.id, RepositoryAccessRow.role)
-        .select_from(ConnectedRepositoryRow)
+        select(RepositoryRow.id, RepositoryAccessRow.role)
+        .select_from(RepositoryRow)
         .outerjoin(
             RepositoryAccessRow,
-            (RepositoryAccessRow.repository_id == ConnectedRepositoryRow.id)
+            (RepositoryAccessRow.repository_id == RepositoryRow.id)
             & (RepositoryAccessRow.user_id == user_id),
         )
         .where(
-            ConnectedRepositoryRow.id == repository_id,
-            ConnectedRepositoryRow.project_id == project_id,
+            RepositoryRow.id == repository_id,
+            RepositoryRow.project_id == project_id,
         )
-        .with_for_update(read=True, of=ConnectedRepositoryRow)
+        .with_for_update(read=True, of=RepositoryRow)
     )
     row = result.first()
     return (False, None) if row is None else (True, row.role)

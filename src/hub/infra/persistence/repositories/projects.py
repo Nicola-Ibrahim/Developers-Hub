@@ -10,8 +10,7 @@ from hub.application.interfaces.projects import ProjectRepository
 from hub.application.projects.result import EnvironmentDetails, ProjectDetails
 from hub.application.shared.errors import ledger_unavailable
 from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project import Project
-from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.projects.project import Project, ProjectName, TeamName
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
 
@@ -34,9 +33,9 @@ class SQLAlchemyProjectRepository(ProjectRepository):
             )
             return Project(
                 row.id,
-                ProjectIdentifier(row.name),
+                ProjectName(row.name),
                 row.owning_team_id,
-                ProjectIdentifier(row.owning_team_name) if row.owning_team_name else None,
+                TeamName(row.owning_team_name) if row.owning_team_name else None,
                 tuple(
                     Environment(item.id, project_id, EnvironmentName(item.name))
                     for item in environments

@@ -19,6 +19,7 @@ from hub.application.interfaces.facade import HubFacade
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
+from hub.application.interfaces.resources import AcceptedResourceRequest
 from hub.application.projects.get_project.query import (
     GetProjectQuery,
 )
@@ -29,24 +30,23 @@ from hub.application.projects.result import (
     EnvironmentDetails,
     ProjectDetails,
 )
-from hub.application.resource_management.get_operation.query import (
+from hub.application.resources.get_operation.query import (
     GetOperationQuery,
 )
-from hub.application.resource_management.get_resource.query import (
+from hub.application.resources.get_resource.query import (
     GetResourceQuery,
 )
-from hub.application.resource_management.list_resources.query import (
+from hub.application.resources.list_resources.query import (
     ListResourcesQuery,
 )
-from hub.application.resource_management.read_models import (
+from hub.application.resources.read_models import (
     OperationDetails,
     ResourceDetails,
 )
-from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.submit_database_request.command import (  # noqa: E501
     RequestTemporaryDatabaseCommand,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.resource_management.operation import AcceptedResourceRequest
 from identity.domain.errors import AuthenticationRejected
 from shared.authorization.credentials import RequestCredentials
 from shared.result import Result
@@ -176,9 +176,7 @@ class FakePlatformQueries:
         result = await self.request_database(
             OWNER_ID, command.project_id, command.request, command.idempotency_key
         )
-        from hub.domain.resource_management.operation import (
-            AcceptedResourceRequest,
-        )
+        from hub.application.interfaces.resources import AcceptedResourceRequest
 
         return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
 

@@ -21,8 +21,8 @@ from hub.application.interfaces.resources import (
     ResourceCredentialCipher,
 )
 from hub.domain.errors import TransitionViolation
-from hub.domain.resource_management.operation import OperationRetryPolicy
-from hub.domain.resource_management.statuses import ResourceStatus
+from hub.domain.resources.operation import OperationRetryPolicy
+from hub.domain.resources.resource import ResourceStatus
 from hub.infra.persistence.models.resources import (
     Operation,
     ProviderOrphanRow,

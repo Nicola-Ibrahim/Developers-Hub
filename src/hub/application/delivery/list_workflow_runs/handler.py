@@ -37,4 +37,4 @@ class ListWorkflowRunsHandler:
         rows = await self.github.list_workflow_runs(
             access.credential.access_token, access.slug, query.workflow_id
         )
-        return tuple(workflow_run(row, query.repository_id) for row in rows)
+        return tuple(workflow_run(row) for row in rows)

@@ -2,7 +2,7 @@ from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
-from identity.domain.interfaces.user_repository import UserProfile
+from identity.application.interfaces.users import UserProfile
 from shared.mediator import Command
 
 

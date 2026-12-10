@@ -6,10 +6,9 @@ import pytest
 from cryptography.fernet import Fernet
 
 from hub.application.delivery.provider import connector_for, deployment, workflow, workflow_run
-from hub.application.interfaces.integrations import ConnectorCredential, RepositoryDetails
+from hub.application.interfaces.integrations import ProviderIntegrationCredential, RepositoryDetails
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.integrations.connector import Connector
-from hub.domain.integrations.provider import Provider
+from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 
 
@@ -27,8 +26,8 @@ def test_provider_credential_cipher_binds_ciphertext_to_connector_and_key():
 
 def test_delivery_resolves_repository_inside_authorized_project_scope():
     project_id, user_id, repository_id = uuid4(), uuid4(), uuid4()
-    connector = Connector(uuid4(), project_id, Provider.GITHUB, "octo", user_id)
-    credential = ConnectorCredential(connector, "token")
+    connector = ProviderIntegration(uuid4(), project_id, Provider.GITHUB, "octo", user_id)
+    credential = ProviderIntegrationCredential(connector, "token")
     repository = RepositoryDetails(
         repository_id,
         project_id,
@@ -70,7 +69,6 @@ def test_external_provider_records_map_to_distinct_delivery_contracts():
             "html_url": "https://github.com/o/r/actions",
         }
     )
-    repository_id = uuid4()
     run = workflow_run(
         {
             "id": 5,
@@ -85,7 +83,6 @@ def test_external_provider_records_map_to_distinct_delivery_contracts():
             "created_at": now,
             "updated_at": now,
         },
-        repository_id,
     )
     deployed = deployment(
         {
@@ -100,7 +97,6 @@ def test_external_provider_records_map_to_distinct_delivery_contracts():
                 "target_url": "https://example.test",
             },
         },
-        repository_id,
     )
 
     assert workflow_view.id == "4" and workflow_view.name == "CI"
@@ -111,4 +107,4 @@ def test_external_provider_records_map_to_distinct_delivery_contracts():
 
 def test_provider_run_identifiers_must_be_numeric():
     with pytest.raises(PlatformRequestError):
-        workflow_run({"id": "5/../../admin"}, uuid4())
+        workflow_run({"id": "5/../../admin"})

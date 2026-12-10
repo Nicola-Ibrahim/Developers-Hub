@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.domain.integrations.repository_access import RepositoryAccess
+from hub.domain.integrations.access import RepositoryAccess
 from shared.mediator import Command
 
 

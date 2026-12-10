@@ -8,15 +8,13 @@ from hub.application.interfaces.delivery import (
     DeploymentDetails,
     WorkflowDetails,
     WorkflowRunDetails,
+    WorkflowRunStatus,
 )
 from hub.application.interfaces.integrations import (
     IntegrationRepository,
     RepositoryProviderAccess,
 )
 from hub.application.shared.errors import PlatformRequestError
-from hub.domain.delivery.deployment import Deployment
-from hub.domain.delivery.workflow_run import WorkflowRun, WorkflowRunStatus
-from hub.domain.errors import DomainError
 
 
 async def connector_for(
@@ -46,75 +44,42 @@ def workflow(value: dict[str, object]) -> WorkflowDetails:
     )
 
 
-def workflow_run(value: dict[str, object], repository_id: UUID) -> WorkflowRunDetails:
-    now_created, now_updated = (
-        _datetime(value.get("created_at")),
-        _datetime(value.get("updated_at")),
-    )
+def workflow_run(value: dict[str, object]) -> WorkflowRunDetails:
     try:
-        run = WorkflowRun(
-            repository_id=repository_id,
-            provider_run_id=_identifier(value.get("id")),
-            workflow_id=_identifier(value.get("workflow_id")),
-            workflow_name=_string(value.get("name")),
-            status=WorkflowRunStatus(_string(value.get("status"))),
-            conclusion=_optional_string(value.get("conclusion")),
-            event=_string(value.get("event")),
-            branch=_string(value.get("head_branch")),
-            commit_sha=_string(value.get("head_sha")),
-            web_url=_https(value.get("html_url")),
-            created_at=now_created,
-            updated_at=now_updated,
-        )
-    except (DomainError, ValueError) as error:
+        status = WorkflowRunStatus(_string(value.get("status")))
+    except ValueError as error:
         raise PlatformRequestError(
             "provider_response_invalid", "GitHub response was invalid", 502
         ) from error
     return WorkflowRunDetails(
-        id=run.provider_run_id,
-        workflow_id=run.workflow_id,
-        workflow_name=run.workflow_name,
-        status=run.status.value,
-        conclusion=run.conclusion,
-        event=run.event,
-        branch=run.branch,
-        commit_sha=run.commit_sha,
-        web_url=run.web_url,
-        created_at=run.created_at,
-        updated_at=run.updated_at,
+        id=_identifier(value.get("id")),
+        workflow_id=_identifier(value.get("workflow_id")),
+        workflow_name=_string(value.get("name")),
+        status=status.value,
+        conclusion=_optional_string(value.get("conclusion")),
+        event=_string(value.get("event")),
+        branch=_string(value.get("head_branch")),
+        commit_sha=_string(value.get("head_sha")),
+        web_url=_https(value.get("html_url")),
+        created_at=_datetime(value.get("created_at")),
+        updated_at=_datetime(value.get("updated_at")),
     )
 
 
-def deployment(value: dict[str, object], repository_id: UUID) -> DeploymentDetails:
+def deployment(value: dict[str, object]) -> DeploymentDetails:
     status = value.get("latest_status")
     latest = status if isinstance(status, dict) else {}
     created = _datetime(value.get("created_at"))
     updated = _datetime(latest.get("created_at")) if latest.get("created_at") else created
-    try:
-        record = Deployment(
-            repository_id=repository_id,
-            provider_deployment_id=_identifier(value.get("id")),
-            environment=_string(value.get("environment")),
-            state=_string(latest.get("state")) or "queued",
-            ref=_string(value.get("ref")),
-            commit_sha=_string(value.get("sha")),
-            web_url=_optional_https(latest.get("target_url")),
-            created_at=created,
-            updated_at=updated,
-        )
-    except DomainError as error:
-        raise PlatformRequestError(
-            "provider_response_invalid", "GitHub response was invalid", 502
-        ) from error
     return DeploymentDetails(
-        id=record.provider_deployment_id,
-        environment=record.environment,
-        state=record.state,
-        ref=record.ref,
-        commit_sha=record.commit_sha,
-        web_url=record.web_url,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
+        id=_identifier(value.get("id")),
+        environment=_required_string(value.get("environment")),
+        state=_required_string(latest.get("state")) if latest.get("state") else "queued",
+        ref=_string(value.get("ref")),
+        commit_sha=_string(value.get("sha")),
+        web_url=_optional_https(latest.get("target_url")),
+        created_at=created,
+        updated_at=updated,
     )
 
 
@@ -132,6 +97,12 @@ def _string(value: object) -> str:
 
 def _optional_string(value: object) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _required_string(value: object) -> str:
+    if isinstance(value, str) and value.strip():
+        return value
+    raise PlatformRequestError("provider_response_invalid", "GitHub response was invalid", 502)
 
 
 def _https(value: object) -> str:

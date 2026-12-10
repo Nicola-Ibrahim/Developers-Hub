@@ -3,16 +3,15 @@
 from datetime import UTC, datetime
 from typing import cast
 
-from hub.domain.resource_management.lease import ResourceLease
-from hub.domain.resource_management.operation import (
+from hub.domain.resources.lease import ResourceLease
+from hub.domain.resources.operation import (
     OperationAction,
     OperationStatus,
     ResourceOperation,
 )
-from hub.domain.resource_management.resource import Resource as DomainResource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
-from hub.domain.resource_management.statuses import DesiredState, ResourceStatus
+from hub.domain.resources.resource import DesiredState, ResourceName, ResourceStatus
+from hub.domain.resources.resource import Resource as DomainResource
+from hub.domain.resources.specification import ResourceSpec
 from hub.infra.persistence.models.resources import Operation
 from hub.infra.persistence.models.resources import Resource as ResourceRow
 

@@ -7,14 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.domain.errors import DomainError
-from hub.domain.projects.membership_policy import ProjectMembershipPolicy
-from hub.domain.projects.project_membership import ProjectMembership
-from hub.domain.projects.project_role import ProjectRole
+from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
 from hub.infra.persistence.models.project_access import (
     ProjectMembershipRow,
     ProjectRow,
 )
-from identity.domain.interfaces.project_access import IdentityProjectAccess
+from identity.application.interfaces.project_access import IdentityProjectAccess
 from identity.infra.persistence.models.user import UserRow
 
 

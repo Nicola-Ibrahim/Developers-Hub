@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 
+from identity.application.interfaces.sessions import SessionRepository
 from identity.application.sessions.list_sessions.query import ListSessionsQuery
 from identity.application.sessions.list_sessions.result import SessionDetails
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.interfaces.session_repository import SessionRepository
 from shared.mediator import query_handler
 
 

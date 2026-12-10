@@ -6,15 +6,15 @@ from uuid import uuid4
 
 import pytest
 
+from identity.application.interfaces.users import UserProfile
 from identity.application.profile.get_profile.handler import GetProfileHandler
 from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.application.profile.update_profile.command import UpdateProfileCommand
 from identity.application.profile.update_profile.handler import UpdateProfileHandler
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.user import User
 from identity.domain.errors import IdentityValidationError
-from identity.domain.interfaces.user_repository import UserProfile
-from identity.domain.value_objects.username import Username
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 
 
 def test_profile_read_and_update_use_injected_principal():

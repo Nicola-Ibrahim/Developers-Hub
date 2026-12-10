@@ -15,16 +15,16 @@ from api.platform.resources.schemas import RenewRequest, ResourceRequest, Resour
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
 from hub.application.interfaces.facade import HubFacade
-from hub.application.resource_management.catalog.catalog import (
+from hub.application.resources.catalog.catalog import (
     ApprovedPostgresCatalog,
 )
-from hub.application.resource_management.catalog.handler import (
+from hub.application.resources.catalog.handler import (
     ReadCatalogQueryHandler,
 )
-from hub.application.resource_management.catalog.query import ListCatalogQuery
+from hub.application.resources.catalog.query import ListCatalogQuery
+from identity.application.interfaces.users import UserProfile
 from identity.application.profile.get_profile.query import GetProfileQuery
 from identity.contracts import AuthenticatedPrincipal, IdentityFacade
-from identity.domain.interfaces.user_repository import UserProfile
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe
 from shared.authorization.credentials import RequestCredentials

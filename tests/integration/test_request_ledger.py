@@ -13,25 +13,22 @@ from test_foundation_postgres import async_engine_for
 from hub.application.projects.create_project.command import (
     CreateProjectCommand,
 )
-from hub.application.resource_management.catalog.models import (
+from hub.application.resources.catalog.models import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resource_management.submit_database_request.command import (  # noqa: E501
+from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.submit_database_request.command import (  # noqa: E501
     DatabaseRequest,
 )
 from hub.application.shared.errors import PlatformRequestError
 from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project import Project
-from hub.domain.projects.project_identifier import ProjectIdentifier
-from hub.domain.resource_management.admission import ResourceAdmission
-from hub.domain.resource_management.capacity import Capacity
-from hub.domain.resource_management.idempotency_key import IdempotencyKey
-from hub.domain.resource_management.operation import ResourceOperation
-from hub.domain.resource_management.resource import Resource
-from hub.domain.resource_management.resource_name import ResourceName
-from hub.domain.resource_management.resource_spec import ResourceSpec
+from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.operation import ResourceOperation
+from hub.domain.resources.resource import Resource, ResourceName
+from hub.domain.resources.specification import ResourceSpec
 from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
@@ -89,9 +86,9 @@ async def register(database, command, project_id, team_id):
     async with AsyncSession(database) as session, session.begin():
         registration = Project(
             id=project_id,
-            name=ProjectIdentifier(command.name),
+            name=ProjectName(command.name),
             owning_team_id=team_id,
-            owning_team_name=ProjectIdentifier(command.owning_team),
+            owning_team_name=TeamName(command.owning_team),
             environments=tuple(
                 Environment(uuid4(), project_id, EnvironmentName(name))
                 for name in command.environments

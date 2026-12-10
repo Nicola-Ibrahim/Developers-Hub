@@ -11,8 +11,8 @@ from identity.application.sessions.revoke_all_sessions.handler import RevokeAllS
 from identity.application.sessions.revoke_session.command import RevokeSessionCommand
 from identity.application.sessions.revoke_session.handler import RevokeSessionHandler
 from identity.contracts import AuthenticatedPrincipal
-from identity.domain.aggregates.session import Session
-from identity.domain.value_objects.session_expiry import SessionExpiry
+from identity.domain.session.expiry import SessionExpiry
+from identity.domain.session.session import Session
 
 
 def test_session_revocation_is_idempotent_and_keeps_first_timestamp() -> None:

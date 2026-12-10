@@ -9,17 +9,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from identity.domain.aggregates.login_throttle import LoginThrottle
-from identity.domain.aggregates.password_setup import PasswordSetup
-from identity.domain.aggregates.user import User
-from identity.domain.interfaces.user_repository import (
+from identity.application.interfaces.users import (
     LoginAttemptState,
     UserCredentials,
     UserProfile,
     UserRepository,
 )
-from identity.domain.value_objects.display_name import DisplayName
-from identity.domain.value_objects.username import Username
+from identity.domain.authentication.login_throttle import LoginThrottle
+from identity.domain.authentication.password_setup import PasswordSetup
+from identity.domain.user.profile import DisplayName
+from identity.domain.user.user import User
+from identity.domain.user.username import Username
 from identity.infra.persistence.models.session import LoginThrottleRow
 from identity.infra.persistence.models.user import PasswordSetupRow, UserRow
 

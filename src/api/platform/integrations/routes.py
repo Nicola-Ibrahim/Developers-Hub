@@ -29,7 +29,9 @@ from hub.application.integrations.grant_repository_access.command import (
 from hub.application.integrations.list_available_repositories.query import (
     ListAvailableRepositoriesQuery,
 )
-from hub.application.integrations.list_connectors.query import ListConnectorsQuery
+from hub.application.integrations.list_provider_integrations.query import (
+    ListProviderIntegrationsQuery,
+)
 from hub.application.integrations.list_repositories.query import ListRepositoriesQuery
 from hub.application.integrations.list_repository_members.query import ListRepositoryMembersQuery
 from hub.application.integrations.revoke_repository_access.command import (
@@ -69,7 +71,7 @@ async def connect_github(
 async def list_connectors(
     project_id: UUID, _credentials: ProjectCredentials, module: FromDishka[HubFacade]
 ) -> list[ConnectorView]:
-    query = ListConnectorsQuery(project_id=project_id)
+    query = ListProviderIntegrationsQuery(project_id=project_id)
     result = await module.query(query)
     return result.on_match(
         lambda values: [ConnectorView.model_validate(asdict(value)) for value in values],

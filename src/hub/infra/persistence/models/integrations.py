@@ -16,7 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from shared.infra.persistence.base import Base, utc_now
 
 
-class ConnectorRow(Base):
+class ProviderIntegrationRow(Base):
     __tablename__ = "platform_connectors"
     __table_args__ = (
         CheckConstraint("provider = 'github'", name="provider"),
@@ -35,7 +35,7 @@ class ConnectorRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
-class ConnectedRepositoryRow(Base):
+class RepositoryRow(Base):
     __tablename__ = "connected_repositories"
     __table_args__ = (
         UniqueConstraint(

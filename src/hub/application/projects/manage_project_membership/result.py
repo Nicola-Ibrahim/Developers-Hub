@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from hub.domain.projects.project_role import ProjectRole
+from hub.domain.projects.membership import ProjectRole
 
 
 @dataclass(frozen=True, slots=True)

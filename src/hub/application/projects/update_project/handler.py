@@ -2,7 +2,7 @@ from hub.application.interfaces.projects import ProjectRepository
 from hub.application.projects.result import ProjectDetails
 from hub.application.projects.update_project.command import UpdateProjectCommand
 from hub.application.shared.errors import resource_not_found
-from hub.domain.projects.project_identifier import ProjectIdentifier
+from hub.domain.projects.project import ProjectName
 from shared.mediator import command_handler
 
 
@@ -18,7 +18,7 @@ class UpdateProjectHandler:
         current = await self.repository.get(command.project_id)
         if current is None:
             raise resource_not_found()
-        project = current.rename(ProjectIdentifier(command.name))
+        project = current.rename(ProjectName(command.name))
         await self.repository.save(project)
         details = await self.repository.get_project(project.id)
         if details is None:

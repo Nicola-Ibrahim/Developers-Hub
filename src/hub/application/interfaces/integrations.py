@@ -6,21 +6,21 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from hub.domain.integrations.connected_repository import ConnectedRepository
-from hub.domain.integrations.connector import Connector
-from hub.domain.integrations.repository_access import RepositoryAccess
+from hub.domain.integrations.access import RepositoryAccess
+from hub.domain.integrations.integration import ProviderIntegration
+from hub.domain.integrations.repository import Repository
 
 
 @dataclass(frozen=True, slots=True)
-class ConnectorCredential:
-    connector: Connector
+class ProviderIntegrationCredential:
+    integration: ProviderIntegration
     access_token: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
 class RepositoryProviderAccess:
     slug: str
-    credential: ConnectorCredential
+    credential: ProviderIntegrationCredential
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +33,7 @@ class AvailableRepository:
 
 
 @dataclass(frozen=True, slots=True)
-class ConnectorDetails:
+class ProviderIntegrationDetails:
     id: UUID
     project_id: UUID
     provider: str
@@ -63,22 +63,24 @@ class RepositoryMember:
 class IntegrationRepository(ABC):
     @abstractmethod
     async def connect_provider(
-        self, *, connector: Connector, access_token: str, now: datetime
-    ) -> ConnectorDetails: ...
+        self, *, integration: ProviderIntegration, access_token: str, now: datetime
+    ) -> ProviderIntegrationDetails: ...
 
     @abstractmethod
     async def disconnect_provider(self, *, project_id: UUID, connector_id: UUID) -> None: ...
 
     @abstractmethod
-    async def list_connectors(self, *, project_id: UUID) -> tuple[ConnectorDetails, ...]: ...
+    async def list_provider_integrations(
+        self, *, project_id: UUID
+    ) -> tuple[ProviderIntegrationDetails, ...]: ...
 
     @abstractmethod
-    async def get_connector_credential(
+    async def get_provider_integration_credential(
         self, *, project_id: UUID, connector_id: UUID
-    ) -> ConnectorCredential: ...
+    ) -> ProviderIntegrationCredential: ...
 
     @abstractmethod
-    async def connect_repository(self, repository: ConnectedRepository) -> RepositoryDetails: ...
+    async def connect_repository(self, repository: Repository) -> RepositoryDetails: ...
 
     @abstractmethod
     async def disconnect_repository(self, *, project_id: UUID, repository_id: UUID) -> None: ...
@@ -118,7 +120,7 @@ class IntegrationRepository(ABC):
     @abstractmethod
     async def repository_for_project(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryDetails, ConnectorCredential]: ...
+    ) -> tuple[RepositoryDetails, ProviderIntegrationCredential]: ...
 
 
 class GitHubProvider(ABC):

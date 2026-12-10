@@ -1,14 +1,12 @@
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 
-from hub.domain import (
+from hub.domain.errors import DomainError, LeaseViolation, TransitionViolation
+from hub.domain.resources.lease import LeasePolicy
+from hub.domain.resources.resource import (
     DeletionReason,
     DesiredState,
-    DomainError,
-    LeasePolicy,
-    LeaseViolation,
     ResourceStatus,
-    TransitionViolation,
     transition_status,
 )
 

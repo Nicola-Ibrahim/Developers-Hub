@@ -2,13 +2,13 @@ import asyncio
 from datetime import UTC, datetime
 
 from identity.application.interfaces.security import PasswordHasher, TokenHasher
+from identity.application.interfaces.sessions import SessionRepository
+from identity.application.interfaces.users import UserRepository
 from identity.application.users.complete_password_setup.command import (
     CompletePasswordSetupCommand,
 )
-from identity.domain.aggregates.password_setup import PasswordSetup
-from identity.domain.interfaces.session_repository import SessionRepository
-from identity.domain.interfaces.user_repository import UserRepository
-from identity.domain.value_objects.new_password import NewPassword
+from identity.domain.authentication.password_setup import PasswordSetup
+from identity.domain.user.password import NewPassword
 from shared.mediator import command_handler
 
 
