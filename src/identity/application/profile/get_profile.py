@@ -8,7 +8,11 @@ from identity.domain.errors import SessionAuthenticationRejected
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetProfileQuery(BaseModel, Query[UserProfile]):
+class GetProfileResult(UserProfile):
+    pass
+
+
+class GetProfileQuery(BaseModel, Query[GetProfileResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.profile.get"
     )
@@ -22,8 +26,8 @@ class GetProfileHandler:
         self.users = users
         self.principal = principal
 
-    async def execute(self, query: GetProfileQuery) -> UserProfile:
+    async def execute(self, query: GetProfileQuery) -> GetProfileResult:
         profile = await self.users.get_profile(self.principal.user_id)
         if profile is None:
             raise SessionAuthenticationRejected()
-        return profile
+        return GetProfileResult.model_validate(profile.model_dump())

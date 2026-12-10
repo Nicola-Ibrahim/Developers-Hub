@@ -13,7 +13,13 @@ from identity.domain.user.password import NewPassword
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class CompletePasswordSetupCommand(BaseModel, Command[None]):
+class CompletePasswordSetupResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    completed: bool = True
+
+
+class CompletePasswordSetupCommand(BaseModel, Command[CompletePasswordSetupResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(mode="public")
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
@@ -36,9 +42,10 @@ class CompletePasswordSetupHandler:
         self.passwords = passwords
         self.hasher = hasher
 
-    async def execute(self, command: CompletePasswordSetupCommand) -> None:
+    async def execute(self, command: CompletePasswordSetupCommand) -> CompletePasswordSetupResult:
         encoded = await self.prepare(command)
-        return await self.persist(command, encoded)
+        await self.persist(command, encoded)
+        return CompletePasswordSetupResult()
 
     async def prepare(self, command: CompletePasswordSetupCommand) -> str:
         password = NewPassword(command.new_password)

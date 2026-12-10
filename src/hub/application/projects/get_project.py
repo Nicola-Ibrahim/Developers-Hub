@@ -3,13 +3,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.projects import ProjectRepository
-from hub.application.projects.result import ProjectDetails
+from hub.application.interfaces.projects import ProjectProjection, ProjectRepository
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetProjectQuery(BaseModel, Query[ProjectDetails]):
+class GetProjectResult(ProjectProjection):
+    pass
+
+
+class GetProjectQuery(BaseModel, Query[GetProjectResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="projects.get", resource="project"
     )
@@ -24,8 +27,8 @@ class ReadProjectHandler:
     def __init__(self, repository: ProjectRepository) -> None:
         self.repository = repository
 
-    async def execute(self, query: GetProjectQuery) -> ProjectDetails:
+    async def execute(self, query: GetProjectQuery) -> GetProjectResult:
         project = await self.repository.get_project(query.project_id)
         if project is None:
             raise resource_not_found()
-        return project
+        return GetProjectResult.model_validate(project.model_dump())

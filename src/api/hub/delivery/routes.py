@@ -1,6 +1,5 @@
 """Project-scoped workflow and deployment routes backed by GitHub Actions."""
 
-from dataclasses import asdict
 from typing import Annotated
 from uuid import UUID
 
@@ -46,7 +45,7 @@ async def list_workflows(
     query = ListWorkflowsQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [WorkflowView.model_validate(asdict(value)) for value in values],
+        lambda result: [WorkflowView.model_validate(value.model_dump()) for value in result.items],
         raise_application_error,
     )
 
@@ -71,7 +70,9 @@ async def list_workflow_runs(
     )
     result = await module.query(query)
     return result.on_match(
-        lambda values: [WorkflowRunView.model_validate(asdict(value)) for value in values],
+        lambda result: [
+            WorkflowRunView.model_validate(value.model_dump()) for value in result.items
+        ],
         raise_application_error,
     )
 
@@ -96,7 +97,7 @@ async def get_workflow_run(
     )
     result = await module.query(query)
     return result.on_match(
-        lambda value: WorkflowRunView.model_validate(asdict(value)), raise_application_error
+        lambda value: WorkflowRunView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -120,7 +121,9 @@ async def get_workflow_logs(
     )
     result = await module.query(query)
     return result.on_match(
-        lambda logs: [WorkflowLogView(name=name, content=content) for name, content in logs],
+        lambda result: [
+            WorkflowLogView(name=log.name, content=log.content) for log in result.items
+        ],
         raise_application_error,
     )
 
@@ -215,7 +218,9 @@ async def list_deployments(
     query = ListDeploymentsQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [DeploymentView.model_validate(asdict(value)) for value in values],
+        lambda result: [
+            DeploymentView.model_validate(value.model_dump()) for value in result.items
+        ],
         raise_application_error,
     )
 
@@ -240,5 +245,5 @@ async def get_deployment(
     )
     result = await module.query(query)
     return result.on_match(
-        lambda value: DeploymentView.model_validate(asdict(value)), raise_application_error
+        lambda value: DeploymentView.model_validate(value.model_dump()), raise_application_error
     )

@@ -5,7 +5,7 @@ from zipfile import BadZipFile, ZipFile
 
 import httpx
 
-from hub.application.interfaces.integrations import AvailableRepository, GitHubProvider
+from hub.application.interfaces.integrations import AvailableRepositoryProjection, GitHubProvider
 from hub.application.shared.errors import HubApplicationError
 
 
@@ -22,9 +22,11 @@ class GitHubProviderAdapter(GitHubProvider):
             )
         return login
 
-    async def list_repositories(self, access_token: str) -> tuple[AvailableRepository, ...]:
+    async def list_repositories(
+        self, access_token: str
+    ) -> tuple[AvailableRepositoryProjection, ...]:
         client, headers = self._client(access_token)
-        found: list[AvailableRepository] = []
+        found: list[AvailableRepositoryProjection] = []
         async with client:
             for page in range(1, 11):
                 response = await client.get(
@@ -57,8 +59,12 @@ class GitHubProviderAdapter(GitHubProvider):
                         and isinstance(private, bool)
                     ):
                         found.append(
-                            AvailableRepository(
-                                str(repo_id), owner.casefold(), url, branch, private
+                            AvailableRepositoryProjection(
+                                provider_repository_id=str(repo_id),
+                                slug=owner.casefold(),
+                                web_url=url,
+                                default_branch=branch,
+                                private=private,
                             )
                         )
                 if len(data) < 100:

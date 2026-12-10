@@ -1,6 +1,5 @@
 """Project metadata routes."""
 
-from dataclasses import asdict
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
@@ -34,7 +33,7 @@ async def update_project(
     command = UpdateProjectCommand(project_id=project_id, name=body.name)
     result = await module.execute(command)
     return result.on_match(
-        lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
+        lambda value: ProjectView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -53,7 +52,7 @@ async def project(
     query = GetProjectQuery(project_id=project_id)
     result = await module.query(query)
     return result.on_match(
-        lambda value: ProjectView.model_validate(asdict(value)), raise_application_error
+        lambda value: ProjectView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -71,7 +70,7 @@ async def projects(
     query = ListProjectsQuery()
     result = await module.query(query)
     return result.on_match(
-        lambda rows: [ProjectView.model_validate(asdict(row)) for row in rows],
+        lambda result: [ProjectView.model_validate(row.model_dump()) for row in result.items],
         raise_application_error,
     )
 

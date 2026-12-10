@@ -6,8 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.application.interfaces.projects import ProjectRepository
-from hub.application.projects.result import EnvironmentDetails, ProjectDetails
+from hub.application.interfaces.projects import (
+    EnvironmentProjection,
+    ProjectProjection,
+    ProjectRepository,
+)
 from hub.application.shared.errors import ledger_unavailable
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
@@ -83,13 +86,13 @@ class SQLAlchemyProjectRepository(ProjectRepository):
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def get_project(self, project_id: UUID) -> ProjectDetails | None:
+    async def get_project(self, project_id: UUID) -> ProjectProjection | None:
         try:
             return await self._project_details(project_id)
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def list_projects(self, user_id: UUID) -> tuple[ProjectDetails, ...]:
+    async def list_projects(self, user_id: UUID) -> tuple[ProjectProjection, ...]:
         try:
             rows = await self._session.execute(
                 select(ProjectRow, ProjectEnvironmentRow)
@@ -106,19 +109,21 @@ class SQLAlchemyProjectRepository(ProjectRepository):
                     ProjectEnvironmentRow.id,
                 )
             )
-            grouped: dict[UUID, tuple[ProjectRow, list[EnvironmentDetails]]] = {}
+            grouped: dict[UUID, tuple[ProjectRow, list[EnvironmentProjection]]] = {}
             for project, environment in rows:
                 details = grouped.setdefault(project.id, (project, []))
                 if environment is not None:
-                    details[1].append(EnvironmentDetails(environment.id, environment.name))
+                    details[1].append(
+                        EnvironmentProjection(id=environment.id, name=environment.name)
+                    )
             return tuple(
-                ProjectDetails(
-                    project.id,
-                    project.name,
-                    project.owning_team_id,
-                    project.owning_team_name,
-                    project.configured,
-                    tuple(environments),
+                ProjectProjection(
+                    project_id=project.id,
+                    name=project.name,
+                    owning_team_id=project.owning_team_id,
+                    owning_team_name=project.owning_team_name,
+                    configured=project.configured,
+                    environments=tuple(environments),
                 )
                 for project, environments in grouped.values()
             )
@@ -146,7 +151,7 @@ class SQLAlchemyProjectRepository(ProjectRepository):
             for environment in project.environments
         ]
 
-    async def _project_details(self, project_id: UUID) -> ProjectDetails | None:
+    async def _project_details(self, project_id: UUID) -> ProjectProjection | None:
         row = await self._session.get(ProjectRow, project_id)
         if row is None:
             return None
@@ -155,11 +160,13 @@ class SQLAlchemyProjectRepository(ProjectRepository):
             .where(ProjectEnvironmentRow.project_id == project_id)
             .order_by(ProjectEnvironmentRow.name, ProjectEnvironmentRow.id)
         )
-        return ProjectDetails(
-            row.id,
-            row.name,
-            row.owning_team_id,
-            row.owning_team_name,
-            row.configured,
-            tuple(EnvironmentDetails(item.id, item.name) for item in environments),
+        return ProjectProjection(
+            project_id=row.id,
+            name=row.name,
+            owning_team_id=row.owning_team_id,
+            owning_team_name=row.owning_team_name,
+            configured=row.configured,
+            environments=tuple(
+                EnvironmentProjection(id=item.id, name=item.name) for item in environments
+            ),
         )

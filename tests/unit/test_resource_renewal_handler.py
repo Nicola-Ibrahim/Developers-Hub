@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.interfaces.resources import AcceptedResourceRequest
+from hub.application.interfaces.resources import AcceptedResourceRequest, ResourceProjection
 from hub.application.resources.delete_database import (
     DeleteDatabaseCommand,
     DeleteDatabaseHandler,
@@ -40,7 +40,22 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     repository = AsyncMock()
     repository.get_for_update.return_value = lifecycle
     repository.current_time.return_value = now + timedelta(minutes=5)
-    repository.save_renewal.return_value = "saved-snapshot"
+    repository.save_renewal.side_effect = lambda resource: ResourceProjection(
+        id=resource.id,
+        project_id=resource.project_id,
+        environment_id=resource.environment_id,
+        owner_id=resource.owner_id,
+        display_name=resource.name.value,
+        template_id=resource.specification.template_id,
+        target_id=resource.specification.target_id,
+        size_id=resource.specification.size_id,
+        desired_state=resource.desired_state.value,
+        status=resource.status.value,
+        revision=resource.revision,
+        created_at=resource.created_at,
+        expires_at=resource.lease.expires_at,
+        failure_code=resource.failure_code,
+    )
     command = RenewDatabaseLeaseCommand(
         resource_id=lifecycle.id,
         expected_revision=1,
@@ -49,7 +64,9 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
 
     result = asyncio.run(RenewDatabaseLeaseHandler(repository).execute(command))
 
-    assert result == "saved-snapshot"
+    assert result.id == lifecycle.id
+    assert result.revision == 2
+    assert result.expires_at == now + timedelta(hours=1)
     renewed = repository.save_renewal.await_args.args[0]
     assert renewed.revision == 2
     assert renewed.lease.expires_at == now + timedelta(hours=1)

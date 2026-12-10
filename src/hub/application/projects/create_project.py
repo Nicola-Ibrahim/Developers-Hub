@@ -6,9 +6,8 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.project_directory import ProjectDirectory
-from hub.application.interfaces.projects import ProjectRepository
+from hub.application.interfaces.projects import ProjectProjection, ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.projects.result import ProjectDetails
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.projects.project import Project, ProjectName, TeamName
@@ -16,7 +15,11 @@ from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class CreateProjectCommand(BaseModel, Command[ProjectDetails]):
+class CreateProjectResult(ProjectProjection):
+    pass
+
+
+class CreateProjectCommand(BaseModel, Command[CreateProjectResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="projects.create", resource="project", mode="internal"
     )
@@ -40,7 +43,7 @@ class CreateProjectHandler:
         self.directory, self.repository, self.resources = directory, repository, resources
         self.quota_policy = quota_policy
 
-    async def execute(self, command: CreateProjectCommand) -> ProjectDetails:
+    async def execute(self, command: CreateProjectCommand) -> CreateProjectResult:
         try:
             name = ProjectName(command.name)
             team_name = TeamName(command.owning_team)
@@ -79,4 +82,4 @@ class CreateProjectHandler:
             raise HubApplicationError(
                 "project_registration_failed", "Project could not be loaded", kind="internal"
             )
-        return details
+        return CreateProjectResult.model_validate(details.model_dump())

@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import ClassVar
 from uuid import UUID
 
@@ -8,8 +7,9 @@ from hub.application.interfaces.integrations import IntegrationRepository
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class RepositoryDisconnected:
+class RepositoryDisconnected(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     project_id: UUID
     repository_id: UUID
 
@@ -33,4 +33,6 @@ class DisconnectRepositoryHandler:
         await self.repository.disconnect_repository(
             project_id=command.project_id, repository_id=command.repository_id
         )
-        return RepositoryDisconnected(command.project_id, command.repository_id)
+        return RepositoryDisconnected(
+            project_id=command.project_id, repository_id=command.repository_id
+        )

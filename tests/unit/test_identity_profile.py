@@ -24,7 +24,11 @@ def test_profile_read_and_update_use_injected_principal():
 
         async def get_profile(self, requested_user_id):
             self.owner_ids.append(requested_user_id)
-            return UserProfile(requested_user_id, "immutable-name", None)
+            return UserProfile(
+                user_id=requested_user_id,
+                username="immutable-name",
+                display_name=None,
+            )
 
         async def get_for_update(self, requested_user_id):
             self.owner_ids.append(requested_user_id)

@@ -13,10 +13,10 @@ from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
     OperationProgressSubscription,
 )
+from hub.application.interfaces.resources import OperationProjection
 from hub.application.resources.get_operation import (
     GetOperationQuery,
 )
-from hub.application.resources.read_models import OperationDetails
 from hub.contracts import HubFacade as HubFacade
 from shared.db.settings import DatabaseSettings
 from shared.result import Result
@@ -33,7 +33,7 @@ class CurrentOperationProgressReader(OperationProgressReader):
     async def read(
         self,
         operation_id: UUID,
-    ) -> Result[OperationDetails]:
+    ) -> Result[OperationProjection]:
         query = GetOperationQuery(operation_id=operation_id)
         return await self._module.query(query)
 

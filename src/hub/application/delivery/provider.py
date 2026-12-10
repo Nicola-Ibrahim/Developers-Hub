@@ -5,9 +5,9 @@ from datetime import datetime
 from uuid import UUID
 
 from hub.application.interfaces.delivery import (
-    DeploymentDetails,
-    WorkflowDetails,
-    WorkflowRunDetails,
+    DeploymentProjection,
+    WorkflowProjection,
+    WorkflowRunProjection,
     WorkflowRunStatus,
 )
 from hub.application.interfaces.integrations import (
@@ -34,8 +34,8 @@ def require_repository_provider_access(value: object) -> RepositoryProviderAcces
     return value
 
 
-def workflow(value: dict[str, object]) -> WorkflowDetails:
-    return WorkflowDetails(
+def workflow(value: dict[str, object]) -> WorkflowProjection:
+    return WorkflowProjection(
         id=str(value.get("id", "")),
         name=_string(value.get("name")),
         path=_string(value.get("path")),
@@ -44,14 +44,14 @@ def workflow(value: dict[str, object]) -> WorkflowDetails:
     )
 
 
-def workflow_run(value: dict[str, object]) -> WorkflowRunDetails:
+def workflow_run(value: dict[str, object]) -> WorkflowRunProjection:
     try:
         status = WorkflowRunStatus(_string(value.get("status")))
     except ValueError as error:
         raise HubApplicationError(
             "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
         ) from error
-    return WorkflowRunDetails(
+    return WorkflowRunProjection(
         id=_identifier(value.get("id")),
         workflow_id=_identifier(value.get("workflow_id")),
         workflow_name=_string(value.get("name")),
@@ -66,12 +66,12 @@ def workflow_run(value: dict[str, object]) -> WorkflowRunDetails:
     )
 
 
-def deployment(value: dict[str, object]) -> DeploymentDetails:
+def deployment(value: dict[str, object]) -> DeploymentProjection:
     status = value.get("latest_status")
     latest = status if isinstance(status, dict) else {}
     created = _datetime(value.get("created_at"))
     updated = _datetime(latest.get("created_at")) if latest.get("created_at") else created
-    return DeploymentDetails(
+    return DeploymentProjection(
         id=_identifier(value.get("id")),
         environment=_required_string(value.get("environment")),
         state=_required_string(latest.get("state")) if latest.get("state") else "queued",

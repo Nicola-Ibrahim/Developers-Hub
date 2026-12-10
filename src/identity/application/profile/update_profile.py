@@ -8,7 +8,11 @@ from identity.domain.errors import SessionAuthenticationRejected
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class UpdateProfileCommand(BaseModel, Command[UserProfile]):
+class UpdateProfileResult(UserProfile):
+    pass
+
+
+class UpdateProfileCommand(BaseModel, Command[UpdateProfileResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.profile.update"
     )
@@ -24,14 +28,16 @@ class UpdateProfileHandler:
         self.users = users
         self.principal = principal
 
-    async def execute(self, command: UpdateProfileCommand) -> UserProfile:
+    async def execute(self, command: UpdateProfileCommand) -> UpdateProfileResult:
         user = await self.users.get_for_update(self.principal.user_id)
         if user is None:
             raise SessionAuthenticationRejected()
         updated_user = user.change_display_name(command.display_name)
         await self.users.save(updated_user)
-        return UserProfile(
-            updated_user.id,
-            updated_user.username.value,
-            updated_user.display_name.value if updated_user.display_name is not None else None,
+        return UpdateProfileResult(
+            user_id=updated_user.id,
+            username=updated_user.username.value,
+            display_name=(
+                updated_user.display_name.value if updated_user.display_name is not None else None
+            ),
         )

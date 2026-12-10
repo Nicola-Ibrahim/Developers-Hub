@@ -10,14 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.resources import (
     AcceptedResourceRequest,
+    OperationProjection,
     ResourceConnectionSecret,
+    ResourceProjection,
     ResourceRepository,
 )
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.read_models import (
-    OperationDetails,
-    ResourceDetails,
-)
 from hub.application.shared.errors import (
     HubApplicationError,
     ledger_unavailable,
@@ -52,8 +50,8 @@ from hub.infra.persistence.resource_mapping import (
 )
 
 
-def _snapshot(resource: ResourceRow) -> ResourceDetails:
-    return ResourceDetails(
+def _snapshot(resource: ResourceRow) -> ResourceProjection:
+    return ResourceProjection(
         id=resource.id,
         project_id=resource.project_id,
         environment_id=resource.environment_id,
@@ -146,7 +144,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
         return now.astimezone(UTC)
 
-    async def save_renewal(self, updated: DomainResource) -> ResourceDetails:
+    async def save_renewal(self, updated: DomainResource) -> ResourceProjection:
         resource = self._locked_resources.get(updated.id)
         if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
@@ -230,7 +228,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         limit: int,
         *,
         status: ResourceStatus | None = None,
-    ) -> tuple[ResourceDetails, ...]:
+    ) -> tuple[ResourceProjection, ...]:
         try:
             statement = select(ResourceRow).where(ResourceRow.project_id == project_id)
             if after is not None:
@@ -242,7 +240,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_resource(self, resource_id: UUID) -> ResourceDetails | None:
+    async def find_resource(self, resource_id: UUID) -> ResourceProjection | None:
         try:
             row = await self._session.scalar(
                 select(ResourceRow).where(ResourceRow.id == resource_id)
@@ -251,7 +249,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_operation(self, operation_id: UUID) -> OperationDetails | None:
+    async def find_operation(self, operation_id: UUID) -> OperationProjection | None:
         try:
             row = await self._session.execute(
                 select(Operation, ResourceRow)
@@ -262,35 +260,35 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             if found is None:
                 return None
             operation, _resource = found
-            return OperationDetails(
-                operation.id,
-                operation.resource_id,
-                operation.action,
-                operation.status,
-                operation.attempts,
-                operation.next_attempt_at,
-                operation.error_code,
+            return OperationProjection(
+                id=operation.id,
+                resource_id=operation.resource_id,
+                action=operation.action,
+                status=operation.status,
+                attempts=operation.attempts,
+                next_attempt_at=operation.next_attempt_at,
+                error_code=operation.error_code,
             )
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
     @staticmethod
-    def _resource_details(row: ResourceRow) -> ResourceDetails:
-        return ResourceDetails(
-            row.id,
-            row.project_id,
-            row.environment_id,
-            row.owner_id,
-            row.display_name,
-            row.template_id,
-            row.target_id,
-            row.size_id,
-            row.desired_state,
-            row.status,
-            row.revision,
-            row.created_at,
-            row.expires_at,
-            row.failure_code,
+    def _resource_details(row: ResourceRow) -> ResourceProjection:
+        return ResourceProjection(
+            id=row.id,
+            project_id=row.project_id,
+            environment_id=row.environment_id,
+            owner_id=row.owner_id,
+            display_name=row.display_name,
+            template_id=row.template_id,
+            target_id=row.target_id,
+            size_id=row.size_id,
+            desired_state=row.desired_state,
+            status=row.status,
+            revision=row.revision,
+            created_at=row.created_at,
+            expires_at=row.expires_at,
+            failure_code=row.failure_code,
         )
 
     async def accept_database_request(

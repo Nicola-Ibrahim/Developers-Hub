@@ -11,7 +11,13 @@ from identity.domain.errors import IdentityValidationError
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class DeactivateUserCommand(BaseModel, Command[None]):
+class DeactivateUserResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    completed: bool = True
+
+
+class DeactivateUserCommand(BaseModel, Command[DeactivateUserResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.users.deactivate", mode="internal"
     )
@@ -33,7 +39,7 @@ class DeactivateUserHandler:
         self.sessions = sessions
         self.project_access = project_access
 
-    async def execute(self, command: DeactivateUserCommand) -> None:
+    async def execute(self, command: DeactivateUserCommand) -> DeactivateUserResult:
         if not await self.project_access.allow_user_deactivation(command.user_id):
             raise IdentityValidationError(
                 "A project must retain an active administrator; retry if membership changed"
@@ -43,10 +49,11 @@ class DeactivateUserHandler:
             raise IdentityValidationError("User does not exist")
         deactivated = user.deactivate()
         if deactivated == user:
-            return None
+            return DeactivateUserResult()
 
         now = datetime.now(UTC)
         await self.users.save(deactivated)
         await self.project_access.demote_user_admin_memberships(user.id)
         await self.sessions.revoke_all(user.id, now)
         await self.users.invalidate_password_setups(user.id, now)
+        return DeactivateUserResult()

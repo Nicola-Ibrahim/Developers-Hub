@@ -331,7 +331,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
     class FakeIdentityQuery:
         async def query(self, query):
             assert isinstance(query, GetProfileQuery)
-            return Result.ok(UserProfile(user_id, "alice", None))
+            return Result.ok(UserProfile(user_id=user_id, username="alice", display_name=None))
 
         async def authenticate(self, session_token, **kwargs):
             return Result.ok(AuthenticatedPrincipal(user_id, uuid4()))

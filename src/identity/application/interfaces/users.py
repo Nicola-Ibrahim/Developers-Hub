@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from identity.domain.authentication.login_throttle import LoginThrottle
 from identity.domain.authentication.password_setup import PasswordSetup
 from identity.domain.user.user import User
@@ -23,8 +25,8 @@ class LoginAttemptState:
     throttle: LoginThrottle
 
 
-@dataclass(frozen=True, slots=True)
-class UserProfile:
+class UserProfile(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     user_id: UUID
     username: str
     display_name: str | None

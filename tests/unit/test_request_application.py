@@ -8,6 +8,14 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from hub.application.interfaces.project_directory import ProjectReferences
+from hub.application.interfaces.projects import (
+    EnvironmentProjection,
+    ProjectProjection,
+)
+from hub.application.interfaces.resources import (
+    OperationProjection,
+    ResourceProjection,
+)
 from hub.application.projects.create_project import (
     CreateProjectCommand,
     CreateProjectHandler,
@@ -15,10 +23,6 @@ from hub.application.projects.create_project import (
 from hub.application.projects.get_project import (
     GetProjectQuery,
     ReadProjectHandler,
-)
-from hub.application.projects.result import (
-    EnvironmentDetails,
-    ProjectDetails,
 )
 from hub.application.projects.update_project import UpdateProjectCommand, UpdateProjectHandler
 from hub.application.resources.catalog import (
@@ -40,10 +44,6 @@ from hub.application.resources.idempotency import IdempotencyKey
 from hub.application.resources.list_resources import (
     ListResourcesQuery,
     ReadResourcesHandler,
-)
-from hub.application.resources.read_models import (
-    OperationDetails,
-    ResourceDetails,
 )
 from hub.application.resources.request_database import (  # noqa: E501  # noqa: E501
     AcceptedDatabaseRequest,
@@ -79,11 +79,11 @@ class FakePlatformLedgerRepository:
         self.calls: list[tuple] = []
         self.replay: AcceptedDatabaseRequest | None = None
         self.replay_error: Exception | None = None
-        self.accepted = AcceptedDatabaseRequest(RESOURCE_ID, OPERATION_ID)
-        self.project: ProjectDetails | None = None
+        self.accepted = AcceptedDatabaseRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
+        self.project: ProjectProjection | None = None
         self.domain_project: Project | None = None
-        self.resource: ResourceDetails | None = None
-        self.operation: OperationDetails | None = None
+        self.resource: ResourceProjection | None = None
+        self.operation: OperationProjection | None = None
 
     async def get(self, project_id):
         self.calls.append(("get", project_id))
@@ -110,16 +110,18 @@ class FakePlatformLedgerRepository:
             return self.project
         if self.domain_project is None:
             return None
-        return ProjectDetails(
-            self.domain_project.id,
-            self.domain_project.name.value,
-            self.domain_project.owning_team_id,
-            self.domain_project.owning_team_name.value
-            if self.domain_project.owning_team_name
-            else None,
-            self.domain_project.configured,
-            tuple(
-                EnvironmentDetails(item.id, item.name.value)
+        return ProjectProjection(
+            project_id=self.domain_project.id,
+            name=self.domain_project.name.value,
+            owning_team_id=self.domain_project.owning_team_id,
+            owning_team_name=(
+                self.domain_project.owning_team_name.value
+                if self.domain_project.owning_team_name
+                else None
+            ),
+            configured=self.domain_project.configured,
+            environments=tuple(
+                EnvironmentProjection(id=item.id, name=item.name.value)
                 for item in self.domain_project.environments
             ),
         )
@@ -239,7 +241,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updated.name, "new-name")
         self.assertEqual(
             updated.environments,
-            (EnvironmentDetails(UUID(int=81), "dev"), EnvironmentDetails(UUID(int=82), "prod")),
+            (
+                EnvironmentProjection(id=UUID(int=81), name="dev"),
+                EnvironmentProjection(id=UUID(int=82), name="prod"),
+            ),
         )
         self.assertTrue(updated.configured)
 
@@ -356,7 +361,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("accept_database_request", [call[0] for call in repository.calls])
 
     async def test_replay_returns_original_ids_before_disabled_catalog_check(self) -> None:
-        original = AcceptedDatabaseRequest(UUID(int=101), UUID(int=102))
+        original = AcceptedDatabaseRequest(resource_id=UUID(int=101), operation_id=UUID(int=102))
         repository = FakePlatformLedgerRepository()
         repository.replay = original
         service = RequestDatabaseHandler(
@@ -459,7 +464,7 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        self.assertEqual(result, ())
+        self.assertEqual(result.items, ())
         self.assertEqual(repository.calls, [("list_resources", PROJECT_ID, RESOURCE_ID, 101, None)])
 
 

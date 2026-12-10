@@ -76,6 +76,6 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
     assert (
         asyncio.run(
             RevokeAllSessionsHandler(repository, principal).execute(RevokeAllSessionsCommand())
-        )
+        ).revoked
         == 3
     )

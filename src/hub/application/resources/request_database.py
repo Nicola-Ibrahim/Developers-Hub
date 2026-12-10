@@ -1,7 +1,7 @@
 """Accept an idempotent temporary database request."""
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -11,7 +11,6 @@ from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
 )
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.shared.dto import AcceptedDatabaseRequest
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError, ResourceScopeMismatch
 from hub.domain.resources.capacity import ResourceAdmission
@@ -22,6 +21,14 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 __all__ = ["AcceptedDatabaseRequest"]
+
+
+class AcceptedDatabaseRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    resource_id: UUID
+    operation_id: UUID
+    status: Literal["pending", "running", "succeeded", "failed", "cancelled"] = "pending"
 
 
 @dataclass(frozen=True)
@@ -75,7 +82,11 @@ class RequestDatabaseHandler:
             request_hash=request_hash,
         )
         if replay is not None:
-            return AcceptedDatabaseRequest(replay.resource_id, replay.operation_id, replay.status)
+            return AcceptedDatabaseRequest(
+                resource_id=replay.resource_id,
+                operation_id=replay.operation_id,
+                status=replay.status,
+            )
         option = self.catalog.require_option(
             template_id=request.template_id,
             version=request.version,
@@ -119,7 +130,9 @@ class RequestDatabaseHandler:
         )
         if not isinstance(admission, ResourceAdmission):
             return AcceptedDatabaseRequest(
-                admission.resource_id, admission.operation_id, admission.status
+                resource_id=admission.resource_id,
+                operation_id=admission.operation_id,
+                status=admission.status,
             )
         try:
             admission.require_admissible(resource)
@@ -147,4 +160,8 @@ class RequestDatabaseHandler:
             key=idempotency_key,
             request_hash=request_hash,
         )
-        return AcceptedDatabaseRequest(accepted.resource_id, accepted.operation_id, accepted.status)
+        return AcceptedDatabaseRequest(
+            resource_id=accepted.resource_id,
+            operation_id=accepted.operation_id,
+            status=accepted.status,
+        )

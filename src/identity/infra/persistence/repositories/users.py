@@ -36,7 +36,7 @@ class SQLAlchemyUserRepository(UserRepository):
         row = await self._session.get(UserRow, user_id)
         if row is None:
             return None
-        return UserProfile(row.id, row.username, row.display_name)
+        return UserProfile(user_id=row.id, username=row.username, display_name=row.display_name)
 
     async def get_credentials_by_username(self, username: Username) -> UserCredentials | None:
         row = await self._session.scalar(select(UserRow).where(UserRow.username == username.value))

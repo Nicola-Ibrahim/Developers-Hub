@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 from collections.abc import AsyncIterator
-from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -43,7 +42,7 @@ async def operation(
     query = GetOperationQuery(operation_id=operation_id)
     result = await module.query(query)
     return result.on_match(
-        lambda value: OperationView.model_validate(asdict(value)), raise_application_error
+        lambda value: OperationView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -101,7 +100,7 @@ async def operation_events(
 
                 result = await progress_reader.read(operation_id)
                 details = result.on_match(lambda value: value, raise_application_error)
-                snapshot = OperationView.model_validate(asdict(details))
+                snapshot = OperationView.model_validate(details.model_dump())
                 payload = snapshot.model_dump(mode="json")
                 revision = _snapshot_revision(payload)
 

@@ -1,9 +1,8 @@
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from identity.application.interfaces.security import TokenGenerator, TokenHasher
 from identity.application.interfaces.users import UserRepository
@@ -12,10 +11,11 @@ from identity.domain.errors import IdentityValidationError
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class PasswordSetupStarted:
+class PasswordSetupStarted(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
     user_id: UUID
-    secret: str = field(repr=False)
+    secret: str = Field(repr=False)
 
 
 class StartPasswordSetupCommand(BaseModel, Command[PasswordSetupStarted]):
@@ -55,4 +55,4 @@ class StartPasswordSetupHandler:
             setup=setup,
             digest=self.hasher.digest(secret),
         )
-        return PasswordSetupStarted(command.user_id, secret)
+        return PasswordSetupStarted(user_id=command.user_id, secret=secret)

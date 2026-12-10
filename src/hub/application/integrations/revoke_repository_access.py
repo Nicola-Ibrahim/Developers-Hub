@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import ClassVar
 from uuid import UUID
 
@@ -8,8 +7,9 @@ from hub.application.interfaces.integrations import IntegrationRepository
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class RepositoryAccessRevoked:
+class RepositoryAccessRevoked(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     project_id: UUID
     repository_id: UUID
     user_id: UUID

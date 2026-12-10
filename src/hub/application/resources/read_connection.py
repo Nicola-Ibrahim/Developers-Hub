@@ -1,9 +1,8 @@
-from dataclasses import dataclass, field
 from typing import ClassVar
 from urllib.parse import quote
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.resources import (
     ResourceCredentialCipher,
@@ -14,9 +13,10 @@ from hub.domain.errors import DomainError
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-@dataclass(frozen=True)
-class DatabaseConnection:
-    connection_string: str = field(repr=False)
+class DatabaseConnection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+    connection_string: str = Field(repr=False)
     host: str
     port: int
     database: str

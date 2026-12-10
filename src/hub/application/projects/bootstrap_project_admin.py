@@ -11,7 +11,15 @@ from hub.domain.projects.membership import ProjectMembership, ProjectMembershipP
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class BootstrapProjectAdminCommand(BaseModel, Command[ProjectMembership]):
+class ProjectAdminBootstrapped(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    user_id: UUID
+    role: str
+
+
+class BootstrapProjectAdminCommand(BaseModel, Command[ProjectAdminBootstrapped]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="projects.admin.bootstrap", resource="project", mode="internal"
     )
@@ -28,7 +36,7 @@ class BootstrapProjectAdminHandler:
     def __init__(self, repository: ProjectMembershipRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: BootstrapProjectAdminCommand) -> ProjectMembership:
+    async def execute(self, command: BootstrapProjectAdminCommand) -> ProjectAdminBootstrapped:
         active, _current_role, admin_count = await self.repository.membership_state(
             user_id=command.user_id, project_id=command.project_id
         )
@@ -44,4 +52,8 @@ class BootstrapProjectAdminHandler:
             user_id=command.user_id,
             project_id=command.project_id,
         )
-        return membership
+        return ProjectAdminBootstrapped(
+            project_id=membership.project_id,
+            user_id=membership.user_id,
+            role=membership.role.value,
+        )

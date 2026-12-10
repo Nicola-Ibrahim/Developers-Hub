@@ -6,7 +6,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.shared.dto import CatalogResult
 from hub.application.shared.errors import HubApplicationError
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
@@ -29,6 +28,14 @@ class PostgresOption:
     max_lifetime_seconds: int = 86400
     requestable: bool = False
     unavailable_reason: str | None = "provider_not_implemented"
+
+
+class CatalogResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    templates: tuple[PostgresOption, ...] = ()
+    message: str = "No verified provisioning provider is enabled; requests are disabled"
 
 
 class ApprovedPostgresCatalog:

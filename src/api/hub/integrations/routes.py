@@ -1,6 +1,5 @@
 """Project-scoped GitHub connector, repository, and access routes."""
 
-from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -62,7 +61,7 @@ async def connect_github(
     )
     result = await module.execute(command)
     return result.on_match(
-        lambda value: ConnectorView.model_validate(asdict(value)), raise_application_error
+        lambda value: ConnectorView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -74,7 +73,7 @@ async def list_connectors(
     query = ListProviderIntegrationsQuery(project_id=project_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [ConnectorView.model_validate(asdict(value)) for value in values],
+        lambda result: [ConnectorView.model_validate(value.model_dump()) for value in result.items],
         raise_application_error,
     )
 
@@ -111,7 +110,9 @@ async def available_repositories(
     query = ListAvailableRepositoriesQuery(project_id=project_id, connector_id=connector_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [AvailableRepositoryView.model_validate(asdict(value)) for value in values],
+        lambda result: [
+            AvailableRepositoryView.model_validate(value.model_dump()) for value in result.items
+        ],
         raise_application_error,
     )
 
@@ -136,7 +137,7 @@ async def connect_repository(
     )
     result = await module.execute(command)
     return result.on_match(
-        lambda value: RepositoryView.model_validate(asdict(value)), raise_application_error
+        lambda value: RepositoryView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -148,7 +149,9 @@ async def list_repositories(
     query = ListRepositoriesQuery(project_id=project_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [RepositoryView.model_validate(asdict(value)) for value in values],
+        lambda result: [
+            RepositoryView.model_validate(value.model_dump()) for value in result.items
+        ],
         raise_application_error,
     )
 
@@ -164,7 +167,7 @@ async def get_repository(
     query = GetRepositoryQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
     return result.on_match(
-        lambda value: RepositoryView.model_validate(asdict(value)), raise_application_error
+        lambda value: RepositoryView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -248,6 +251,8 @@ async def list_repository_members(
     query = ListRepositoryMembersQuery(project_id=project_id, repository_id=repository_id)
     result = await module.query(query)
     return result.on_match(
-        lambda values: [RepositoryMemberView.model_validate(asdict(value)) for value in values],
+        lambda result: [
+            RepositoryMemberView.model_validate(value.model_dump()) for value in result.items
+        ],
         raise_application_error,
     )

@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
@@ -13,8 +12,9 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectMembershipChanged:
+class ProjectMembershipChanged(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     project_id: UUID
     user_id: UUID
     role: ProjectRole | None
@@ -71,4 +71,8 @@ class ManageProjectMembershipHandler:
             user_id=command.user_id,
             project_id=command.project_id,
         )
-        return ProjectMembershipChanged(command.project_id, command.user_id, role)
+        return ProjectMembershipChanged(
+            project_id=command.project_id,
+            user_id=command.user_id,
+            role=role,
+        )

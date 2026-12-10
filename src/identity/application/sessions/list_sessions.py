@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import ClassVar
 from uuid import UUID
@@ -10,8 +9,9 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-@dataclass(frozen=True)
-class SessionDetails:
+class SessionDetails(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     session_id: UUID
     created_at: datetime
     last_seen_at: datetime
@@ -20,7 +20,13 @@ class SessionDetails:
     current: bool
 
 
-class ListSessionsQuery(BaseModel, Query[tuple[SessionDetails, ...]]):
+class ListSessionsResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    items: tuple[SessionDetails, ...]
+
+
+class ListSessionsQuery(BaseModel, Query[ListSessionsResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.sessions.list"
     )
@@ -38,7 +44,7 @@ class ListSessionsHandler:
         self.repository = repository
         self.principal = principal
 
-    async def execute(self, query: ListSessionsQuery) -> tuple[SessionDetails, ...]:
+    async def execute(self, query: ListSessionsQuery) -> ListSessionsResult:
         sessions = await self.repository.list_sessions(
             self.principal.user_id,
             self.principal.session_id,
@@ -47,14 +53,16 @@ class ListSessionsHandler:
             before=query.before,
             current=query.current,
         )
-        return tuple(
-            SessionDetails(
-                session.id,
-                session.created_at,
-                session.last_seen_at,
-                session.expiry.idle_at,
-                session.expiry.absolute_at,
-                session.id == self.principal.session_id,
+        return ListSessionsResult(
+            items=tuple(
+                SessionDetails(
+                    session_id=session.id,
+                    created_at=session.created_at,
+                    last_seen_at=session.last_seen_at,
+                    idle_expires_at=session.expiry.idle_at,
+                    absolute_expires_at=session.expiry.absolute_at,
+                    current=session.id == self.principal.session_id,
+                )
+                for session in sessions
             )
-            for session in sessions
         )

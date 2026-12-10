@@ -6,7 +6,10 @@ import pytest
 from cryptography.fernet import Fernet
 
 from hub.application.delivery.provider import connector_for, deployment, workflow, workflow_run
-from hub.application.interfaces.integrations import ProviderIntegrationCredential, RepositoryDetails
+from hub.application.interfaces.integrations import (
+    ProviderIntegrationCredential,
+    RepositoryProjection,
+)
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
@@ -28,15 +31,15 @@ def test_delivery_resolves_repository_inside_authorized_project_scope():
     project_id, user_id, repository_id = uuid4(), uuid4(), uuid4()
     connector = ProviderIntegration(uuid4(), project_id, Provider.GITHUB, "octo", user_id)
     credential = ProviderIntegrationCredential(connector, "token")
-    repository = RepositoryDetails(
-        repository_id,
-        project_id,
-        connector.id,
-        "github",
-        "99",
-        "octo/repo",
-        "https://github.com/octo/repo",
-        "main",
+    repository = RepositoryProjection(
+        id=repository_id,
+        project_id=project_id,
+        connector_id=connector.id,
+        provider="github",
+        provider_repository_id="99",
+        slug="octo/repo",
+        web_url="https://github.com/octo/repo",
+        default_branch="main",
     )
 
     class Integrations:

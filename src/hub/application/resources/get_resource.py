@@ -3,13 +3,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.resources import ResourceRepository
-from hub.application.resources.read_models import ResourceDetails
+from hub.application.interfaces.resources import ResourceProjection, ResourceRepository
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetResourceQuery(BaseModel, Query[ResourceDetails]):
+class GetResourceResult(ResourceProjection):
+    pass
+
+
+class GetResourceQuery(BaseModel, Query[GetResourceResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="resources.get", resource="resource"
     )
@@ -24,8 +27,8 @@ class ReadResourceHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, query: GetResourceQuery) -> ResourceDetails:
+    async def execute(self, query: GetResourceQuery) -> GetResourceResult:
         resource = await self.repository.find_resource(query.resource_id)
         if resource is None:
             raise resource_not_found()
-        return resource
+        return GetResourceResult.model_validate(resource.model_dump())

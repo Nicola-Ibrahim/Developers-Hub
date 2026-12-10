@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import ClassVar
 from uuid import UUID, uuid4
@@ -14,8 +13,9 @@ from identity.domain.user.username import Username
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class UserCreated:
+class UserCreated(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     user_id: UUID
     username: str
 
@@ -45,4 +45,4 @@ class CreateUserHandler:
         encoded = await asyncio.to_thread(self.passwords.hash, password.value)
 
         user_id = await self.users.add(user, encoded)
-        return UserCreated(user_id, user.username.value)
+        return UserCreated(user_id=user_id, username=user.username.value)

@@ -8,7 +8,13 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class RevokeAllSessionsCommand(BaseModel, Command[int]):
+class RevokeAllSessionsResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    revoked: int
+
+
+class RevokeAllSessionsCommand(BaseModel, Command[RevokeAllSessionsResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.sessions.revoke_all"
     )
@@ -22,6 +28,7 @@ class RevokeAllSessionsHandler:
         self.sessions = sessions
         self.principal = principal
 
-    async def execute(self, command: RevokeAllSessionsCommand) -> int:
+    async def execute(self, command: RevokeAllSessionsCommand) -> RevokeAllSessionsResult:
         now = datetime.now(UTC)
-        return await self.sessions.revoke_all(self.principal.user_id, now)
+        revoked = await self.sessions.revoke_all(self.principal.user_id, now)
+        return RevokeAllSessionsResult(revoked=revoked)

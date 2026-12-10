@@ -5,16 +5,20 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.resources import (
+    ResourceProjection,
     ResourceRepository,
 )
-from hub.application.resources.read_models import ResourceDetails
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.resources.resource import ResourceRevision, ResourceRevisionConflict
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class RenewDatabaseLeaseCommand(BaseModel, Command[ResourceDetails]):
+class RenewDatabaseLeaseResult(ResourceProjection):
+    pass
+
+
+class RenewDatabaseLeaseCommand(BaseModel, Command[RenewDatabaseLeaseResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="resources.lease.renew", resource="resource"
     )
@@ -31,7 +35,7 @@ class RenewDatabaseLeaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: RenewDatabaseLeaseCommand) -> ResourceDetails:
+    async def execute(self, command: RenewDatabaseLeaseCommand) -> RenewDatabaseLeaseResult:
         resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         try:
@@ -46,4 +50,5 @@ class RenewDatabaseLeaseHandler:
             ) from error
         except DomainError as error:
             raise HubApplicationError("invalid_lease", error.message, kind="conflict") from error
-        return await self.repository.save_renewal(renewed)
+        result = await self.repository.save_renewal(renewed)
+        return RenewDatabaseLeaseResult.model_validate(result.model_dump())

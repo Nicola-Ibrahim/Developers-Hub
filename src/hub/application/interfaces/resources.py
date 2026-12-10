@@ -5,16 +5,49 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from hub.application.resources.idempotency import IdempotencyKey
-from hub.application.resources.read_models import (
-    OperationDetails,
-    ResourceDetails,
-)
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
 from hub.domain.resources.operation import OperationStatus, ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceStatus
 
 """Resource lifecycle ports and private worker values."""
+
+
+class ResourceProjection(BaseModel):
+    """Resource columns returned by persistence read queries."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    project_id: UUID
+    environment_id: UUID | None
+    owner_id: UUID
+    display_name: str
+    template_id: str
+    target_id: str
+    size_id: str
+    desired_state: str
+    status: str
+    revision: int
+    created_at: datetime
+    expires_at: datetime
+    failure_code: str | None
+
+
+class OperationProjection(BaseModel):
+    """Operation columns returned by persistence read queries."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    resource_id: UUID
+    action: str
+    status: str
+    attempts: int
+    next_attempt_at: datetime
+    error_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +193,7 @@ class ResourceRepository(ABC):
     async def current_time(self) -> datetime: ...
 
     @abstractmethod
-    async def save_renewal(self, resource: Resource) -> ResourceDetails: ...
+    async def save_renewal(self, resource: Resource) -> ResourceProjection: ...
 
     @abstractmethod
     async def load_deletion_operation(
@@ -183,10 +216,10 @@ class ResourceRepository(ABC):
         limit: int,
         *,
         status: ResourceStatus | None = None,
-    ) -> tuple[ResourceDetails, ...]: ...
+    ) -> tuple[ResourceProjection, ...]: ...
 
     @abstractmethod
-    async def find_resource(self, resource_id: UUID) -> ResourceDetails | None: ...
+    async def find_resource(self, resource_id: UUID) -> ResourceProjection | None: ...
 
     @abstractmethod
-    async def find_operation(self, operation_id: UUID) -> OperationDetails | None: ...
+    async def find_operation(self, operation_id: UUID) -> OperationProjection | None: ...

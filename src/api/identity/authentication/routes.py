@@ -115,7 +115,9 @@ async def logout_all(
     command = RevokeAllSessionsCommand()
     result = await module.execute(command)
 
-    view = result.on_match(lambda count: LogoutAllResponse(revoked=count), raise_application_error)
+    view = result.on_match(
+        lambda value: LogoutAllResponse(revoked=value.revoked), raise_application_error
+    )
     response.delete_cookie(
         SESSION_COOKIE,
         path="/api/v1",

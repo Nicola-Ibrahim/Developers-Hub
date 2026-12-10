@@ -9,7 +9,15 @@ from hub.domain.integrations.access import RepositoryAccess, RepositoryRole
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class GrantRepositoryAccessCommand(BaseModel, Command[RepositoryAccess]):
+class GrantRepositoryAccessResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    repository_id: UUID
+    user_id: UUID
+    role: str
+
+
+class GrantRepositoryAccessCommand(BaseModel, Command[GrantRepositoryAccessResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="integrations.repository_access.grant", resource="repository"
@@ -26,7 +34,7 @@ class GrantRepositoryAccessHandler:
     def __init__(self, repository: IntegrationRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: GrantRepositoryAccessCommand) -> RepositoryAccess:
+    async def execute(self, command: GrantRepositoryAccessCommand) -> GrantRepositoryAccessResult:
         role = RepositoryRole.parse(command.role)
         access = RepositoryAccess(command.repository_id, command.user_id, role)
         if not await self.repository.project_member_exists(
@@ -42,4 +50,8 @@ class GrantRepositoryAccessHandler:
             project_id=command.project_id,
             access=access,
         )
-        return access
+        return GrantRepositoryAccessResult(
+            repository_id=access.repository_id,
+            user_id=access.user_id,
+            role=access.role.value,
+        )

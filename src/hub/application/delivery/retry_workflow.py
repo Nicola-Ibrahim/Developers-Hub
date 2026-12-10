@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import ClassVar
 from uuid import UUID
 
@@ -13,8 +12,9 @@ from hub.application.interfaces.provider_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class WorkflowRunRetried:
+class WorkflowRunRetried(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     repository_id: UUID
     run_id: str
 
@@ -47,6 +47,6 @@ class RetryWorkflowHandler:
 
         async def invoke() -> WorkflowRunRetried:
             await github.retry_workflow(access.credential.access_token, access.slug, command.run_id)
-            return WorkflowRunRetried(command.repository_id, command.run_id)
+            return WorkflowRunRetried(repository_id=command.repository_id, run_id=command.run_id)
 
         return ExternalCall(invoke)

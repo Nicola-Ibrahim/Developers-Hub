@@ -89,7 +89,7 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
         )
     )
 
-    assert result == ()
+    assert result.items == ()
     assert repository.project_id == project_id
 
 

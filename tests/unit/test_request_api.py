@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -18,31 +17,36 @@ from api.settings.config import BrowserCookiePolicy
 from hub.application.interfaces.operation_progress import (
     OperationProgressReader,
 )
-from hub.application.interfaces.resources import AcceptedResourceRequest
+from hub.application.interfaces.projects import (
+    EnvironmentProjection,
+    ProjectProjection,
+)
+from hub.application.interfaces.resources import (
+    OperationProjection,
+    ResourceProjection,
+)
 from hub.application.projects.get_project import (
     GetProjectQuery,
+    GetProjectResult,
 )
 from hub.application.projects.list_projects import (
     ListProjectsQuery,
-)
-from hub.application.projects.result import (
-    EnvironmentDetails,
-    ProjectDetails,
+    ListProjectsResult,
 )
 from hub.application.resources.get_operation import (
     GetOperationQuery,
+    GetOperationResult,
 )
 from hub.application.resources.get_resource import (
     GetResourceQuery,
+    GetResourceResult,
 )
 from hub.application.resources.list_resources import (
     ListResourcesQuery,
-)
-from hub.application.resources.read_models import (
-    OperationDetails,
-    ResourceDetails,
+    ListResourcesResult,
 )
 from hub.application.resources.request_database import (  # noqa: E501
+    AcceptedDatabaseRequest,
     RequestDatabaseCommand,
 )
 from hub.application.shared.errors import HubApplicationError
@@ -96,53 +100,55 @@ class FakePlatformQueries:
         if error is not None:
             raise error
 
-    async def request_database(self, actor_id, project_id, command, key) -> AcceptedResourceRequest:
+    async def request_database(self, actor_id, project_id, command, key) -> AcceptedDatabaseRequest:
         self._authorize(actor_id)
         self._raise_error("request")
         self.calls.append(("request_database", actor_id, project_id, command, key))
-        return AcceptedResourceRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
+        return AcceptedDatabaseRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
 
     async def projects(self, actor_id):
         self._authorize(actor_id)
         self.calls.append(("projects", actor_id))
-        return tuple(
-            self._project_details(project_id) for project_id in (PROJECT_ID, ENVIRONMENT_ID)
+        return ListProjectsResult(
+            items=tuple(
+                self._project_details(project_id) for project_id in (PROJECT_ID, ENVIRONMENT_ID)
+            )
         )
 
-    async def project(self, actor_id, project_id) -> ProjectDetails:
+    async def project(self, actor_id, project_id) -> ProjectProjection:
         self._authorize(actor_id)
         self._raise_error("project")
         self.calls.append(("project", actor_id, project_id))
-        return self._project_details(project_id)
+        return GetProjectResult.model_validate(self._project_details(project_id).model_dump())
 
     @staticmethod
     def _project_details(project_id):
-        return ProjectDetails(
+        return ProjectProjection(
             project_id=project_id,
             name="demo",
             owning_team_id=uuid4(),
             owning_team_name="platform",
             configured=True,
-            environments=(EnvironmentDetails(ENVIRONMENT_ID, "dev"),),
+            environments=(EnvironmentProjection(id=ENVIRONMENT_ID, name="dev"),),
         )
 
-    async def resources(self, actor_id, project_id, after, limit) -> tuple[ResourceDetails, ...]:
+    async def resources(self, actor_id, project_id, after, limit) -> tuple[ResourceProjection, ...]:
         self._authorize(actor_id)
         self._raise_error("resources")
         self.calls.append(("resources", actor_id, project_id, after, limit))
-        return (self._resource(),)
+        return ListResourcesResult(items=(self._resource(),))
 
-    async def resource(self, actor_id, resource_id) -> ResourceDetails:
+    async def resource(self, actor_id, resource_id) -> ResourceProjection:
         self._authorize(actor_id)
         self._raise_error("resource")
         self.calls.append(("resource", actor_id, resource_id))
-        return self._resource()
+        return GetResourceResult.model_validate(self._resource().model_dump())
 
-    async def operation(self, actor_id, operation_id) -> OperationDetails:
+    async def operation(self, actor_id, operation_id) -> OperationProjection:
         self._authorize(actor_id)
         self._raise_error("operation")
         self.calls.append(("operation", actor_id, operation_id))
-        return OperationDetails(
+        return OperationProjection(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
             action="provision",
@@ -153,8 +159,8 @@ class FakePlatformQueries:
         )
 
     @staticmethod
-    def _resource() -> ResourceDetails:
-        return ResourceDetails(
+    def _resource() -> ResourceProjection:
+        return ResourceProjection(
             id=RESOURCE_ID,
             project_id=PROJECT_ID,
             owner_id=OWNER_ID,
@@ -176,9 +182,7 @@ class FakePlatformQueries:
         result = await self.request_database(
             OWNER_ID, command.project_id, command.request, command.idempotency_key
         )
-        from hub.application.interfaces.resources import AcceptedResourceRequest
-
-        return Result.ok(AcceptedResourceRequest(result.resource_id, result.operation_id))
+        return Result.ok(result)
 
     async def query(self, query):
         if isinstance(query, ListProjectsQuery):
@@ -193,7 +197,7 @@ class FakePlatformQueries:
             return Result.ok(await self.resource(OWNER_ID, query.resource_id))
         if isinstance(query, GetOperationQuery):
             result = await self.operation(OWNER_ID, query.operation_id)
-            return result if isinstance(result, Result) else Result.ok(result)
+            return Result.ok(GetOperationResult.model_validate(result.model_dump()))
         raise AssertionError(type(query))
 
 
@@ -405,7 +409,7 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
         transaction_open = True
         queries._authorize(actor_id)
         queries.calls.append(("operation", actor_id, operation_id))
-        result = OperationDetails(
+        result = OperationProjection(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
             action="provision",
@@ -538,11 +542,13 @@ def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
     headers = browser_headers()
     path = f"/api/v1/projects/{PROJECT_ID}/resources"
     first = queries._resource()
-    second = replace(first, id=UUID(int=RESOURCE_ID.int + 1))
+    second = first.model_copy(update={"id": UUID(int=RESOURCE_ID.int + 1)})
 
     async def resources(actor_id, project_id, after, limit):
         rows = (first, second)
-        return tuple(row for row in rows if after is None or row.id > after)
+        return ListResourcesResult(
+            items=tuple(row for row in rows if after is None or row.id > after)
+        )
 
     monkeypatch.setattr(queries, "resources", resources)
     try:

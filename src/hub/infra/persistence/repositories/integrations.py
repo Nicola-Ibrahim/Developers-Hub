@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from hub.application.interfaces.integrations import (
     IntegrationRepository,
     ProviderIntegrationCredential,
-    ProviderIntegrationDetails,
-    RepositoryDetails,
-    RepositoryMember,
+    ProviderIntegrationProjection,
+    RepositoryMemberProjection,
+    RepositoryProjection,
 )
 from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
 from hub.application.shared.errors import HubApplicationError, ledger_unavailable
@@ -35,7 +35,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def connect_provider(
         self, *, integration: ProviderIntegration, access_token: str, now: datetime
-    ) -> ProviderIntegrationDetails:
+    ) -> ProviderIntegrationProjection:
         cipher = self._required_cipher()
         try:
             row = ProviderIntegrationRow(
@@ -77,7 +77,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def list_provider_integrations(
         self, *, project_id: UUID
-    ) -> tuple[ProviderIntegrationDetails, ...]:
+    ) -> tuple[ProviderIntegrationProjection, ...]:
         rows = await self.session.scalars(
             select(ProviderIntegrationRow)
             .where(ProviderIntegrationRow.project_id == project_id)
@@ -116,7 +116,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             cipher.decrypt(row.id, row.access_token_ciphertext, row.credential_key_id),
         )
 
-    async def connect_repository(self, repository: Repository) -> RepositoryDetails:
+    async def connect_repository(self, repository: Repository) -> RepositoryProjection:
         connector = await self.session.scalar(
             select(ProviderIntegrationRow).where(
                 ProviderIntegrationRow.id == repository.integration_id,
@@ -165,7 +165,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def get_repository(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> RepositoryDetails | None:
+    ) -> RepositoryProjection | None:
         row = await self.session.scalar(
             select(RepositoryRow).where(
                 RepositoryRow.id == repository_id,
@@ -180,7 +180,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         project_id: UUID,
         user_id: UUID,
         visibility: Literal["all", "assigned"],
-    ) -> tuple[RepositoryDetails, ...]:
+    ) -> tuple[RepositoryProjection, ...]:
         statement = select(RepositoryRow).where(RepositoryRow.project_id == project_id)
         if visibility == "assigned":
             statement = statement.where(
@@ -270,7 +270,7 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
 
     async def list_repository_members(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryMember, ...]:
+    ) -> tuple[RepositoryMemberProjection, ...]:
         exists = await self.session.scalar(
             select(RepositoryRow.id).where(
                 RepositoryRow.id == repository_id,
@@ -286,11 +286,11 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
             .where(RepositoryAccessRow.repository_id == repository_id)
             .order_by(RepositoryAccessRow.user_id)
         )
-        return tuple(RepositoryMember(row.user_id, row.role) for row in rows)
+        return tuple(RepositoryMemberProjection(user_id=row.user_id, role=row.role) for row in rows)
 
     async def repository_for_project(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryDetails, ProviderIntegrationCredential]:
+    ) -> tuple[RepositoryProjection, ProviderIntegrationCredential]:
         result = await self.session.execute(
             select(RepositoryRow, ProviderIntegrationRow)
             .join(ProviderIntegrationRow, ProviderIntegrationRow.id == RepositoryRow.connector_id)
@@ -310,27 +310,27 @@ class SQLAlchemyIntegrationRepository(IntegrationRepository):
         return self._repository_details(repository), self._integration_credential(connector)
 
     @staticmethod
-    def _integration_details(row: ProviderIntegrationRow) -> ProviderIntegrationDetails:
-        return ProviderIntegrationDetails(
-            row.id,
-            row.project_id,
-            row.provider,
-            row.external_account_id,
-            row.connected_by,
-            row.created_at,
+    def _integration_details(row: ProviderIntegrationRow) -> ProviderIntegrationProjection:
+        return ProviderIntegrationProjection(
+            id=row.id,
+            project_id=row.project_id,
+            provider=row.provider,
+            account=row.external_account_id,
+            connected_by=row.connected_by,
+            connected_at=row.created_at,
         )
 
     @staticmethod
-    def _repository_details(row: RepositoryRow) -> RepositoryDetails:
-        return RepositoryDetails(
-            row.id,
-            row.project_id,
-            row.connector_id,
-            row.provider,
-            row.provider_repository_id,
-            row.slug,
-            row.web_url,
-            row.default_branch,
+    def _repository_details(row: RepositoryRow) -> RepositoryProjection:
+        return RepositoryProjection(
+            id=row.id,
+            project_id=row.project_id,
+            connector_id=row.connector_id,
+            provider=row.provider,
+            provider_repository_id=row.provider_repository_id,
+            slug=row.slug,
+            web_url=row.web_url,
+            default_branch=row.default_branch,
         )
 
     def _required_cipher(self) -> ProviderCredentialCipher:

@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import ClassVar
 from uuid import UUID
 
@@ -13,8 +12,9 @@ from hub.application.interfaces.provider_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class WorkflowTriggered:
+class WorkflowTriggered(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     repository_id: UUID
     workflow_id: str
 
@@ -61,6 +61,8 @@ class TriggerWorkflowHandler:
                 command.branch,
                 command.inputs,
             )
-            return WorkflowTriggered(command.repository_id, command.workflow_id)
+            return WorkflowTriggered(
+                repository_id=command.repository_id, workflow_id=command.workflow_id
+            )
 
         return ExternalCall(invoke)

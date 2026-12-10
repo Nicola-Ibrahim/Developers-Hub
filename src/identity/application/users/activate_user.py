@@ -9,7 +9,13 @@ from identity.domain.errors import IdentityValidationError
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class ActivateUserCommand(BaseModel, Command[None]):
+class ActivateUserResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    completed: bool = True
+
+
+class ActivateUserCommand(BaseModel, Command[ActivateUserResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.users.activate", mode="internal"
     )
@@ -24,12 +30,13 @@ class ActivateUserHandler:
     def __init__(self, users: UserRepository) -> None:
         self.users = users
 
-    async def execute(self, command: ActivateUserCommand) -> None:
+    async def execute(self, command: ActivateUserCommand) -> ActivateUserResult:
         user = await self.users.get_for_update(command.user_id)
         if user is None:
             raise IdentityValidationError("User does not exist")
         activated = user.activate()
         if activated == user:
-            return None
+            return ActivateUserResult()
         await self.users.save(activated)
         await self.users.invalidate_password_setups(user.id, datetime.now(UTC))
+        return ActivateUserResult()

@@ -34,10 +34,15 @@ async def list_project_members(
     response.headers["Cache-Control"] = "no-store"
     query = ListProjectMembersQuery(project_id=project_id)
     result = await module.query(query)
-    members = result.on_match(lambda value: value, raise_application_error)
+    members = result.on_match(lambda value: value.items, raise_application_error)
     return [
-        ProjectMemberView(user_id=user_id, username=username, role=role, is_active=is_active)
-        for user_id, username, role, is_active in members
+        ProjectMemberView(
+            user_id=member.user_id,
+            username=member.username,
+            role=member.role,
+            is_active=member.is_active,
+        )
+        for member in members
     ]
 
 

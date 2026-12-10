@@ -17,7 +17,13 @@ from identity.domain.user.user import User
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class ChangePasswordCommand(BaseModel, Command[None]):
+class ChangePasswordResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    completed: bool = True
+
+
+class ChangePasswordCommand(BaseModel, Command[ChangePasswordResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.password.change"
     )
@@ -49,10 +55,11 @@ class ChangePasswordHandler:
         self.passwords = passwords
         self.principal = principal
 
-    async def execute(self, command: ChangePasswordCommand) -> None:
+    async def execute(self, command: ChangePasswordCommand) -> ChangePasswordResult:
         credentials = await self.load_credentials()
         prepared = await self.prepare_password_change(command, credentials)
         await self.persist_password_change(prepared)
+        return ChangePasswordResult()
 
     async def load_credentials(self) -> UserCredentials | None:
         return await self.users.get_credentials_by_user_id(self.principal.user_id)

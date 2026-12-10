@@ -3,14 +3,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.projects import ProjectRepository
-from hub.application.projects.result import ProjectDetails
+from hub.application.interfaces.projects import ProjectProjection, ProjectRepository
 from hub.application.shared.errors import resource_not_found
 from hub.domain.projects.project import ProjectName
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class UpdateProjectCommand(BaseModel, Command[ProjectDetails]):
+class UpdateProjectResult(ProjectProjection):
+    pass
+
+
+class UpdateProjectCommand(BaseModel, Command[UpdateProjectResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="projects.update", resource="project"
@@ -25,7 +28,7 @@ class UpdateProjectHandler:
     def __init__(self, repository: ProjectRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: UpdateProjectCommand) -> ProjectDetails:
+    async def execute(self, command: UpdateProjectCommand) -> UpdateProjectResult:
         current = await self.repository.get(command.project_id)
         if current is None:
             raise resource_not_found()
@@ -35,4 +38,4 @@ class UpdateProjectHandler:
         details = await self.repository.get_project(project.id)
         if details is None:
             raise resource_not_found()
-        return details
+        return UpdateProjectResult.model_validate(details.model_dump())

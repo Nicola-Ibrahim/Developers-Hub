@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
-from hub.application.resources.read_models import OperationDetails
+from hub.application.interfaces.resources import OperationProjection
 from shared.result import Result
 
 
@@ -23,7 +23,7 @@ class OperationProgressReader(ABC):
     async def read(
         self,
         operation_id: UUID,
-    ) -> Result[OperationDetails]: ...
+    ) -> Result[OperationProjection]: ...
 
     @abstractmethod
     def subscribe(

@@ -7,7 +7,7 @@ from hub.application.delivery.provider import (
     connector_for,
     deployment,
 )
-from hub.application.interfaces.delivery import DeploymentDetails
+from hub.application.interfaces.delivery import DeploymentProjection
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -16,7 +16,13 @@ from hub.application.interfaces.provider_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
 
 
-class ListDeploymentsQuery(BaseModel, Query[tuple[DeploymentDetails, ...]]):
+class ListDeploymentsResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    items: tuple[DeploymentProjection, ...]
+
+
+class ListDeploymentsQuery(BaseModel, Query[ListDeploymentsResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="delivery.deployments.list", resource="workflow"
@@ -37,12 +43,12 @@ class ListDeploymentsHandler:
 
     async def prepare_external(
         self, query: ListDeploymentsQuery
-    ) -> ExternalCall[tuple[DeploymentDetails, ...]]:
+    ) -> ExternalCall[ListDeploymentsResult]:
         access = await connector_for(self.integrations, query.project_id, query.repository_id)
         github = self.github
 
-        async def invoke() -> tuple[DeploymentDetails, ...]:
+        async def invoke() -> ListDeploymentsResult:
             rows = await github.list_deployments(access.credential.access_token, access.slug)
-            return tuple(deployment(row) for row in rows)
+            return ListDeploymentsResult(items=tuple(deployment(row) for row in rows))
 
         return ExternalCall(invoke)

@@ -4,13 +4,20 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.resources import ResourceRepository
-from hub.application.shared.dto import AcceptedDatabaseRequest
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class DeleteDatabaseCommand(BaseModel, Command[AcceptedDatabaseRequest]):
+class DatabaseDeletionRequested(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    resource_id: UUID
+    operation_id: UUID
+    status: str
+
+
+class DeleteDatabaseCommand(BaseModel, Command[DatabaseDeletionRequested]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="resources.database.delete", resource="resource"
     )
@@ -25,7 +32,7 @@ class DeleteDatabaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: DeleteDatabaseCommand) -> AcceptedDatabaseRequest:
+    async def execute(self, command: DeleteDatabaseCommand) -> DatabaseDeletionRequested:
         resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         existing = await self.repository.load_deletion_operation(
@@ -43,6 +50,12 @@ class DeleteDatabaseHandler:
                 "invalid_resource_transition", error.message, kind="conflict"
             ) from error
         if not enqueue:
-            return AcceptedDatabaseRequest(deleting.id, operation.id, operation.status)
+            return DatabaseDeletionRequested(
+                resource_id=deleting.id, operation_id=operation.id, status=operation.status
+            )
         accepted = await self.repository.save_deletion(deleting, operation, reason="requested")
-        return AcceptedDatabaseRequest(accepted.resource_id, accepted.operation_id, accepted.status)
+        return DatabaseDeletionRequested(
+            resource_id=accepted.resource_id,
+            operation_id=accepted.operation_id,
+            status=accepted.status,
+        )

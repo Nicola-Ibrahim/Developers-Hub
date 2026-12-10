@@ -19,10 +19,15 @@ from identity.application.interfaces.sessions import SessionRepository
 from identity.application.interfaces.users import UserCredentials
 from identity.application.sessions.revoke_session import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
-from identity.application.users.change_password import ChangePasswordCommand, ChangePasswordHandler
+from identity.application.users.change_password import (
+    ChangePasswordCommand,
+    ChangePasswordHandler,
+    ChangePasswordResult,
+)
 from identity.application.users.complete_password_setup import (
     CompletePasswordSetupCommand,
     CompletePasswordSetupHandler,
+    CompletePasswordSetupResult,
 )
 from identity.contracts import AuthenticatedPrincipal
 from identity.contracts import IdentityFacade as IdentityFacadeContract
@@ -299,7 +304,7 @@ class IdentityFacade(IdentityFacadeContract):
 
     async def _change_password(
         self, command: ChangePasswordCommand, credentials: SessionCredentials
-    ) -> None:
+    ) -> ChangePasswordResult:
         claims = await self._signed_principal(credentials.session_token)
         async with self._container(
             context={AuthenticatedPrincipal: claims}, scope=Scope.ACTION
@@ -330,6 +335,7 @@ class IdentityFacade(IdentityFacadeContract):
                 await handler.persist_password_change(prepared)
 
             await self._run_uow(unit, persist)
+        return ChangePasswordResult()
 
     @staticmethod
     async def _authorize(
@@ -351,12 +357,15 @@ class IdentityFacade(IdentityFacadeContract):
             AuthorizationDenied(),
         )
 
-    async def _complete_password_setup(self, command: CompletePasswordSetupCommand) -> None:
+    async def _complete_password_setup(
+        self, command: CompletePasswordSetupCommand
+    ) -> CompletePasswordSetupResult:
         async with self._container(scope=Scope.ACTION) as action:
             handler = await action.get(CompletePasswordSetupHandler)
             prepared = await handler.prepare(command)
             unit = await action.get(SqlAlchemyUnitOfWork)
             await self._run_uow(unit, lambda: handler.persist(command, prepared))
+        return CompletePasswordSetupResult()
 
     @staticmethod
     async def _run_uow(

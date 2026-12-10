@@ -9,7 +9,13 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class LogoutCommand(BaseModel, Command[None]):
+class LogoutResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    completed: bool = True
+
+
+class LogoutCommand(BaseModel, Command[LogoutResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="identity.sessions.logout"
     )
@@ -27,7 +33,7 @@ class LogoutHandler:
         self.sessions = sessions
         self.principal = principal
 
-    async def execute(self, command: LogoutCommand) -> None:
+    async def execute(self, command: LogoutCommand) -> LogoutResult:
         now = datetime.now(UTC)
         await revoke_session(
             self.sessions,
@@ -35,3 +41,4 @@ class LogoutHandler:
             session_id=self.principal.session_id,
             at=now,
         )
+        return LogoutResult()

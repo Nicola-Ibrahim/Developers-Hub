@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
 from hub.domain.integrations.access import RepositoryAccess
 from hub.domain.integrations.integration import ProviderIntegration
 from hub.domain.integrations.repository import Repository
@@ -23,8 +25,8 @@ class RepositoryProviderAccess:
     credential: ProviderIntegrationCredential
 
 
-@dataclass(frozen=True, slots=True)
-class AvailableRepository:
+class AvailableRepositoryProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     provider_repository_id: str
     slug: str
     web_url: str
@@ -32,8 +34,8 @@ class AvailableRepository:
     private: bool
 
 
-@dataclass(frozen=True, slots=True)
-class ProviderIntegrationDetails:
+class ProviderIntegrationProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     id: UUID
     project_id: UUID
     provider: str
@@ -42,8 +44,8 @@ class ProviderIntegrationDetails:
     connected_at: datetime
 
 
-@dataclass(frozen=True, slots=True)
-class RepositoryDetails:
+class RepositoryProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     id: UUID
     project_id: UUID
     connector_id: UUID
@@ -54,8 +56,8 @@ class RepositoryDetails:
     default_branch: str
 
 
-@dataclass(frozen=True, slots=True)
-class RepositoryMember:
+class RepositoryMemberProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     user_id: UUID
     role: str
 
@@ -64,7 +66,7 @@ class IntegrationRepository(ABC):
     @abstractmethod
     async def connect_provider(
         self, *, integration: ProviderIntegration, access_token: str, now: datetime
-    ) -> ProviderIntegrationDetails: ...
+    ) -> ProviderIntegrationProjection: ...
 
     @abstractmethod
     async def disconnect_provider(self, *, project_id: UUID, connector_id: UUID) -> None: ...
@@ -72,7 +74,7 @@ class IntegrationRepository(ABC):
     @abstractmethod
     async def list_provider_integrations(
         self, *, project_id: UUID
-    ) -> tuple[ProviderIntegrationDetails, ...]: ...
+    ) -> tuple[ProviderIntegrationProjection, ...]: ...
 
     @abstractmethod
     async def get_provider_integration_credential(
@@ -80,7 +82,7 @@ class IntegrationRepository(ABC):
     ) -> ProviderIntegrationCredential: ...
 
     @abstractmethod
-    async def connect_repository(self, repository: Repository) -> RepositoryDetails: ...
+    async def connect_repository(self, repository: Repository) -> RepositoryProjection: ...
 
     @abstractmethod
     async def disconnect_repository(self, *, project_id: UUID, repository_id: UUID) -> None: ...
@@ -88,7 +90,7 @@ class IntegrationRepository(ABC):
     @abstractmethod
     async def get_repository(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> RepositoryDetails | None: ...
+    ) -> RepositoryProjection | None: ...
 
     @abstractmethod
     async def list_repositories(
@@ -97,7 +99,7 @@ class IntegrationRepository(ABC):
         project_id: UUID,
         user_id: UUID,
         visibility: Literal["all", "assigned"],
-    ) -> tuple[RepositoryDetails, ...]: ...
+    ) -> tuple[RepositoryProjection, ...]: ...
 
     @abstractmethod
     async def grant_repository_access(
@@ -115,12 +117,12 @@ class IntegrationRepository(ABC):
     @abstractmethod
     async def list_repository_members(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryMember, ...]: ...
+    ) -> tuple[RepositoryMemberProjection, ...]: ...
 
     @abstractmethod
     async def repository_for_project(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> tuple[RepositoryDetails, ProviderIntegrationCredential]: ...
+    ) -> tuple[RepositoryProjection, ProviderIntegrationCredential]: ...
 
 
 class GitHubProvider(ABC):
@@ -128,7 +130,9 @@ class GitHubProvider(ABC):
     async def account(self, access_token: str) -> str: ...
 
     @abstractmethod
-    async def list_repositories(self, access_token: str) -> tuple[AvailableRepository, ...]: ...
+    async def list_repositories(
+        self, access_token: str
+    ) -> tuple[AvailableRepositoryProjection, ...]: ...
 
     @abstractmethod
     async def list_workflows(

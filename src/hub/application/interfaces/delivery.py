@@ -1,8 +1,9 @@
 """Provider-neutral delivery query and execution records."""
 
-from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
 
 
 class WorkflowRunStatus(StrEnum):
@@ -14,8 +15,8 @@ class WorkflowRunStatus(StrEnum):
     PENDING = "pending"
 
 
-@dataclass(frozen=True, slots=True)
-class WorkflowDetails:
+class WorkflowProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     id: str
     name: str
     path: str
@@ -23,8 +24,8 @@ class WorkflowDetails:
     html_url: str
 
 
-@dataclass(frozen=True, slots=True)
-class WorkflowRunDetails:
+class WorkflowRunProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     id: str
     workflow_id: str
     workflow_name: str
@@ -38,8 +39,8 @@ class WorkflowRunDetails:
     updated_at: datetime
 
 
-@dataclass(frozen=True, slots=True)
-class DeploymentDetails:
+class DeploymentProjection(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     id: str
     environment: str
     state: str

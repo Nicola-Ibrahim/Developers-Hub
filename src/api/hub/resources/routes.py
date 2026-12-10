@@ -1,6 +1,5 @@
 """Database request, inventory and lifecycle routes."""
 
-from dataclasses import asdict
 from typing import Annotated
 from uuid import UUID
 
@@ -118,9 +117,13 @@ async def resources(
     )
     result = await module.query(query)
     return result.on_match(
-        lambda rows: ResourcePage(
-            items=[ResourceView.model_validate(asdict(row)) for row in rows[:limit]],
-            next_cursor=encode_cursor(str(rows[limit - 1].id)) if len(rows) > limit else None,
+        lambda result: ResourcePage(
+            items=[ResourceView.model_validate(row.model_dump()) for row in result.items[:limit]],
+            next_cursor=(
+                encode_cursor(str(result.items[limit - 1].id))
+                if len(result.items) > limit
+                else None
+            ),
         ),
         raise_application_error,
     )
@@ -139,7 +142,7 @@ async def resource(
     query = GetResourceQuery(resource_id=resource_id)
     result = await module.query(query)
     return result.on_match(
-        lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
+        lambda value: ResourceView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -163,7 +166,7 @@ async def renew(
     )
     result = await module.execute(command)
     return result.on_match(
-        lambda value: ResourceView.model_validate(asdict(value)), raise_application_error
+        lambda value: ResourceView.model_validate(value.model_dump()), raise_application_error
     )
 
 
@@ -218,5 +221,5 @@ async def connection(
     query = GetDatabaseConnectionQuery(resource_id=resource_id)
     result = await module.query(query)
     return result.on_match(
-        lambda value: ConnectionView.model_validate(asdict(value)), raise_application_error
+        lambda value: ConnectionView.model_validate(value.model_dump()), raise_application_error
     )

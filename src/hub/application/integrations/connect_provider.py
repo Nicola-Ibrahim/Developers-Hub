@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
-    ProviderIntegrationDetails,
+    ProviderIntegrationProjection,
 )
 from hub.application.interfaces.provider_execution import ExternalCall
 from hub.domain.integrations.integration import Provider, ProviderIntegration
@@ -15,7 +15,11 @@ from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
-class ConnectProviderCommand(BaseModel, Command[ProviderIntegrationDetails]):
+class ConnectProviderResult(ProviderIntegrationProjection):
+    pass
+
+
+class ConnectProviderCommand(BaseModel, Command[ConnectProviderResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="integrations.provider.connect", resource="repository"
@@ -55,9 +59,10 @@ class ConnectProviderHandler:
 
     async def persist_external(
         self, command: ConnectProviderCommand, provider_result: ProviderIntegration
-    ) -> ProviderIntegrationDetails:
-        return await self.repository.connect_provider(
+    ) -> ConnectProviderResult:
+        result = await self.repository.connect_provider(
             integration=provider_result,
             access_token=command.access_token.get_secret_value(),
             now=command.now,
         )
+        return ConnectProviderResult.model_validate(result.model_dump())

@@ -101,7 +101,7 @@ async def sessions(
         current=current,
     )
     result = await module.query(query)
-    values = result.on_match(lambda rows: rows, raise_application_error)
+    values = result.on_match(lambda value: value.items, raise_application_error)
     last = values[limit - 1] if len(values) > limit else None
     return SessionPageResponse(
         items=[

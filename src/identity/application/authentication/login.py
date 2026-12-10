@@ -1,7 +1,6 @@
 """Application workflow for establishing a password-authenticated session."""
 
 import asyncio
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import ClassVar
 from uuid import uuid4
@@ -19,15 +18,17 @@ from identity.domain.user.username import Username
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-@dataclass(frozen=True, slots=True)
-class LoginRejected:
+class LoginRejected(BaseModel):
     """A rejected login whose attempt has been persisted by the Module."""
 
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-@dataclass(frozen=True)
-class LoginResult:
-    session_token: str = field(repr=False)
-    csrf_token: str = field(repr=False)
+
+class LoginResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+    session_token: str = Field(repr=False)
+    csrf_token: str = Field(repr=False)
     principal: AuthenticatedPrincipal
     absolute_expires_at: datetime
 
@@ -148,9 +149,8 @@ class LoginHandler:
             csrf_digest=self.hasher.digest(csrf_token),
         )
         return LoginResult(
-            session_token,
-            csrf_token,
-            # The public principal exposes identifiers only; the secret stays in LoginResult.
-            AuthenticatedPrincipal(user.id, session.id),
-            session.expiry.absolute_at,
+            session_token=session_token,
+            csrf_token=csrf_token,
+            principal=AuthenticatedPrincipal(user.id, session.id),
+            absolute_expires_at=session.expiry.absolute_at,
         )

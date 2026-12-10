@@ -3,10 +3,32 @@
 from abc import ABC, abstractmethod
 from uuid import UUID
 
-from hub.application.projects.result import ProjectDetails
-from hub.application.shared.dto import ProjectMemberDetails
+from pydantic import BaseModel, ConfigDict
+
 from hub.domain.projects.membership import ProjectMembership, ProjectRole
 from hub.domain.projects.project import Project
+
+
+class EnvironmentProjection(BaseModel):
+    """Environment columns returned by project read queries."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    name: str
+
+
+class ProjectProjection(BaseModel):
+    """Project read model returned by persistence adapters."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    name: str
+    owning_team_id: UUID | None
+    owning_team_name: str | None
+    configured: bool
+    environments: tuple[EnvironmentProjection, ...]
 
 
 class ProjectRepository(ABC):
@@ -20,10 +42,10 @@ class ProjectRepository(ABC):
     async def save(self, project: Project) -> bool: ...
 
     @abstractmethod
-    async def get_project(self, project_id: UUID) -> ProjectDetails | None: ...
+    async def get_project(self, project_id: UUID) -> ProjectProjection | None: ...
 
     @abstractmethod
-    async def list_projects(self, user_id: UUID) -> tuple[ProjectDetails, ...]: ...
+    async def list_projects(self, user_id: UUID) -> tuple[ProjectProjection, ...]: ...
 
 
 class ProjectMembershipRepository(ABC):
@@ -44,4 +66,4 @@ class ProjectMembershipRepository(ABC):
     @abstractmethod
     async def list_project_members(
         self, *, project_id: UUID
-    ) -> tuple[ProjectMemberDetails, ...]: ...
+    ) -> tuple[tuple[UUID, str, str, bool], ...]: ...
