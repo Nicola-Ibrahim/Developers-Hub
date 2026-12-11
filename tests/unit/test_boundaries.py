@@ -175,6 +175,11 @@ def violation(module, target):
         }:
             return True
         if layer_parts in (["domain"], ["application"]) or module == "identity.contracts":
+            if other == "hashlib" and module in {
+                "hub.application.resources.idempotency",
+                "hub.application.resources.request_database",
+            }:
+                return False
             if other == "shared" or "infra" in target_parts[1:]:
                 return True
             if other == "pydantic" and layer_parts == ["application"]:

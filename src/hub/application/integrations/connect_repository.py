@@ -6,17 +6,25 @@ from pydantic import BaseModel, ConfigDict
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
-    RepositoryProjection,
 )
-from hub.application.interfaces.provider_execution import ExternalCall
 from hub.application.shared.errors import HubApplicationError
+from hub.application.shared.external_execution import ExternalCall
 from hub.domain.integrations.integration import Provider
 from hub.domain.integrations.repository import Repository, RepositorySlug
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
-class ConnectRepositoryResult(RepositoryProjection):
-    pass
+class ConnectRepositoryResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    project_id: UUID
+    connector_id: UUID
+    provider: str
+    provider_repository_id: str
+    slug: str
+    web_url: str
+    default_branch: str
 
 
 class ConnectRepositoryCommand(BaseModel, Command[ConnectRepositoryResult]):
@@ -36,7 +44,7 @@ class ConnectRepositoryHandler:
         self.repository, self.github = repository, github
 
     async def prepare_external(self, command: ConnectRepositoryCommand) -> ExternalCall[Repository]:
-        credential = await self.repository.get_provider_integration_credential(
+        credential = await self.repository.get_provider_credential(
             project_id=command.project_id, connector_id=command.connector_id
         )
         provider_id = command.provider_repository_id
@@ -72,5 +80,14 @@ class ConnectRepositoryHandler:
     async def persist_external(
         self, command: ConnectRepositoryCommand, provider_result: Repository
     ) -> ConnectRepositoryResult:
-        result = await self.repository.connect_repository(provider_result)
-        return ConnectRepositoryResult.model_validate(result.model_dump())
+        await self.repository.connect_repository(provider_result)
+        return ConnectRepositoryResult(
+            id=provider_result.id,
+            project_id=provider_result.project_id,
+            connector_id=provider_result.integration_id,
+            provider=provider_result.provider.value,
+            provider_repository_id=provider_result.provider_repository_id,
+            slug=provider_result.slug.value,
+            web_url=provider_result.web_url,
+            default_branch=provider_result.default_branch,
+        )

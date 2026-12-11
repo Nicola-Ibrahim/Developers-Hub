@@ -6,13 +6,15 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
+)
+from hub.application.interfaces.resources import (
     ResourceConnectionSecret,
 )
 from hub.application.resources.read_connection import (
+    GetDatabaseConnectionHandler,
     GetDatabaseConnectionQuery,
-    GetDatabaseConnectionQueryHandler,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.resources.lease import ResourceLease
@@ -29,7 +31,7 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetDatabaseConnectionQueryHandler(Repository(), None).execute(
+            GetDatabaseConnectionHandler(Repository(), None).execute(
                 GetDatabaseConnectionQuery(resource_id=resource_id)
             )
         )
@@ -81,7 +83,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
             )
 
     result = asyncio.run(
-        GetDatabaseConnectionQueryHandler(Repository(), Cipher()).execute(
+        GetDatabaseConnectionHandler(Repository(), Cipher()).execute(
             GetDatabaseConnectionQuery(resource_id=resource_id)
         )
     )

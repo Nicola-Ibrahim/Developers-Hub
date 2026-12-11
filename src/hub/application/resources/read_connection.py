@@ -4,12 +4,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     ResourceCredentialCipher,
+)
+from hub.application.interfaces.resources import (
     ResourceRepository,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError
+from hub.domain.errors import ResourceNotReady
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -35,7 +37,7 @@ class GetDatabaseConnectionQuery(BaseModel, Query[DatabaseConnection]):
 
 
 @query_handler(GetDatabaseConnectionQuery)
-class GetDatabaseConnectionQueryHandler:
+class GetDatabaseConnectionHandler:
     def __init__(
         self, repository: ResourceRepository, cipher: ResourceCredentialCipher | None
     ) -> None:
@@ -52,7 +54,7 @@ class GetDatabaseConnectionQueryHandler:
         now = await self.repository.current_time()
         try:
             resource.require_connection(now)
-        except DomainError as error:
+        except ResourceNotReady as error:
             raise HubApplicationError(
                 "resource_not_ready", "Resource access is not available", kind="conflict"
             ) from error

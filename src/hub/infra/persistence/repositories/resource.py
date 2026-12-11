@@ -1,7 +1,6 @@
 """Aggregate persistence for resource requests and lifecycle transitions."""
 
 from datetime import UTC, datetime
-from typing import cast
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -9,23 +8,21 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.resources import (
-    AcceptedResourceRequest,
-    OperationProjection,
     ResourceConnectionSecret,
-    ResourceProjection,
     ResourceRepository,
 )
-from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.get_operation import GetOperationResult
+from hub.application.resources.get_resource import GetResourceResult
+from hub.application.resources.list_resources import ListResourcesResult, ResourceSummary
+from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import (
     HubApplicationError,
     ledger_unavailable,
     resource_not_found,
 )
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
-from hub.domain.resources.operation import (
-    OperationStatus,
-    ResourceOperation,
-)
+from hub.domain.resources.idempotency import IdempotencyKey
+from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource as DomainResource
 from hub.domain.resources.resource import ResourceStatus
 from hub.infra.persistence.models.project import ProjectEnvironmentRow
@@ -50,26 +47,7 @@ from hub.infra.persistence.resource_mapping import (
 )
 
 
-def _snapshot(resource: ResourceRow) -> ResourceProjection:
-    return ResourceProjection(
-        id=resource.id,
-        project_id=resource.project_id,
-        environment_id=resource.environment_id,
-        owner_id=resource.owner_id,
-        display_name=resource.display_name,
-        template_id=resource.template_id,
-        target_id=resource.target_id,
-        size_id=resource.size_id,
-        desired_state=resource.desired_state,
-        status=resource.status,
-        revision=resource.revision,
-        created_at=resource.created_at,
-        expires_at=resource.expires_at,
-        failure_code=resource.failure_code,
-    )
-
-
-class SQLAlchemyResourceRepository(ResourceRepository):
+class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
     """Persist a resource aggregate and its atomic request/lifecycle writes."""
 
     def __init__(self, session: AsyncSession) -> None:
@@ -94,7 +72,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
     async def replay_request(
         self, *, project_id: UUID, actor_id: UUID, key: IdempotencyKey, request_hash: str
-    ) -> AcceptedResourceRequest | None:
+    ) -> ResourceOperation | None:
         try:
             prior = await self._session.scalar(
                 select(IdempotencyRecord).where(
@@ -115,11 +93,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             operation = await self._session.get(Operation, prior.operation_id)
             if operation is None:
                 raise resource_not_found()
-            return AcceptedResourceRequest(
-                prior.resource_id,
-                prior.operation_id,
-                cast(OperationStatus, operation.status),
-            )
+            if operation.resource_id != prior.resource_id:
+                raise resource_not_found()
+            return resource_operation_from_row(operation)
         except HubApplicationError:
             raise
         except SQLAlchemyError as exc:
@@ -144,12 +120,11 @@ class SQLAlchemyResourceRepository(ResourceRepository):
 
         return now.astimezone(UTC)
 
-    async def save_renewal(self, updated: DomainResource) -> ResourceProjection:
+    async def save_renewal(self, updated: DomainResource) -> None:
         resource = self._locked_resources.get(updated.id)
         if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
         apply_resource_state(resource, updated)
-        return _snapshot(resource)
 
     async def load_deletion_operation(
         self, *, resource_id: UUID, resource_generation: int
@@ -174,7 +149,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         operation_state: ResourceOperation,
         *,
         reason: str,
-    ) -> AcceptedResourceRequest:
+    ) -> ResourceOperation:
         resource = self._locked_resources.get(updated.id)
         if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
@@ -198,9 +173,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         await enqueue_resource_operation(
             self._session, operation_state.id, operation_state.next_attempt_at
         )
-        return AcceptedResourceRequest(
-            resource.id, operation.id, cast(OperationStatus, operation.status)
-        )
+        return resource_operation_from_row(operation)
 
     async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret:
         resource = await self._session.scalar(
@@ -228,7 +201,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         limit: int,
         *,
         status: ResourceStatus | None = None,
-    ) -> tuple[ResourceProjection, ...]:
+    ) -> ListResourcesResult:
         try:
             statement = select(ResourceRow).where(ResourceRow.project_id == project_id)
             if after is not None:
@@ -236,20 +209,20 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             if status is not None:
                 statement = statement.where(ResourceRow.status == status)
             rows = await self._session.scalars(statement.order_by(ResourceRow.id).limit(limit))
-            return tuple(self._resource_details(row) for row in rows)
+            return ListResourcesResult(items=tuple(self._resource_summary(row) for row in rows))
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_resource(self, resource_id: UUID) -> ResourceProjection | None:
+    async def find_resource(self, resource_id: UUID) -> GetResourceResult | None:
         try:
             row = await self._session.scalar(
                 select(ResourceRow).where(ResourceRow.id == resource_id)
             )
-            return None if row is None else self._resource_details(row)
+            return None if row is None else self._get_resource_result(row)
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
-    async def find_operation(self, operation_id: UUID) -> OperationProjection | None:
+    async def find_operation(self, operation_id: UUID) -> GetOperationResult | None:
         try:
             row = await self._session.execute(
                 select(Operation, ResourceRow)
@@ -260,7 +233,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             if found is None:
                 return None
             operation, _resource = found
-            return OperationProjection(
+            return GetOperationResult(
                 id=operation.id,
                 resource_id=operation.resource_id,
                 action=operation.action,
@@ -273,8 +246,27 @@ class SQLAlchemyResourceRepository(ResourceRepository):
             raise ledger_unavailable() from exc
 
     @staticmethod
-    def _resource_details(row: ResourceRow) -> ResourceProjection:
-        return ResourceProjection(
+    def _get_resource_result(row: ResourceRow) -> GetResourceResult:
+        return GetResourceResult(
+            id=row.id,
+            project_id=row.project_id,
+            environment_id=row.environment_id,
+            owner_id=row.owner_id,
+            display_name=row.display_name,
+            template_id=row.template_id,
+            target_id=row.target_id,
+            size_id=row.size_id,
+            desired_state=row.desired_state,
+            status=row.status,
+            revision=row.revision,
+            created_at=row.created_at,
+            expires_at=row.expires_at,
+            failure_code=row.failure_code,
+        )
+
+    @staticmethod
+    def _resource_summary(row: ResourceRow) -> ResourceSummary:
+        return ResourceSummary(
             id=row.id,
             project_id=row.project_id,
             environment_id=row.environment_id,
@@ -299,7 +291,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         operation: ResourceOperation,
         key: IdempotencyKey,
         request_hash: str,
-    ) -> AcceptedResourceRequest:
+    ) -> ResourceOperation:
         try:
             state = resource
             now = state.created_at
@@ -364,7 +356,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 ]
             )
             await self._session.flush()
-            return AcceptedResourceRequest(resource_id, operation.id, operation.status)
+            return resource_operation_from_row(operation_row)
         except HubApplicationError:
             raise
         except SQLAlchemyError as exc:
@@ -378,7 +370,7 @@ class SQLAlchemyResourceRepository(ResourceRepository):
         resource: DomainResource,
         key: IdempotencyKey,
         request_hash: str,
-    ) -> ResourceAdmission | AcceptedResourceRequest:
+    ) -> ResourceAdmission | ResourceOperation:
         """Lock quota facts so the handler can apply the domain admission rule."""
         try:
             if project_id != resource.project_id:
@@ -437,11 +429,9 @@ class SQLAlchemyResourceRepository(ResourceRepository):
                 operation = await self._session.get(Operation, prior.operation_id)
                 if operation is None:
                     raise resource_not_found()
-                return AcceptedResourceRequest(
-                    prior.resource_id,
-                    prior.operation_id,
-                    cast(OperationStatus, operation.status),
-                )
+                if operation.resource_id != prior.resource_id:
+                    raise resource_not_found()
+                return resource_operation_from_row(operation)
 
             async def usage_for(scope: str, scope_id: str) -> Capacity:
                 filters = (

@@ -4,18 +4,28 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.integrations import (
-    AvailableRepositoryProjection,
     GitHubProvider,
+    GitHubRepository,
     IntegrationRepository,
 )
-from hub.application.interfaces.provider_execution import ExternalCall
+from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
+
+
+class AvailableRepositoryResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    provider_repository_id: str
+    slug: str
+    web_url: str
+    default_branch: str
+    private: bool
 
 
 class ListAvailableRepositoriesResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[AvailableRepositoryProjection, ...]
+    items: tuple[AvailableRepositoryResult, ...]
 
 
 class ListAvailableRepositoriesQuery(BaseModel, Query[ListAvailableRepositoriesResult]):
@@ -36,13 +46,25 @@ class ListAvailableRepositoriesHandler:
     async def prepare_external(
         self, query: ListAvailableRepositoriesQuery
     ) -> ExternalCall[ListAvailableRepositoriesResult]:
-        credential = await self.repository.get_provider_integration_credential(
+        credential = await self.repository.get_provider_credential(
             project_id=query.project_id, connector_id=query.connector_id
         )
         github = self.github
 
         async def invoke() -> ListAvailableRepositoriesResult:
             repositories = await github.list_repositories(credential.access_token)
-            return ListAvailableRepositoriesResult(items=repositories)
+            return ListAvailableRepositoriesResult(
+                items=tuple(self._result(repository) for repository in repositories)
+            )
 
         return ExternalCall(invoke)
+
+    @staticmethod
+    def _result(repository: GitHubRepository) -> AvailableRepositoryResult:
+        return AvailableRepositoryResult(
+            provider_repository_id=repository.provider_repository_id,
+            slug=repository.slug,
+            web_url=repository.web_url,
+            default_branch=repository.default_branch,
+            private=repository.private,
+        )

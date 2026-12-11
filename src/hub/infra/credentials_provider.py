@@ -3,7 +3,9 @@
 from dishka import Provider, Scope, provide
 
 from backend_settings import BackendSettings
-from hub.application.interfaces.resources import ResourceCredentialCipher
+from hub.application.interfaces.provisioning import (
+    ResourceCredentialCipher,
+)
 from hub.infra.security.credentials import FernetResourceCredentialCipher
 
 

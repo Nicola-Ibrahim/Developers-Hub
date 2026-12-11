@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
     DatabaseEndpoint,
     DeletionObservation,

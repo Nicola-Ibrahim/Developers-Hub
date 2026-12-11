@@ -29,6 +29,24 @@ class ResourceScopeMismatch(DomainError):
     code = "resource_scope_mismatch"
 
 
+class ResourceQuotaExceeded(DomainError):
+    """The request exceeds a configured project or provider capacity."""
+
+    code = "resource_quota_exceeded"
+
+
+class ResourceNotReady(DomainError):
+    """The resource cannot currently provide a client connection."""
+
+    code = "resource_not_ready"
+
+
+class MembershipPolicyViolation(DomainError):
+    """A membership change would violate project administrator policy."""
+
+    code = "membership_policy_violation"
+
+
 class InvalidProjectRole(DomainError):
     """A membership was assigned a role outside the supported project roles."""
 

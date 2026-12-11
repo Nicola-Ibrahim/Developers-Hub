@@ -12,6 +12,7 @@ from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
 from hub import application as hub_application
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.application.projects.list_project_members import ListProjectMembersReader
 from hub.contracts import HubAccountDeactivation
 from hub.infra.credentials_provider import ResourceCredentialProvider
 from hub.infra.persistence.repositories.project_access import (
@@ -43,7 +44,7 @@ class IdentityHubIntegrationProvider(Provider):
     ) -> AnyOf[SQLAlchemyProjectAccessRules, HubAccountDeactivation]:
         return SQLAlchemyProjectAccessRules(session, identity_users)
 
-    @provide(provides=ProjectMembershipRepository)
+    @provide
     def project_access_repository(
         self,
         session: AsyncSession,
@@ -55,6 +56,18 @@ class IdentityHubIntegrationProvider(Provider):
             rules=rules,
             identity_users=identity_users,
         )
+
+    @provide(provides=ProjectMembershipRepository)
+    def membership_repository(
+        self, repository: SQLAlchemyProjectMembershipRepository
+    ) -> ProjectMembershipRepository:
+        return repository
+
+    @provide(provides=ListProjectMembersReader)
+    def project_members_reader(
+        self, repository: SQLAlchemyProjectMembershipRepository
+    ) -> ListProjectMembersReader:
+        return repository
 
 
 def make_api_container(

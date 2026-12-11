@@ -1,23 +1,28 @@
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.delivery.provider import (
-    connector_for,
-    deployment,
-)
-from hub.application.interfaces.delivery import DeploymentProjection
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
 )
-from hub.application.interfaces.provider_execution import ExternalCall
+from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
 
 
-class GetDeploymentResult(DeploymentProjection):
-    pass
+class GetDeploymentResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: str
+    environment: str
+    state: str
+    ref: str
+    commit_sha: str
+    web_url: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class GetDeploymentQuery(BaseModel, Query[GetDeploymentResult]):
@@ -43,13 +48,22 @@ class GetDeploymentHandler:
     async def prepare_external(
         self, query: GetDeploymentQuery
     ) -> ExternalCall[GetDeploymentResult]:
-        access = await connector_for(self.integrations, query.project_id, query.repository_id)
+        access = await self.integrations.get_repository_provider_access(
+            project_id=query.project_id, repository_id=query.repository_id
+        )
         github = self.github
 
         async def invoke() -> GetDeploymentResult:
-            row = await github.get_deployment(
-                access.credential.access_token, access.slug, query.deployment_id
+            row = await github.get_deployment(access.access_token, access.slug, query.deployment_id)
+            return GetDeploymentResult(
+                id=row.id,
+                environment=row.environment,
+                state=row.state,
+                ref=row.ref,
+                commit_sha=row.commit_sha,
+                web_url=row.web_url,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
             )
-            return GetDeploymentResult.model_validate(deployment(row).model_dump())
 
         return ExternalCall(invoke)

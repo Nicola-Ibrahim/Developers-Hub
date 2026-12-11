@@ -17,7 +17,7 @@ from docker.models.images import Image  # type: ignore[import-untyped]
 from docker.models.volumes import Volume  # type: ignore[import-untyped]
 from psycopg import sql
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseEndpoint,
     DeletionObservation,
     LocalDatabaseProvider,

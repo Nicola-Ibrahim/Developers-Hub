@@ -1,11 +1,14 @@
 """GitHub REST API adapter for connector-bound source and delivery operations."""
 
+import re
+from datetime import datetime
 from io import BytesIO
 from zipfile import BadZipFile, ZipFile
 
 import httpx
 
-from hub.application.interfaces.integrations import AvailableRepositoryProjection, GitHubProvider
+from hub.application.interfaces.delivery import GitHubDeployment, GitHubWorkflow, GitHubWorkflowRun
+from hub.application.interfaces.integrations import GitHubProvider, GitHubRepository
 from hub.application.shared.errors import HubApplicationError
 
 
@@ -22,11 +25,9 @@ class GitHubProviderAdapter(GitHubProvider):
             )
         return login
 
-    async def list_repositories(
-        self, access_token: str
-    ) -> tuple[AvailableRepositoryProjection, ...]:
+    async def list_repositories(self, access_token: str) -> tuple[GitHubRepository, ...]:
         client, headers = self._client(access_token)
-        found: list[AvailableRepositoryProjection] = []
+        found: list[GitHubRepository] = []
         async with client:
             for page in range(1, 11):
                 response = await client.get(
@@ -59,7 +60,7 @@ class GitHubProviderAdapter(GitHubProvider):
                         and isinstance(private, bool)
                     ):
                         found.append(
-                            AvailableRepositoryProjection(
+                            GitHubRepository(
                                 provider_repository_id=str(repo_id),
                                 slug=owner.casefold(),
                                 web_url=url,
@@ -73,29 +74,30 @@ class GitHubProviderAdapter(GitHubProvider):
 
     async def list_workflows(
         self, access_token: str, repository: str
-    ) -> tuple[dict[str, object], ...]:
+    ) -> tuple[GitHubWorkflow, ...]:
         data = await self._request(
             access_token, "GET", f"/repos/{repository}/actions/workflows", params={"per_page": 100}
         )
-        return self._items(data, "workflows")
+        return tuple(self._workflow(row) for row in self._items(data, "workflows"))
 
     async def list_workflow_runs(
         self, access_token: str, repository: str, workflow_id: str | None
-    ) -> tuple[dict[str, object], ...]:
+    ) -> tuple[GitHubWorkflowRun, ...]:
         path = (
             f"/repos/{repository}/actions/runs"
             if workflow_id is None
             else (f"/repos/{repository}/actions/workflows/{workflow_id}/runs")
         )
         data = await self._request(access_token, "GET", path, params={"per_page": 100})
-        return self._items(data, "workflow_runs")
+        return tuple(self._workflow_run(row) for row in self._items(data, "workflow_runs"))
 
     async def get_workflow_run(
         self, access_token: str, repository: str, run_id: str
-    ) -> dict[str, object]:
-        return self._object(
-            await self._request(access_token, "GET", f"/repos/{repository}/actions/runs/{run_id}")
+    ) -> GitHubWorkflowRun:
+        data = await self._request(
+            access_token, "GET", f"/repos/{repository}/actions/runs/{run_id}"
         )
+        return self._workflow_run(self._object(data))
 
     async def get_workflow_logs(
         self, access_token: str, repository: str, run_id: str
@@ -172,13 +174,13 @@ class GitHubProviderAdapter(GitHubProvider):
 
     async def list_deployments(
         self, access_token: str, repository: str
-    ) -> tuple[dict[str, object], ...]:
+    ) -> tuple[GitHubDeployment, ...]:
         data = await self._request(
             access_token, "GET", f"/repos/{repository}/deployments", params={"per_page": 100}
         )
         if not isinstance(data, list):
             raise self._invalid_response()
-        rows = []
+        rows: list[GitHubDeployment] = []
         for item in data:
             if not isinstance(item, dict):
                 continue
@@ -191,13 +193,13 @@ class GitHubProviderAdapter(GitHubProvider):
                 f"/repos/{repository}/deployments/{deployment_id}/statuses",
                 params={"per_page": 1},
             )
-            item["latest_status"] = statuses[0] if isinstance(statuses, list) and statuses else {}
-            rows.append(item)
+            latest = statuses[0] if isinstance(statuses, list) and statuses else {}
+            rows.append(self._deployment(item, latest if isinstance(latest, dict) else {}))
         return tuple(rows)
 
     async def get_deployment(
         self, access_token: str, repository: str, deployment_id: str
-    ) -> dict[str, object]:
+    ) -> GitHubDeployment:
         item = self._object(
             await self._request(
                 access_token, "GET", f"/repos/{repository}/deployments/{deployment_id}"
@@ -209,8 +211,93 @@ class GitHubProviderAdapter(GitHubProvider):
             f"/repos/{repository}/deployments/{deployment_id}/statuses",
             params={"per_page": 1},
         )
-        item["latest_status"] = statuses[0] if isinstance(statuses, list) and statuses else {}
-        return item
+        latest = statuses[0] if isinstance(statuses, list) and statuses else {}
+        return self._deployment(item, latest if isinstance(latest, dict) else {})
+
+    @classmethod
+    def _workflow(cls, row: dict[str, object]) -> GitHubWorkflow:
+        return GitHubWorkflow(
+            id=cls._identifier(row.get("id")),
+            name=cls._string(row.get("name")),
+            path=cls._string(row.get("path")),
+            state=cls._string(row.get("state")),
+            html_url=cls._https(row.get("html_url")),
+        )
+
+    @classmethod
+    def _workflow_run(cls, row: dict[str, object]) -> GitHubWorkflowRun:
+        return GitHubWorkflowRun(
+            id=cls._identifier(row.get("id")),
+            workflow_id=cls._identifier(row.get("workflow_id")),
+            workflow_name=cls._string(row.get("name")),
+            status=cls._string(row.get("status")),
+            conclusion=cls._optional_string(row.get("conclusion")),
+            event=cls._string(row.get("event")),
+            branch=cls._string(row.get("head_branch")),
+            commit_sha=cls._string(row.get("head_sha")),
+            web_url=cls._https(row.get("html_url")),
+            created_at=cls._datetime(row.get("created_at")),
+            updated_at=cls._datetime(row.get("updated_at")),
+        )
+
+    @classmethod
+    def _deployment(cls, row: dict[str, object], latest: dict[str, object]) -> GitHubDeployment:
+        created_at = cls._datetime(row.get("created_at"))
+        return GitHubDeployment(
+            id=cls._identifier(row.get("id")),
+            environment=cls._required_string(row.get("environment")),
+            state=cls._required_string(latest.get("state")) if latest.get("state") else "queued",
+            ref=cls._string(row.get("ref")),
+            commit_sha=cls._string(row.get("sha")),
+            web_url=cls._optional_https(latest.get("target_url")),
+            created_at=created_at,
+            updated_at=cls._datetime(latest.get("created_at"))
+            if latest.get("created_at")
+            else created_at,
+        )
+
+    @staticmethod
+    def _identifier(value: object) -> str:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return value
+        raise GitHubProviderAdapter._invalid_response()
+
+    @staticmethod
+    def _string(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    @staticmethod
+    def _optional_string(value: object) -> str | None:
+        return value if isinstance(value, str) else None
+
+    @staticmethod
+    def _required_string(value: object) -> str:
+        if isinstance(value, str) and value.strip():
+            return value
+        raise GitHubProviderAdapter._invalid_response()
+
+    @staticmethod
+    def _https(value: object) -> str:
+        if isinstance(value, str) and value.startswith("https://"):
+            return value
+        raise GitHubProviderAdapter._invalid_response()
+
+    @classmethod
+    def _optional_https(cls, value: object) -> str | None:
+        return None if value is None else cls._https(value)
+
+    @staticmethod
+    def _datetime(value: object) -> datetime:
+        if isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    return parsed
+            except ValueError:
+                pass
+        raise GitHubProviderAdapter._invalid_response()
 
     async def _request(
         self,

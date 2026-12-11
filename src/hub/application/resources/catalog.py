@@ -75,7 +75,7 @@ class ListCatalogQuery(BaseModel, Query[CatalogResult]):
 
 
 @query_handler(ListCatalogQuery)
-class ReadCatalogQueryHandler:
+class ListCatalogHandler:
     def __init__(self, catalog: ApprovedPostgresCatalog) -> None:
         self.catalog = catalog
 

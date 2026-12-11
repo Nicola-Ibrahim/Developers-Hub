@@ -5,7 +5,7 @@ from dishka import Scope
 
 from api.composition import make_api_container
 from backend_settings import BackendSettings
-from hub.application.resources.list_resources import ReadResourcesHandler
+from hub.application.resources.list_resources import ListResourcesHandler
 from hub.application.resources.request_database import (  # noqa: E501
     RequestDatabaseHandler,
 )
@@ -35,7 +35,7 @@ def test_platform_di_binds_both_context_repositories_to_one_operation_session():
                         context={AuthenticatedPrincipal: principal},
                     ) as action_scope:
                         request = await action_scope.get(RequestDatabaseHandler)
-                        read = await action_scope.get(ReadResourcesHandler)
+                        read = await action_scope.get(ListResourcesHandler)
                         unit = await action_scope.get(SqlAlchemyUnitOfWork)
                         assert request.repository._session is read.repository._session
                         assert read.repository._session is unit.session

@@ -9,8 +9,8 @@ from handler_registries import HUB_HANDLERS
 from hub.application.delivery.list_workflows import ListWorkflowsQuery
 from hub.application.integrations.connect_repository import ConnectRepositoryCommand
 from hub.application.integrations.list_repositories import ListRepositoriesQuery
-from hub.application.interfaces.provider_execution import ExternalCall
-from hub.application.projects.get_project import GetProjectQuery, ReadProjectHandler
+from hub.application.projects.get_project import GetProjectHandler, GetProjectQuery
+from hub.application.shared.external_execution import ExternalCall
 from hub.infra.facade import HubFacade
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
 from identity.contracts import (
@@ -37,7 +37,7 @@ class _Identity:
 
 
 class _Container:
-    def __init__(self, reader, authorizer, handler, handler_type=ReadProjectHandler):
+    def __init__(self, reader, authorizer, handler, handler_type=GetProjectHandler):
         self.reader, self.authorizer, self.handler = reader, authorizer, handler
         self.handler_type = handler_type
         self.entered = False

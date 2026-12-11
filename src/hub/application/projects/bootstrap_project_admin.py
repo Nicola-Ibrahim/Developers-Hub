@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError
+from hub.domain.errors import MembershipPolicyViolation
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
@@ -42,7 +42,7 @@ class BootstrapProjectAdminHandler:
         )
         try:
             ProjectMembershipPolicy(admin_count).require_first_admin(active_user=active)
-        except DomainError as error:
+        except MembershipPolicyViolation as error:
             raise HubApplicationError(
                 "project_admin_bootstrap_rejected", error.message, kind="conflict"
             ) from error

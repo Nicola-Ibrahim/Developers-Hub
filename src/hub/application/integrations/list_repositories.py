@@ -1,17 +1,41 @@
+from abc import ABC, abstractmethod
 from typing import ClassVar, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.integrations import IntegrationRepository, RepositoryProjection
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, query_handler
+
+
+class RepositoryDetails(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    project_id: UUID
+    connector_id: UUID
+    provider: str
+    provider_repository_id: str
+    slug: str
+    web_url: str
+    default_branch: str
 
 
 class ListRepositoriesResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[RepositoryProjection, ...]
+    items: tuple[RepositoryDetails, ...]
+
+
+class ListRepositoriesReader(ABC):
+    @abstractmethod
+    async def list_repositories(
+        self,
+        *,
+        project_id: UUID,
+        user_id: UUID,
+        visibility: Literal["all", "assigned"],
+    ) -> ListRepositoriesResult: ...
 
 
 class ListRepositoriesQuery(BaseModel, Query[ListRepositoriesResult]):
@@ -27,15 +51,13 @@ class ListRepositoriesQuery(BaseModel, Query[ListRepositoriesResult]):
 @query_handler(ListRepositoriesQuery)
 class ListRepositoriesHandler:
     def __init__(
-        self, repository: IntegrationRepository, principal: AuthenticatedPrincipal
+        self, repository: ListRepositoriesReader, principal: AuthenticatedPrincipal
     ) -> None:
         self.repository, self.principal = repository, principal
 
     async def execute(self, query: ListRepositoriesQuery) -> ListRepositoriesResult:
-        return ListRepositoriesResult(
-            items=await self.repository.list_repositories(
-                project_id=query.project_id,
-                user_id=self.principal.user_id,
-                visibility=query.visibility,
-            )
+        return await self.repository.list_repositories(
+            project_id=query.project_id,
+            user_id=self.principal.user_id,
+            visibility=query.visibility,
         )

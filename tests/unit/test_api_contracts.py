@@ -16,8 +16,8 @@ from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settin
 from backend_settings import BackendSettings
 from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
+    ListCatalogHandler,
     ListCatalogQuery,
-    ReadCatalogQueryHandler,
 )
 from hub.contracts import HubFacade
 from identity.application.interfaces.users import UserProfile
@@ -339,9 +339,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
     class FakeHubFacade:
         async def query(self, query):
             assert isinstance(query, ListCatalogQuery)
-            return Result.ok(
-                await ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(query)
-            )
+            return Result.ok(await ListCatalogHandler(ApprovedPostgresCatalog()).execute(query))
 
     class FakeCapabilities(Provider):
         @provide(scope=Scope.REQUEST)

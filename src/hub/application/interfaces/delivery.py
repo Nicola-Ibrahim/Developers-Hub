@@ -1,22 +1,13 @@
-"""Provider-neutral delivery query and execution records."""
+"""Validated GitHub delivery records returned by the provider port."""
 
 from datetime import datetime
-from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
 
-class WorkflowRunStatus(StrEnum):
-    QUEUED = "queued"
-    IN_PROGRESS = "in_progress"
-    COMPLETED = "completed"
-    WAITING = "waiting"
-    REQUESTED = "requested"
-    PENDING = "pending"
-
-
-class WorkflowProjection(BaseModel):
+class GitHubWorkflow(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     id: str
     name: str
     path: str
@@ -24,8 +15,9 @@ class WorkflowProjection(BaseModel):
     html_url: str
 
 
-class WorkflowRunProjection(BaseModel):
+class GitHubWorkflowRun(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     id: str
     workflow_id: str
     workflow_name: str
@@ -39,8 +31,9 @@ class WorkflowRunProjection(BaseModel):
     updated_at: datetime
 
 
-class DeploymentProjection(BaseModel):
+class GitHubDeployment(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
     id: str
     environment: str
     state: str

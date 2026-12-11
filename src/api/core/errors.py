@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from api.core.schemas import ErrorResponse, ValidationDetail
-from hub.application.shared.errors import CatalogForbidden, HubApplicationError, HubFailureKind
+from hub.application.shared.errors import HubApplicationError, HubFailureKind
 from hub.domain.errors import DomainError
 from identity.application.shared.errors import IdentityUnavailable
 from identity.contracts import IdentityServiceUnavailable
@@ -21,7 +21,6 @@ from shared.result import Failure
 APPLICATION_ERRORS = (
     AuthenticationRejected,
     HubApplicationError,
-    CatalogForbidden,
     IdentityUnavailable,
     IdentityServiceUnavailable,
     AuthorizationDenied,
@@ -111,8 +110,6 @@ def application_error(exc: Exception) -> APIError:
             return APIError(401, exc.code, exc.message)
         case AuthenticationRequired():
             return APIError(401, "authentication_required", "A valid browser session is required")
-        case CatalogForbidden():
-            return APIError(403, exc.code, exc.message)
         case IdentityUnavailable() | IdentityServiceUnavailable():
             return APIError(503, exc.code, exc.message)
         case AuthorizationUnavailable():

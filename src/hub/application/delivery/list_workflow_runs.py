@@ -1,25 +1,37 @@
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.delivery.provider import (
-    connector_for,
-    workflow_run,
-)
-from hub.application.interfaces.delivery import WorkflowRunProjection
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
 )
-from hub.application.interfaces.provider_execution import ExternalCall
+from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
+
+
+class WorkflowRunResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: str
+    workflow_id: str
+    workflow_name: str
+    status: str
+    conclusion: str | None
+    event: str
+    branch: str
+    commit_sha: str
+    web_url: str
+    created_at: datetime
+    updated_at: datetime
 
 
 class ListWorkflowRunsResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[WorkflowRunProjection, ...]
+    items: tuple[WorkflowRunResult, ...]
 
 
 class ListWorkflowRunsQuery(BaseModel, Query[ListWorkflowRunsResult]):
@@ -41,13 +53,32 @@ class ListWorkflowRunsHandler:
     async def prepare_external(
         self, query: ListWorkflowRunsQuery
     ) -> ExternalCall[ListWorkflowRunsResult]:
-        access = await connector_for(self.integrations, query.project_id, query.repository_id)
+        access = await self.integrations.get_repository_provider_access(
+            project_id=query.project_id, repository_id=query.repository_id
+        )
         github = self.github
 
         async def invoke() -> ListWorkflowRunsResult:
             rows = await github.list_workflow_runs(
-                access.credential.access_token, access.slug, query.workflow_id
+                access.access_token, access.slug, query.workflow_id
             )
-            return ListWorkflowRunsResult(items=tuple(workflow_run(row) for row in rows))
+            return ListWorkflowRunsResult(
+                items=tuple(
+                    WorkflowRunResult(
+                        id=row.id,
+                        workflow_id=row.workflow_id,
+                        workflow_name=row.workflow_name,
+                        status=row.status,
+                        conclusion=row.conclusion,
+                        event=row.event,
+                        branch=row.branch,
+                        commit_sha=row.commit_sha,
+                        web_url=row.web_url,
+                        created_at=row.created_at,
+                        updated_at=row.updated_at,
+                    )
+                    for row in rows
+                )
+            )
 
         return ExternalCall(invoke)

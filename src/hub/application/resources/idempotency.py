@@ -1,20 +1,14 @@
-"""Bounded client retry identity."""
+"""Stable request fingerprint encoding for persisted resource idempotency records."""
 
-import re
-from dataclasses import dataclass
-
-from hub.domain.errors import DomainError
-
-_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+import hashlib
+import json
+from dataclasses import asdict, is_dataclass
+from typing import Any, cast
 
 
-@dataclass(frozen=True, slots=True)
-class IdempotencyKey:
-    value: str
-
-    def __post_init__(self) -> None:
-        if not _KEY.fullmatch(self.value):
-            raise DomainError("Idempotency key is invalid.")
-
-    def __str__(self) -> str:
-        return self.value
+def request_fingerprint(value: object) -> str:
+    """Hash the persisted ledger encoding; changing it would break request replay."""
+    if isinstance(value, type) or not is_dataclass(value):
+        raise TypeError("Resource request fingerprints require a dataclass value")
+    payload = json.dumps(asdict(cast(Any, value)), sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()

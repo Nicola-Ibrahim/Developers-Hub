@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, delete, exists, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
     DatabaseEndpoint,
     DeletionObservation,

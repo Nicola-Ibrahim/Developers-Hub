@@ -6,8 +6,8 @@ from uuid import UUID
 
 from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
+    ListCatalogHandler,
     ListCatalogQuery,
-    ReadCatalogQueryHandler,
 )
 
 
@@ -17,7 +17,7 @@ class ReadCatalogTests(unittest.TestCase):
 
     def test_returns_disabled_option_for_authorized_project(self) -> None:
         result = asyncio.run(
-            ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
+            ListCatalogHandler(ApprovedPostgresCatalog()).execute(
                 ListCatalogQuery(project_id=self.project_id)
             )
         )
@@ -35,7 +35,7 @@ class ReadCatalogTests(unittest.TestCase):
 
         self.assertEqual(
             asyncio.run(
-                ReadCatalogQueryHandler(ApprovedPostgresCatalog()).execute(
+                ListCatalogHandler(ApprovedPostgresCatalog()).execute(
                     ListCatalogQuery(project_id=other_project)
                 )
             ).project_id,

@@ -1,15 +1,31 @@
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.resources import ResourceProjection, ResourceRepository
+from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetResourceResult(ResourceProjection):
-    pass
+class GetResourceResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    project_id: UUID
+    environment_id: UUID | None
+    owner_id: UUID
+    display_name: str
+    template_id: str
+    target_id: str
+    size_id: str
+    desired_state: str
+    status: str
+    revision: int
+    created_at: datetime
+    expires_at: datetime
+    failure_code: str | None
 
 
 class GetResourceQuery(BaseModel, Query[GetResourceResult]):
@@ -23,12 +39,12 @@ class GetResourceQuery(BaseModel, Query[GetResourceResult]):
 
 
 @query_handler(GetResourceQuery)
-class ReadResourceHandler:
-    def __init__(self, repository: ResourceRepository) -> None:
+class GetResourceHandler:
+    def __init__(self, repository: ResourceReader) -> None:
         self.repository = repository
 
     async def execute(self, query: GetResourceQuery) -> GetResourceResult:
-        resource = await self.repository.find_resource(query.resource_id)
-        if resource is None:
+        result = await self.repository.find_resource(query.resource_id)
+        if result is None:
             raise resource_not_found()
-        return GetResourceResult.model_validate(resource.model_dump())
+        return result

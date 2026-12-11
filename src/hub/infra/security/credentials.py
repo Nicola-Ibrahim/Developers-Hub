@@ -6,7 +6,7 @@ from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
     ProviderFailure,
     ResourceCredentialCipher,

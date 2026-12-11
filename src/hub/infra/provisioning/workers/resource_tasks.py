@@ -6,8 +6,10 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.interfaces.resources import ProvisioningQueue
-from hub.application.resources.workers.resource_operations.handler import (
+from hub.application.interfaces.provisioning import (
+    ProvisioningQueue,
+)
+from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
 from hub.infra.task_topics import RESOURCE_OPERATION

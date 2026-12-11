@@ -4,14 +4,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
     DatabaseEndpoint,
     DeletionObservation,
     ProviderFailure,
     ProvisioningJob,
 )
-from hub.application.resources.workers.resource_operations.handler import (
+from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
 

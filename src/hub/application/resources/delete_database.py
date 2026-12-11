@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError
+from hub.domain.errors import TransitionViolation
+from hub.domain.resources.operation import OperationStatus
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
@@ -14,7 +15,7 @@ class DatabaseDeletionRequested(BaseModel):
 
     resource_id: UUID
     operation_id: UUID
-    status: str
+    status: OperationStatus
 
 
 class DeleteDatabaseCommand(BaseModel, Command[DatabaseDeletionRequested]):
@@ -45,7 +46,7 @@ class DeleteDatabaseHandler:
                 operation_id=uuid4(),
                 now=now,
             )
-        except DomainError as error:
+        except TransitionViolation as error:
             raise HubApplicationError(
                 "invalid_resource_transition", error.message, kind="conflict"
             ) from error
@@ -56,6 +57,6 @@ class DeleteDatabaseHandler:
         accepted = await self.repository.save_deletion(deleting, operation, reason="requested")
         return DatabaseDeletionRequested(
             resource_id=accepted.resource_id,
-            operation_id=accepted.operation_id,
+            operation_id=accepted.id,
             status=accepted.status,
         )

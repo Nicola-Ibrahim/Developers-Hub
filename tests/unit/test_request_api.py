@@ -14,28 +14,21 @@ from pydantic import ValidationError
 from api.app import create_app
 from api.hub.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
-from hub.application.interfaces.operation_progress import (
-    OperationProgressReader,
-)
-from hub.application.interfaces.projects import (
-    EnvironmentProjection,
-    ProjectProjection,
-)
-from hub.application.interfaces.resources import (
-    OperationProjection,
-    ResourceProjection,
-)
 from hub.application.projects.get_project import (
     GetProjectQuery,
     GetProjectResult,
+    ProjectEnvironmentResult,
 )
 from hub.application.projects.list_projects import (
     ListProjectsQuery,
     ListProjectsResult,
+    ProjectEnvironment,
+    ProjectSummary,
 )
 from hub.application.resources.get_operation import (
     GetOperationQuery,
     GetOperationResult,
+    OperationProgressReader,
 )
 from hub.application.resources.get_resource import (
     GetResourceQuery,
@@ -44,6 +37,7 @@ from hub.application.resources.get_resource import (
 from hub.application.resources.list_resources import (
     ListResourcesQuery,
     ListResourcesResult,
+    ResourceSummary,
 )
 from hub.application.resources.request_database import (  # noqa: E501
     AcceptedDatabaseRequest,
@@ -104,7 +98,9 @@ class FakePlatformQueries:
         self._authorize(actor_id)
         self._raise_error("request")
         self.calls.append(("request_database", actor_id, project_id, command, key))
-        return AcceptedDatabaseRequest(resource_id=RESOURCE_ID, operation_id=OPERATION_ID)
+        return AcceptedDatabaseRequest(
+            resource_id=RESOURCE_ID, operation_id=OPERATION_ID, status="pending"
+        )
 
     async def projects(self, actor_id):
         self._authorize(actor_id)
@@ -115,40 +111,52 @@ class FakePlatformQueries:
             )
         )
 
-    async def project(self, actor_id, project_id) -> ProjectProjection:
+    async def project(self, actor_id, project_id) -> GetProjectResult:
         self._authorize(actor_id)
         self._raise_error("project")
         self.calls.append(("project", actor_id, project_id))
-        return GetProjectResult.model_validate(self._project_details(project_id).model_dump())
+        summary = self._project_details(project_id)
+        return GetProjectResult(
+            project_id=summary.project_id,
+            name=summary.name,
+            owning_team_id=summary.owning_team_id,
+            owning_team_name=summary.owning_team_name,
+            configured=summary.configured,
+            environments=tuple(
+                ProjectEnvironmentResult(id=item.id, name=item.name)
+                for item in summary.environments
+            ),
+        )
 
     @staticmethod
     def _project_details(project_id):
-        return ProjectProjection(
+        return ProjectSummary(
             project_id=project_id,
             name="demo",
             owning_team_id=uuid4(),
             owning_team_name="platform",
             configured=True,
-            environments=(EnvironmentProjection(id=ENVIRONMENT_ID, name="dev"),),
+            environments=(ProjectEnvironment(id=ENVIRONMENT_ID, name="dev"),),
         )
 
-    async def resources(self, actor_id, project_id, after, limit) -> tuple[ResourceProjection, ...]:
+    async def resources(self, actor_id, project_id, after, limit) -> ListResourcesResult:
         self._authorize(actor_id)
         self._raise_error("resources")
         self.calls.append(("resources", actor_id, project_id, after, limit))
-        return ListResourcesResult(items=(self._resource(),))
+        resource = self._resource()
+        return ListResourcesResult(items=(ResourceSummary(**resource.model_dump()),))
 
-    async def resource(self, actor_id, resource_id) -> ResourceProjection:
+    async def resource(self, actor_id, resource_id) -> GetResourceResult:
         self._authorize(actor_id)
         self._raise_error("resource")
         self.calls.append(("resource", actor_id, resource_id))
-        return GetResourceResult.model_validate(self._resource().model_dump())
+        return self._resource()
 
-    async def operation(self, actor_id, operation_id) -> OperationProjection:
+    async def operation(self, actor_id, operation_id) -> GetOperationResult:
         self._authorize(actor_id)
         self._raise_error("operation")
         self.calls.append(("operation", actor_id, operation_id))
-        return OperationProjection(
+        return GetOperationResult(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
             action="provision",
@@ -159,8 +167,8 @@ class FakePlatformQueries:
         )
 
     @staticmethod
-    def _resource() -> ResourceProjection:
-        return ResourceProjection(
+    def _resource() -> GetResourceResult:
+        return GetResourceResult(
             id=RESOURCE_ID,
             project_id=PROJECT_ID,
             owner_id=OWNER_ID,
@@ -196,8 +204,7 @@ class FakePlatformQueries:
         if isinstance(query, GetResourceQuery):
             return Result.ok(await self.resource(OWNER_ID, query.resource_id))
         if isinstance(query, GetOperationQuery):
-            result = await self.operation(OWNER_ID, query.operation_id)
-            return Result.ok(GetOperationResult.model_validate(result.model_dump()))
+            return Result.ok(await self.operation(OWNER_ID, query.operation_id))
         raise AssertionError(type(query))
 
 
@@ -409,7 +416,7 @@ def test_operation_events_stream_committed_snapshots_then_terminal_without_open_
         transaction_open = True
         queries._authorize(actor_id)
         queries.calls.append(("operation", actor_id, operation_id))
-        result = OperationProjection(
+        result = GetOperationResult(
             id=OPERATION_ID,
             resource_id=RESOURCE_ID,
             action="provision",
@@ -547,7 +554,11 @@ def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
     async def resources(actor_id, project_id, after, limit):
         rows = (first, second)
         return ListResourcesResult(
-            items=tuple(row for row in rows if after is None or row.id > after)
+            items=tuple(
+                ResourceSummary(**row.model_dump())
+                for row in rows
+                if after is None or row.id > after
+            )
         )
 
     monkeypatch.setattr(queries, "resources", resources)

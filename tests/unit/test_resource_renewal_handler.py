@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.interfaces.resources import AcceptedResourceRequest, ResourceProjection
 from hub.application.resources.delete_database import (
     DeleteDatabaseCommand,
     DeleteDatabaseHandler,
@@ -15,6 +14,7 @@ from hub.application.resources.renew_lease import (
     RenewDatabaseLeaseHandler,
 )
 from hub.application.shared.errors import HubApplicationError
+from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName, ResourceRevision
 from hub.domain.resources.specification import ResourceSpecification
 
@@ -40,28 +40,12 @@ def test_lease_renewal_orchestrates_domain_transition_and_persistence() -> None:
     repository = AsyncMock()
     repository.get_for_update.return_value = lifecycle
     repository.current_time.return_value = now + timedelta(minutes=5)
-    repository.save_renewal.side_effect = lambda resource: ResourceProjection(
-        id=resource.id,
-        project_id=resource.project_id,
-        environment_id=resource.environment_id,
-        owner_id=resource.owner_id,
-        display_name=resource.name.value,
-        template_id=resource.specification.template_id,
-        target_id=resource.specification.target_id,
-        size_id=resource.specification.size_id,
-        desired_state=resource.desired_state.value,
-        status=resource.status.value,
-        revision=resource.revision,
-        created_at=resource.created_at,
-        expires_at=resource.lease.expires_at,
-        failure_code=resource.failure_code,
-    )
+    repository.save_renewal.return_value = None
     command = RenewDatabaseLeaseCommand(
         resource_id=lifecycle.id,
         expected_revision=1,
         expires_at=now + timedelta(hours=1),
     )
-
     result = asyncio.run(RenewDatabaseLeaseHandler(repository).execute(command))
 
     assert result.id == lifecycle.id
@@ -102,7 +86,12 @@ def test_delete_handler_applies_domain_transition_before_durable_persistence() -
     repository.get_for_update.return_value = lifecycle
     repository.current_time.return_value = now
     repository.load_deletion_operation.return_value = None
-    repository.save_deletion.return_value = AcceptedResourceRequest(lifecycle.id, operation_id)
+    repository.save_deletion.return_value = ResourceOperation.deletion_requested(
+        operation_id=operation_id,
+        resource_id=lifecycle.id,
+        generation=lifecycle.generation + 1,
+        now=now,
+    )
     command = DeleteDatabaseCommand(
         resource_id=lifecycle.id,
     )

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from hub.domain.errors import DomainError, InvalidProjectRole
+from hub.domain.errors import DomainError, InvalidProjectRole, MembershipPolicyViolation
 
 
 class ProjectRole(StrEnum):
@@ -40,13 +40,17 @@ class ProjectMembershipPolicy:
 
     def require_user_deactivation(self, *, removing_admin: bool) -> None:
         if not self.may_remove_active_admin(removing_admin=removing_admin):
-            raise DomainError("A project must retain at least one active administrator")
+            raise MembershipPolicyViolation(
+                "A project must retain at least one active administrator"
+            )
 
     def require_first_admin(self, *, active_user: bool) -> None:
         if not active_user:
-            raise DomainError("An active user is required to bootstrap project administration.")
+            raise MembershipPolicyViolation(
+                "An active user is required to bootstrap project administration."
+            )
         if self.active_admin_count:
-            raise DomainError("Project already has an administrator.")
+            raise MembershipPolicyViolation("Project already has an administrator.")
 
     def require_membership_change(
         self,
@@ -59,8 +63,8 @@ class ProjectMembershipPolicy:
         if role is not None and role.value == "admin":
             return
         if actor_id == member_id:
-            raise DomainError("Ask another project administrator to change your role")
+            raise MembershipPolicyViolation("Ask another project administrator to change your role")
         if not self.may_remove_active_admin(
             removing_admin=current_role is not None and current_role.value == "admin"
         ):
-            raise DomainError("A project must retain at least one administrator")
+            raise MembershipPolicyViolation("A project must retain at least one administrator")

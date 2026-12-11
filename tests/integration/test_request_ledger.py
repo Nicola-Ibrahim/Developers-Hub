@@ -17,7 +17,6 @@ from hub.application.resources.catalog import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resources.idempotency import IdempotencyKey
 from hub.application.resources.request_database import (  # noqa: E501
     DatabaseRequest,
 )
@@ -26,6 +25,7 @@ from hub.domain.errors import DomainError
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
 from hub.domain.resources.specification import ResourceSpecification

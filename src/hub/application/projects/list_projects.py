@@ -1,16 +1,40 @@
+from abc import ABC, abstractmethod
 from typing import ClassVar
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.projects import ProjectProjection, ProjectRepository
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, query_handler
+
+
+class ProjectEnvironment(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    name: str
+
+
+class ProjectSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    name: str
+    owning_team_id: UUID | None
+    owning_team_name: str | None
+    configured: bool
+    environments: tuple[ProjectEnvironment, ...]
 
 
 class ListProjectsResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[ProjectProjection, ...]
+    items: tuple[ProjectSummary, ...]
+
+
+class ListProjectsReader(ABC):
+    @abstractmethod
+    async def list_projects(self, user_id: UUID) -> ListProjectsResult: ...
 
 
 class ListProjectsQuery(BaseModel, Query[ListProjectsResult]):
@@ -22,9 +46,9 @@ class ListProjectsQuery(BaseModel, Query[ListProjectsResult]):
 
 
 @query_handler(ListProjectsQuery)
-class ReadProjectsHandler:
-    def __init__(self, repository: ProjectRepository, principal: AuthenticatedPrincipal) -> None:
+class ListProjectsHandler:
+    def __init__(self, repository: ListProjectsReader, principal: AuthenticatedPrincipal) -> None:
         self.repository, self.principal = repository, principal
 
     async def execute(self, query: ListProjectsQuery) -> ListProjectsResult:
-        return ListProjectsResult(items=await self.repository.list_projects(self.principal.user_id))
+        return await self.repository.list_projects(self.principal.user_id)

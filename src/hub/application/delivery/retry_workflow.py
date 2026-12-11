@@ -3,12 +3,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.delivery.provider import connector_for
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
 )
-from hub.application.interfaces.provider_execution import ExternalCall
+from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
@@ -38,15 +37,14 @@ class RetryWorkflowHandler:
     async def prepare_external(
         self, command: RetryWorkflowCommand
     ) -> ExternalCall[WorkflowRunRetried]:
-        access = await connector_for(
-            self.integrations,
-            command.project_id,
-            command.repository_id,
+        access = await self.integrations.get_repository_provider_access(
+            project_id=command.project_id,
+            repository_id=command.repository_id,
         )
         github = self.github
 
         async def invoke() -> WorkflowRunRetried:
-            await github.retry_workflow(access.credential.access_token, access.slug, command.run_id)
+            await github.retry_workflow(access.access_token, access.slug, command.run_id)
             return WorkflowRunRetried(repository_id=command.repository_id, run_id=command.run_id)
 
         return ExternalCall(invoke)

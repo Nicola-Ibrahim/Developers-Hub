@@ -1,15 +1,44 @@
+from abc import ABC, abstractmethod
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.resources import OperationProjection, ResourceRepository
+from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import AuthorizationMetadata, Query, query_handler
+from shared.result import Result
 
 
-class GetOperationResult(OperationProjection):
-    pass
+class GetOperationResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    resource_id: UUID
+    action: str
+    status: str
+    attempts: int
+    next_attempt_at: datetime
+    error_code: str | None
+
+
+class OperationProgressSubscription(ABC):
+    """Wake-up hints; committed operation snapshots remain authoritative."""
+
+    @abstractmethod
+    async def wait(self, timeout: float) -> bool: ...
+
+
+class OperationProgressReader(ABC):
+    @abstractmethod
+    async def read(self, operation_id: UUID) -> Result[GetOperationResult]: ...
+
+    @abstractmethod
+    def subscribe(
+        self, operation_id: UUID
+    ) -> AbstractAsyncContextManager[OperationProgressSubscription]: ...
 
 
 class GetOperationQuery(BaseModel, Query[GetOperationResult]):
@@ -23,12 +52,12 @@ class GetOperationQuery(BaseModel, Query[GetOperationResult]):
 
 
 @query_handler(GetOperationQuery)
-class ReadOperationHandler:
-    def __init__(self, repository: ResourceRepository) -> None:
+class GetOperationHandler:
+    def __init__(self, repository: ResourceReader) -> None:
         self.repository = repository
 
     async def execute(self, query: GetOperationQuery) -> GetOperationResult:
-        operation = await self.repository.find_operation(query.operation_id)
-        if operation is None:
+        result = await self.repository.find_operation(query.operation_id)
+        if result is None:
             raise resource_not_found()
-        return GetOperationResult.model_validate(operation.model_dump())
+        return result

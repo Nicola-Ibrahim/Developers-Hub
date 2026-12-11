@@ -9,13 +9,11 @@ import psycopg
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from hub.application.interfaces.operation_progress import (
-    OperationProgressReader,
-    OperationProgressSubscription,
-)
-from hub.application.interfaces.resources import OperationProjection
 from hub.application.resources.get_operation import (
     GetOperationQuery,
+    GetOperationResult,
+    OperationProgressReader,
+    OperationProgressSubscription,
 )
 from hub.contracts import HubFacade as HubFacade
 from shared.db.settings import DatabaseSettings
@@ -33,7 +31,7 @@ class CurrentOperationProgressReader(OperationProgressReader):
     async def read(
         self,
         operation_id: UUID,
-    ) -> Result[OperationProjection]:
+    ) -> Result[GetOperationResult]:
         query = GetOperationQuery(operation_id=operation_id)
         return await self._module.query(query)
 

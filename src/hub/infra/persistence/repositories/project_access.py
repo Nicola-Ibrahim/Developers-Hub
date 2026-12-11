@@ -6,6 +6,11 @@ from sqlalchemy import Select, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.application.projects.list_project_members import (
+    ListProjectMembersReader,
+    ListProjectMembersResult,
+    ProjectMemberDetails,
+)
 from hub.contracts import HubAccountDeactivation
 from hub.domain.errors import DomainError
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
@@ -110,7 +115,7 @@ class SQLAlchemyProjectAccessRules(HubAccountDeactivation):
         )
 
 
-class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
+class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository, ListProjectMembersReader):
     def __init__(
         self,
         session: AsyncSession,
@@ -165,9 +170,7 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         )
         return project is not None
 
-    async def list_project_members(
-        self, *, project_id: UUID
-    ) -> tuple[tuple[UUID, str, str, bool], ...]:
+    async def list_project_members(self, *, project_id: UUID) -> ListProjectMembersResult:
         memberships = tuple(
             await self._session.execute(
                 select(ProjectMembershipRow.user_id, ProjectMembershipRow.role).where(
@@ -177,7 +180,14 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository):
         )
         profiles = await self._identity_users.profiles(tuple(user_id for user_id, _ in memberships))
         roles: dict[UUID, str] = {user_id: role for user_id, role in memberships}
-        return tuple(
-            (profile.user_id, profile.username, roles[profile.user_id], profile.active)
-            for profile in sorted(profiles, key=lambda item: item.username)
+        return ListProjectMembersResult(
+            items=tuple(
+                ProjectMemberDetails(
+                    user_id=profile.user_id,
+                    username=profile.username,
+                    role=roles[profile.user_id],
+                    is_active=profile.active,
+                )
+                for profile in sorted(profiles, key=lambda item: item.username)
+            )
         )

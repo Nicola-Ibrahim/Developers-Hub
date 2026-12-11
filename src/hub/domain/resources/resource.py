@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from hub.domain.errors import DomainError, TransitionViolation
+from hub.domain.errors import DomainError, ResourceNotReady, TransitionViolation
 from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.specification import ResourceSpecification
@@ -134,13 +134,13 @@ class Resource:
         if self.revision != expected_revision.value:
             raise ResourceRevisionConflict("Resource revision changed.")
         if self.desired_state is not DesiredState.RUNNING:
-            raise DomainError("A resource marked for deletion cannot be renewed.")
+            raise TransitionViolation("A resource marked for deletion cannot be renewed.")
         if self.status not in {
             ResourceStatus.PENDING,
             ResourceStatus.PROVISIONING,
             ResourceStatus.READY,
         }:
-            raise DomainError("Resource status does not allow lease renewal.")
+            raise TransitionViolation("Resource status does not allow lease renewal.")
         return replace(
             self,
             lease=self.lease.renew(requested_expiry, now=now),
@@ -187,7 +187,7 @@ class Resource:
             or existing.resource_generation != deleting.generation
             or existing.action != "delete"
         ):
-            raise DomainError("Deletion operation does not match the resource generation.")
+            raise TransitionViolation("Deletion operation does not match the resource generation.")
         if existing.status in {"failed", "cancelled"}:
             return deleting, existing.requeue(now), True
         return deleting, existing, False
@@ -288,7 +288,7 @@ class Resource:
             or self.desired_state is not DesiredState.RUNNING
             or self.lease.is_expired(now)
         ):
-            raise DomainError("Resource connection is not available.")
+            raise ResourceNotReady("Resource connection is not available.")
 
 
 class ResourceRevisionConflict(DomainError):

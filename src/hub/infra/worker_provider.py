@@ -4,12 +4,12 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend_settings import BackendSettings
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     LocalDatabaseProvider,
     ProvisioningQueue,
     ResourceCredentialCipher,
 )
-from hub.application.resources.workers.resource_operations.handler import (
+from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
 from hub.domain.resources.operation import OperationRetryPolicy

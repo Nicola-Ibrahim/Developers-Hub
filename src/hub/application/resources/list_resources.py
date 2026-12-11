@@ -1,18 +1,38 @@
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.resources import ResourceProjection, ResourceRepository
+from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.resources.resource import ResourceStatus
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
+class ResourceSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    project_id: UUID
+    environment_id: UUID | None
+    owner_id: UUID
+    display_name: str
+    template_id: str
+    target_id: str
+    size_id: str
+    desired_state: str
+    status: str
+    revision: int
+    created_at: datetime
+    expires_at: datetime
+    failure_code: str | None
+
+
 class ListResourcesResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[ResourceProjection, ...]
+    items: tuple[ResourceSummary, ...]
 
 
 class ListResourcesQuery(BaseModel, Query[ListResourcesResult]):
@@ -29,8 +49,8 @@ class ListResourcesQuery(BaseModel, Query[ListResourcesResult]):
 
 
 @query_handler(ListResourcesQuery)
-class ReadResourcesHandler:
-    def __init__(self, repository: ResourceRepository) -> None:
+class ListResourcesHandler:
+    def __init__(self, repository: ResourceReader) -> None:
         self.repository = repository
 
     async def execute(self, query: ListResourcesQuery) -> ListResourcesResult:
@@ -40,8 +60,6 @@ class ReadResourcesHandler:
             raise HubApplicationError(
                 "invalid_resource_status", "Resource status is invalid", kind="invalid"
             ) from error
-        return ListResourcesResult(
-            items=await self.repository.list_resources(
-                query.project_id, query.after, query.limit + 1, status=status
-            )
+        return await self.repository.list_resources(
+            query.project_id, query.after, query.limit + 1, status=status
         )

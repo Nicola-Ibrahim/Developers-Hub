@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from hub.domain.errors import DomainError, ResourceScopeMismatch
+from hub.domain.errors import DomainError, ResourceQuotaExceeded, ResourceScopeMismatch
 
 if TYPE_CHECKING:
     from hub.domain.resources.resource import Resource
@@ -38,7 +38,7 @@ class Capacity:
             used + added > allowed
             for used, allowed, added in zip(current, maximum, additions, strict=True)
         ):
-            raise DomainError("Resource quota would be exceeded.")
+            raise ResourceQuotaExceeded("Resource quota would be exceeded.")
 
 
 @dataclass(frozen=True, slots=True)

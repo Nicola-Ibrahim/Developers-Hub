@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     LocalDatabaseProvider,
     ProviderFailure,
     ProvisioningJob,

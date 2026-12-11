@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError
+from hub.domain.errors import MembershipPolicyViolation
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
@@ -62,7 +62,7 @@ class ManageProjectMembershipHandler:
             membership = None
             if role is not None:
                 membership = ProjectMembership(command.user_id, command.project_id, role)
-        except DomainError as error:
+        except MembershipPolicyViolation as error:
             raise HubApplicationError(
                 "membership_change_rejected", error.message, kind="conflict"
             ) from error

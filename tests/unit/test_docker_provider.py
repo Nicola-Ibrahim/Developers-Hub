@@ -10,7 +10,7 @@ import docker
 import pytest
 
 import hub.infra.provisioning.adapters.docker_postgres as docker_provider
-from hub.application.interfaces.resources import (
+from hub.application.interfaces.provisioning import (
     DatabaseCredentials,
     DatabaseEndpoint,
     ProviderFailure,

@@ -78,7 +78,9 @@ def test_project_member_query_is_read_only_and_project_scoped() -> None:
     class ReadRepository:
         async def list_project_members(self, *, project_id):
             self.project_id = project_id
-            return ()
+            from hub.application.projects.list_project_members import ListProjectMembersResult
+
+            return ListProjectMembersResult(items=())
 
     repository = ReadRepository()
     result = asyncio.run(

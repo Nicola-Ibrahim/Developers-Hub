@@ -1,15 +1,34 @@
+from abc import ABC, abstractmethod
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.projects import ProjectProjection, ProjectRepository
 from hub.application.shared.errors import resource_not_found
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetProjectResult(ProjectProjection):
-    pass
+class ProjectEnvironmentResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    id: UUID
+    name: str
+
+
+class GetProjectResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    name: str
+    owning_team_id: UUID | None
+    owning_team_name: str | None
+    configured: bool
+    environments: tuple[ProjectEnvironmentResult, ...]
+
+
+class GetProjectReader(ABC):
+    @abstractmethod
+    async def get_project(self, project_id: UUID) -> GetProjectResult | None: ...
 
 
 class GetProjectQuery(BaseModel, Query[GetProjectResult]):
@@ -23,12 +42,12 @@ class GetProjectQuery(BaseModel, Query[GetProjectResult]):
 
 
 @query_handler(GetProjectQuery)
-class ReadProjectHandler:
-    def __init__(self, repository: ProjectRepository) -> None:
+class GetProjectHandler:
+    def __init__(self, repository: GetProjectReader) -> None:
         self.repository = repository
 
     async def execute(self, query: GetProjectQuery) -> GetProjectResult:
-        project = await self.repository.get_project(query.project_id)
-        if project is None:
+        result = await self.repository.get_project(query.project_id)
+        if result is None:
             raise resource_not_found()
-        return GetProjectResult.model_validate(project.model_dump())
+        return result

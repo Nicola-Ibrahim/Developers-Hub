@@ -1,26 +1,24 @@
 """Accept an idempotent temporary database request."""
 
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import ClassVar
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.resources import RequestFingerprint, ResourceRepository
+from hub.application.interfaces.resources import ResourceRepository
 from hub.application.resources.catalog import (
     ApprovedPostgresCatalog,
 )
-from hub.application.resources.idempotency import IdempotencyKey
+from hub.application.resources.idempotency import request_fingerprint
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError, ResourceScopeMismatch
-from hub.domain.resources.capacity import ResourceAdmission
-from hub.domain.resources.operation import ResourceOperation
+from hub.domain.errors import ResourceQuotaExceeded, ResourceScopeMismatch
+from hub.domain.resources.idempotency import IdempotencyKey
+from hub.domain.resources.operation import OperationStatus, ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
 from hub.domain.resources.specification import ResourceSpecification
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
-
-__all__ = ["AcceptedDatabaseRequest"]
 
 
 class AcceptedDatabaseRequest(BaseModel):
@@ -28,7 +26,7 @@ class AcceptedDatabaseRequest(BaseModel):
 
     resource_id: UUID
     operation_id: UUID
-    status: Literal["pending", "running", "succeeded", "failed", "cancelled"] = "pending"
+    status: OperationStatus
 
 
 @dataclass(frozen=True)
@@ -60,13 +58,11 @@ class RequestDatabaseHandler:
         self,
         repository: ResourceRepository,
         catalog: ApprovedPostgresCatalog,
-        fingerprint: RequestFingerprint,
         installation_id: UUID | None,
         principal: AuthenticatedPrincipal,
     ) -> None:
         self.repository = repository
         self.catalog = catalog
-        self.fingerprint = fingerprint
         self.installation_id = installation_id
         self.principal = principal
 
@@ -74,7 +70,7 @@ class RequestDatabaseHandler:
         actor_id = self.principal.user_id
         idempotency_key = IdempotencyKey(command.idempotency_key)
         request = command.request
-        request_hash = self.fingerprint.for_value(request)
+        request_hash = request_fingerprint(request)
         replay = await self.repository.replay_request(
             project_id=command.project_id,
             actor_id=actor_id,
@@ -84,7 +80,7 @@ class RequestDatabaseHandler:
         if replay is not None:
             return AcceptedDatabaseRequest(
                 resource_id=replay.resource_id,
-                operation_id=replay.operation_id,
+                operation_id=replay.id,
                 status=replay.status,
             )
         option = self.catalog.require_option(
@@ -128,10 +124,10 @@ class RequestDatabaseHandler:
             key=idempotency_key,
             request_hash=request_hash,
         )
-        if not isinstance(admission, ResourceAdmission):
+        if isinstance(admission, ResourceOperation):
             return AcceptedDatabaseRequest(
                 resource_id=admission.resource_id,
-                operation_id=admission.operation_id,
+                operation_id=admission.id,
                 status=admission.status,
             )
         try:
@@ -142,7 +138,7 @@ class RequestDatabaseHandler:
                 "Resource request is outside the project scope",
                 kind="not_found",
             ) from error
-        except DomainError as error:
+        except ResourceQuotaExceeded as error:
             raise HubApplicationError(
                 "quota_exceeded", "Resource request exceeds configured capacity", kind="conflict"
             ) from error
@@ -162,6 +158,6 @@ class RequestDatabaseHandler:
         )
         return AcceptedDatabaseRequest(
             resource_id=accepted.resource_id,
-            operation_id=accepted.operation_id,
+            operation_id=accepted.id,
             status=accepted.status,
         )

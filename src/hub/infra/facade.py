@@ -7,12 +7,12 @@ from uuid import UUID
 from dishka import AsyncContainer, Scope
 
 from hub.application.integrations.list_repositories import ListRepositoriesQuery
-from hub.application.interfaces.provider_execution import (
+from hub.application.shared.errors import HubApplicationError, ledger_unavailable
+from hub.application.shared.external_execution import (
     ExternalCall,
     ExternalProviderOperation,
     ExternalResultPersistence,
 )
-from hub.application.shared.errors import CatalogForbidden, HubApplicationError, ledger_unavailable
 from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.errors import DomainError
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
@@ -41,7 +41,6 @@ ResultT = TypeVar("ResultT")
 ActionResultT = TypeVar("ActionResultT")
 _SYSTEM_SUBJECT = UUID(int=0)
 _EXPECTED_ERRORS = (
-    CatalogForbidden,
     HubApplicationError,
     DomainError,
     AuthenticationRequired,
@@ -91,7 +90,7 @@ class HubFacade(HubFacadeContract):
                             "system",
                             subject_type="system",
                         ),
-                        CatalogForbidden(),
+                        AuthorizationDenied(message="The token does not permit this action"),
                     )
                     return await mediator.execute(command)
 
@@ -306,7 +305,7 @@ class HubFacade(HubFacadeContract):
             return HubApplicationError(
                 "not_found", "Resource or project not found", kind="not_found"
             )
-        return CatalogForbidden()
+        return AuthorizationDenied(message="The token does not permit this action")
 
     def _assert_registered(self, operation: object) -> None:
         if isinstance(operation, Command):

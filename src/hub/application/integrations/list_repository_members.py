@@ -1,19 +1,30 @@
+from abc import ABC, abstractmethod
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.integrations import (
-    IntegrationRepository,
-    RepositoryMemberProjection,
-)
 from shared.mediator import AuthorizationMetadata, Query, query_handler
+
+
+class RepositoryMemberResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    user_id: UUID
+    role: str
 
 
 class ListRepositoryMembersResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[RepositoryMemberProjection, ...]
+    items: tuple[RepositoryMemberResult, ...]
+
+
+class ListRepositoryMembersReader(ABC):
+    @abstractmethod
+    async def list_repository_members(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> ListRepositoryMembersResult: ...
 
 
 class ListRepositoryMembersQuery(BaseModel, Query[ListRepositoryMembersResult]):
@@ -28,12 +39,10 @@ class ListRepositoryMembersQuery(BaseModel, Query[ListRepositoryMembersResult]):
 
 @query_handler(ListRepositoryMembersQuery)
 class ListRepositoryMembersHandler:
-    def __init__(self, repository: IntegrationRepository) -> None:
+    def __init__(self, repository: ListRepositoryMembersReader) -> None:
         self.repository = repository
 
     async def execute(self, query: ListRepositoryMembersQuery) -> ListRepositoryMembersResult:
-        return ListRepositoryMembersResult(
-            items=await self.repository.list_repository_members(
-                project_id=query.project_id, repository_id=query.repository_id
-            )
+        return await self.repository.list_repository_members(
+            project_id=query.project_id, repository_id=query.repository_id
         )

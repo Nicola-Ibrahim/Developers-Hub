@@ -12,10 +12,10 @@ from backend_settings import BackendSettings
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.projects.bootstrap_project_admin import BootstrapProjectAdminCommand
 from hub.application.resources.list_resources import (
-    ReadResourcesHandler,
+    ListResourcesHandler,
 )
 from hub.application.resources.read_connection import (
-    GetDatabaseConnectionQueryHandler,
+    GetDatabaseConnectionHandler,
 )
 from hub.application.resources.renew_lease import (
     RenewDatabaseLeaseHandler,
@@ -59,8 +59,8 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
                 for handler in (
                     RequestDatabaseHandler,
                     RenewDatabaseLeaseHandler,
-                    GetDatabaseConnectionQueryHandler,
-                    ReadResourcesHandler,
+                    GetDatabaseConnectionHandler,
+                    ListResourcesHandler,
                 ):
                     assert (await scope.get(handler)).repository is repository
                 handlers = (

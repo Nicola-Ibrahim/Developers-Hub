@@ -6,16 +6,24 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend_settings import BackendSettings
-from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
-from hub.application.interfaces.operation_progress import OperationProgressReader
-from hub.application.interfaces.project_directory import ProjectDirectory
+from hub.application.integrations.get_repository import GetRepositoryReader
+from hub.application.integrations.list_provider_integrations import ListProviderIntegrationsReader
+from hub.application.integrations.list_repositories import ListRepositoriesReader
+from hub.application.integrations.list_repository_members import ListRepositoryMembersReader
+from hub.application.interfaces.integrations import (
+    GitHubProvider,
+    IntegrationRepository,
+    ProviderCredentialCipher,
+)
 from hub.application.interfaces.projects import ProjectRepository
-from hub.application.interfaces.provider_credentials import ProviderCredentialCipher
 from hub.application.interfaces.resources import (
-    RequestFingerprint,
     ResourceRepository,
 )
+from hub.application.projects.get_project import GetProjectReader
+from hub.application.projects.list_projects import ListProjectsReader
 from hub.application.resources.catalog import ApprovedPostgresCatalog
+from hub.application.resources.get_operation import OperationProgressReader
+from hub.application.resources.reader import ResourceReader
 from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.infra.facade import HubFacade
@@ -26,10 +34,8 @@ from hub.infra.persistence.authorization_facts import (
     SQLAlchemyAuthorizationFactsReader,
 )
 from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
-from hub.infra.persistence.repositories.project_access_directory import SQLAlchemyProjectDirectory
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from hub.infra.security.fingerprint import Sha256RequestFingerprint
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.contracts import IdentityUserDirectory
@@ -104,25 +110,62 @@ class HubModule(Provider):
     def github_provider(self, settings: BackendSettings) -> GitHubProvider:
         return GitHubProviderAdapter(settings.github_api_url)
 
-    integration_repository = provide(
-        SQLAlchemyIntegrationRepository,
-        provides=IntegrationRepository,
-        scope=Scope.ACTION,
-    )
+    integration_repository = provide(SQLAlchemyIntegrationRepository, scope=Scope.ACTION)
 
-    project_directory = provide(
-        SQLAlchemyProjectDirectory, provides=ProjectDirectory, scope=Scope.ACTION
-    )
-    project_repository = provide(
-        SQLAlchemyProjectRepository,
-        provides=ProjectRepository,
-        scope=Scope.ACTION,
-    )
-    resource_repository = provide(
-        SQLAlchemyResourceRepository,
-        provides=ResourceRepository,
-        scope=Scope.ACTION,
-    )
-    request_fingerprint = provide(
-        Sha256RequestFingerprint, provides=RequestFingerprint, scope=Scope.APP
-    )
+    @provide(scope=Scope.ACTION, provides=IntegrationRepository)
+    def integration_write_repository(
+        self, repository: SQLAlchemyIntegrationRepository
+    ) -> IntegrationRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=GetRepositoryReader)
+    def get_repository_reader(
+        self, repository: SQLAlchemyIntegrationRepository
+    ) -> GetRepositoryReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=ListProviderIntegrationsReader)
+    def provider_integrations_reader(
+        self, repository: SQLAlchemyIntegrationRepository
+    ) -> ListProviderIntegrationsReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=ListRepositoriesReader)
+    def repositories_reader(
+        self, repository: SQLAlchemyIntegrationRepository
+    ) -> ListRepositoriesReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=ListRepositoryMembersReader)
+    def repository_members_reader(
+        self, repository: SQLAlchemyIntegrationRepository
+    ) -> ListRepositoryMembersReader:
+        return repository
+
+    project_repository = provide(SQLAlchemyProjectRepository, scope=Scope.ACTION)
+
+    @provide(scope=Scope.ACTION, provides=ProjectRepository)
+    def project_write_repository(
+        self, repository: SQLAlchemyProjectRepository
+    ) -> ProjectRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=GetProjectReader)
+    def get_project_reader(self, repository: SQLAlchemyProjectRepository) -> GetProjectReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=ListProjectsReader)
+    def list_projects_reader(self, repository: SQLAlchemyProjectRepository) -> ListProjectsReader:
+        return repository
+
+    resource_repository = provide(SQLAlchemyResourceRepository, scope=Scope.ACTION)
+
+    @provide(scope=Scope.ACTION, provides=ResourceRepository)
+    def resource_write_repository(
+        self, repository: SQLAlchemyResourceRepository
+    ) -> ResourceRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=ResourceReader)
+    def resource_reader(self, repository: SQLAlchemyResourceRepository) -> ResourceReader:
+        return repository

@@ -14,11 +14,9 @@ from fastapi.responses import StreamingResponse
 from api.core.dependencies import TargetCredentials
 from api.core.errors import error_responses, raise_application_error
 from api.hub.operations.schemas import OperationView
-from hub.application.interfaces.operation_progress import (
-    OperationProgressReader,
-)
 from hub.application.resources.get_operation import (
     GetOperationQuery,
+    OperationProgressReader,
 )
 from hub.contracts import HubFacade
 
