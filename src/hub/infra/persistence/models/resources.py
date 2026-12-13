@@ -34,12 +34,30 @@ class Resource(Base):
         CheckConstraint("revision >= 1 AND generation >= 1", name="positive_revisions"),
         CheckConstraint("expires_at > created_at", name="positive_lease"),
         CheckConstraint(
+            "(status = 'deleted' AND deleted_at IS NOT NULL) OR "
+            "(status != 'deleted' AND deleted_at IS NULL)",
+            name="deleted_at_lifecycle",
+        ),
+        CheckConstraint(
+            "failure_code IS NULL OR failure_code ~ '^[a-z][a-z0-9_]{0,79}$'",
+            name="failure_code",
+        ),
+        CheckConstraint(
+            "status NOT IN ('failed','cleanup_failed') OR failure_code IS NOT NULL",
+            name="failure_state_reason",
+        ),
+        CheckConstraint(
+            "status != 'deleted' OR failure_code IS NULL",
+            name="deleted_failure_code",
+        ),
+        CheckConstraint(
             "deletion_reason IS NULL OR deletion_reason IN "
             "('requested','expired','cancelled','pr_closed','provision_failed')",
             name="deletion_reason",
         ),
         Index("ix_resources_project_status", "project_id", "status"),
         Index("ix_resources_expiry", "desired_state", "expires_at"),
+        UniqueConstraint("project_id", "id", name="uq_resource_project_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

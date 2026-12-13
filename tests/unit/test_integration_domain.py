@@ -1,0 +1,213 @@
+from uuid import uuid4
+
+import pytest
+
+from hub.domain.errors import DomainError
+from hub.domain.integrations.access import RepositoryRole
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.projects.membership import ProjectMembership, ProjectRole
+
+
+def test_provider_integration_derives_repository_ownership_and_provider() -> None:
+    integration = ProviderIntegration(
+        id=uuid4(),
+        project_id=uuid4(),
+        provider=Provider.GITHUB,
+        external_account_id="developers-hub",
+        connected_by=uuid4(),
+    )
+
+    repository = integration.connect_repository(
+        repository_id=uuid4(),
+        provider_repository_id="1234",
+        slug="Developers-Hub/api",
+        web_url="https://github.com/Developers-Hub/api",
+        default_branch="main",
+    )
+
+    assert repository.project_id == integration.project_id
+    assert repository.integration_id == integration.id
+    assert repository.provider is integration.provider
+    assert repository.slug == RepositorySlug("developers-hub/api")
+
+
+def test_disconnected_provider_retains_identity_but_cannot_connect_repositories() -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+    disconnected = integration.disconnect()
+
+    assert disconnected.id == integration.id
+    assert disconnected.project_id == integration.project_id
+    assert not disconnected.connected
+    assert disconnected.disconnect() is disconnected
+    assert disconnected.reconnect(connected_by=uuid4()).connected
+
+    with pytest.raises(DomainError, match="disconnected provider"):
+        disconnected.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="1",
+            slug="owner/repo",
+            web_url="https://github.com/owner/repo",
+            default_branch="main",
+        )
+
+
+def test_repository_rejects_non_https_or_mismatched_github_url() -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+
+    with pytest.raises(DomainError, match="HTTPS"):
+        integration.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="1",
+            slug="owner/repo",
+            web_url="http://github.com/owner/repo",
+            default_branch="main",
+        )
+
+
+@pytest.mark.parametrize(
+    "web_url",
+    (
+        "https://github.com:invalid/owner/repo",
+        "https://[broken/owner/repo",
+    ),
+)
+def test_repository_translates_malformed_url_authority_to_domain_error(web_url: str) -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+
+    with pytest.raises(DomainError, match="HTTPS"):
+        integration.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="1",
+            slug="owner/repo",
+            web_url=web_url,
+            default_branch="main",
+        )
+
+
+def test_integration_domain_rejects_malformed_runtime_values() -> None:
+    with pytest.raises(DomainError):
+        RepositorySlug(None)  # type: ignore[arg-type]
+    with pytest.raises(DomainError):
+        ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, None, uuid4())  # type: ignore[arg-type]
+
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+    with pytest.raises(DomainError, match="HTTPS"):
+        integration.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="1",
+            slug="owner/repo",
+            web_url=None,  # type: ignore[arg-type]
+            default_branch="main",
+        )
+
+    with pytest.raises(DomainError, match="slug"):
+        integration.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="1",
+            slug="owner/repo",
+            web_url="https://github.com/owner/other",
+            default_branch="main",
+        )
+
+
+def test_repository_access_requires_membership_in_its_project() -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+    repository = integration.connect_repository(
+        repository_id=uuid4(),
+        provider_repository_id="1",
+        slug="owner/repo",
+        web_url="https://github.com/owner/repo",
+        default_branch="main",
+    )
+    membership = ProjectMembership(uuid4(), uuid4(), ProjectRole.DEVELOPER)
+
+    with pytest.raises(DomainError, match="owning project"):
+        repository.grant_access(membership=membership, role=RepositoryRole.EDITOR)
+
+    matching_membership = ProjectMembership(
+        membership.user_id, integration.project_id, ProjectRole.DEVELOPER
+    )
+    access = repository.grant_access(membership=matching_membership, role=RepositoryRole.VIEWER)
+    assert access.repository_id == repository.id
+    assert access.user_id == membership.user_id
+    assert access.role is RepositoryRole.VIEWER
+
+
+def test_repository_access_rejects_malformed_membership_and_repository_identity() -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+    with pytest.raises(DomainError, match="slug"):
+        Repository(
+            id=uuid4(),
+            project_id=integration.project_id,
+            integration_id=integration.id,
+            provider=integration.provider,
+            provider_repository_id="1",
+            slug=None,  # type: ignore[arg-type]
+            web_url="https://github.com/owner/repo",
+            default_branch="main",
+        )
+    with pytest.raises(DomainError, match="Provider repository identity"):
+        integration.connect_repository(
+            repository_id=uuid4(),
+            provider_repository_id="123\n456",
+            slug="owner/repo",
+            web_url="https://github.com/owner/repo",
+            default_branch="main",
+        )
+    repository = integration.connect_repository(
+        repository_id=uuid4(),
+        provider_repository_id="1",
+        slug="owner/repo",
+        web_url="https://github.com/owner/repo",
+        default_branch="main",
+    )
+    with pytest.raises(DomainError, match="valid project membership"):
+        repository.grant_access(
+            membership=object(),  # type: ignore[arg-type]
+            role=RepositoryRole.EDITOR,
+        )
+
+
+def test_repository_disconnect_retains_identity_and_reconnect_requires_same_owner() -> None:
+    integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+    repository = integration.connect_repository(
+        repository_id=uuid4(),
+        provider_repository_id="123",
+        slug="owner/repository",
+        web_url="https://github.com/owner/repository",
+        default_branch="main",
+    )
+    disconnected = repository.disconnect()
+
+    assert not disconnected.connected
+    assert disconnected.disconnect() is disconnected
+    with pytest.raises(DomainError, match="disconnected repository"):
+        disconnected.grant_access(
+            membership=ProjectMembership(uuid4(), integration.project_id, ProjectRole.DEVELOPER),
+            role=RepositoryRole.EDITOR,
+        )
+
+    refreshed_provider_state = integration.connect_repository(
+        repository_id=uuid4(),
+        provider_repository_id="123",
+        slug="Owner/Repository",
+        web_url="https://github.com/Owner/Repository",
+        default_branch="trunk",
+    )
+    reconnected = disconnected.reconnect(refreshed_provider_state)
+    assert reconnected.connected
+    assert reconnected.id == repository.id
+    assert reconnected.default_branch == "trunk"
+    with pytest.raises(DomainError, match="ownership"):
+        disconnected.reconnect(
+            ProviderIntegration(
+                uuid4(), integration.project_id, Provider.GITHUB, "other", uuid4()
+            ).connect_repository(
+                repository_id=uuid4(),
+                provider_repository_id="123",
+                slug="owner/repository",
+                web_url="https://github.com/owner/repository",
+                default_branch="main",
+            )
+        )

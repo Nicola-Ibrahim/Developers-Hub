@@ -4,8 +4,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.integrations.get_repository import GetRepositoryReader, GetRepositoryResult
@@ -28,18 +29,18 @@ from hub.application.interfaces.integrations import (
     IntegrationRepository,
     ProviderCredential,
     ProviderCredentialCipher,
-    RepositoryProviderAccess,
+    ProviderCredentialError,
 )
-from hub.application.shared.errors import HubApplicationError, ledger_unavailable
+from hub.application.shared.errors import ledger_unavailable
 from hub.domain.integrations.access import RepositoryAccess
-from hub.domain.integrations.integration import ProviderIntegration
-from hub.domain.integrations.repository import Repository
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.infra.persistence.models.integrations import (
     ProviderIntegrationRow,
     RepositoryAccessRow,
     RepositoryRow,
 )
-from hub.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow
+from hub.infra.persistence.models.project import ProjectRow
 
 
 class SQLAlchemyIntegrationRepository(
@@ -54,43 +55,79 @@ class SQLAlchemyIntegrationRepository(
         self.cipher = cipher
 
     async def connect_provider(
-        self, *, integration: ProviderIntegration, access_token: str, now: datetime
-    ) -> None:
-        cipher = self._required_cipher()
+        self, *, integration: ProviderIntegration, credential: ProviderCredential, now: datetime
+    ) -> bool:
         try:
-            row = ProviderIntegrationRow(
-                id=integration.id,
-                project_id=integration.project_id,
-                provider=integration.provider.value,
-                external_account_id=integration.external_account_id,
-                access_token_ciphertext=cipher.encrypt(integration.id, access_token),
-                credential_key_id=cipher.key_id,
-                connected_by=integration.connected_by,
-                created_at=now,
+            row = await self.session.scalar(
+                select(ProviderIntegrationRow)
+                .where(
+                    ProviderIntegrationRow.id == integration.id,
+                    ProviderIntegrationRow.project_id == integration.project_id,
+                )
+                .with_for_update()
             )
-            self.session.add(row)
-            await self.session.flush()
-        except IntegrityError as error:
-            raise HubApplicationError(
-                "connector_conflict", "This GitHub account is already connected", kind="conflict"
-            ) from error
+            cipher = self._required_cipher()
+            ciphertext = cipher.encrypt(integration.id, credential)
+            if row is None:
+                result = await self.session.execute(
+                    insert(ProviderIntegrationRow)
+                    .values(
+                        id=integration.id,
+                        project_id=integration.project_id,
+                        provider=integration.provider.value,
+                        external_account_id=integration.external_account_id,
+                        credential_ciphertext=ciphertext,
+                        credential_key_id=cipher.key_id,
+                        connected_by=integration.connected_by,
+                        connected=integration.connected,
+                        created_at=now,
+                    )
+                    .on_conflict_do_nothing()
+                )
+                return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+            if (
+                row.connected
+                or row.provider != integration.provider.value
+                or row.external_account_id != integration.external_account_id
+            ):
+                return False
+            result = await self.session.execute(
+                update(ProviderIntegrationRow)
+                .where(
+                    ProviderIntegrationRow.id == integration.id,
+                    ProviderIntegrationRow.project_id == integration.project_id,
+                    ProviderIntegrationRow.connected.is_(False),
+                    ProviderIntegrationRow.provider == integration.provider.value,
+                    ProviderIntegrationRow.external_account_id == integration.external_account_id,
+                )
+                .values(
+                    credential_ciphertext=ciphertext,
+                    credential_key_id=cipher.key_id,
+                    connected_by=integration.connected_by,
+                    connected=integration.connected,
+                    created_at=now,
+                )
+            )
+            return bool(result.rowcount == 1)  # type: ignore[attr-defined]
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def disconnect_provider(self, *, project_id: UUID, connector_id: UUID) -> None:
+    async def disconnect_provider(self, integration: ProviderIntegration) -> bool:
         try:
             result = await self.session.execute(
-                delete(ProviderIntegrationRow).where(
-                    ProviderIntegrationRow.id == connector_id,
-                    ProviderIntegrationRow.project_id == project_id,
+                update(ProviderIntegrationRow)
+                .where(
+                    ProviderIntegrationRow.id == integration.id,
+                    ProviderIntegrationRow.project_id == integration.project_id,
+                    ProviderIntegrationRow.connected.is_(True),
+                )
+                .values(
+                    connected=integration.connected,
+                    credential_ciphertext=b"",
+                    credential_key_id="",
                 )
             )
-            if result.rowcount == 0:  # type: ignore[attr-defined]
-                raise HubApplicationError(
-                    "connector_not_found", "GitHub connector was not found", kind="not_found"
-                )
-        except HubApplicationError:
-            raise
+            return bool(result.rowcount == 1)  # type: ignore[attr-defined]
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
@@ -108,7 +145,7 @@ class SQLAlchemyIntegrationRepository(
 
     async def get_provider_credential(
         self, *, project_id: UUID, connector_id: UUID
-    ) -> ProviderCredential:
+    ) -> ProviderCredential | None:
         row = await self.session.scalar(
             select(ProviderIntegrationRow)
             .where(
@@ -118,62 +155,191 @@ class SQLAlchemyIntegrationRepository(
             .with_for_update(read=True)
         )
         if row is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
+            return None
         return self._integration_credential(row)
 
-    def _integration_credential(self, row: ProviderIntegrationRow) -> ProviderCredential:
-        cipher = self._required_cipher()
-        return ProviderCredential(
-            cipher.decrypt(row.id, row.access_token_ciphertext, row.credential_key_id)
+    async def get_provider_integration(
+        self, *, project_id: UUID, connector_id: UUID
+    ) -> ProviderIntegration | None:
+        row = await self.session.scalar(
+            select(ProviderIntegrationRow)
+            .where(
+                ProviderIntegrationRow.id == connector_id,
+                ProviderIntegrationRow.project_id == project_id,
+            )
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        return ProviderIntegration(
+            id=row.id,
+            project_id=row.project_id,
+            provider=Provider(row.provider),
+            external_account_id=row.external_account_id,
+            connected_by=row.connected_by,
+            connected=row.connected,
         )
 
-    async def connect_repository(self, repository: Repository) -> None:
-        connector = await self.session.scalar(
-            select(ProviderIntegrationRow).where(
-                ProviderIntegrationRow.id == repository.integration_id,
-                ProviderIntegrationRow.project_id == repository.project_id,
-                ProviderIntegrationRow.provider == repository.provider.value,
+    async def list_repositories_for_connector(
+        self, *, project_id: UUID, connector_id: UUID
+    ) -> tuple[Repository, ...]:
+        rows = await self.session.scalars(
+            select(RepositoryRow)
+            .where(
+                RepositoryRow.project_id == project_id,
+                RepositoryRow.connector_id == connector_id,
             )
+            .order_by(RepositoryRow.id)
+            .with_for_update()
         )
-        if connector is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
+        return tuple(self._repository_from_row(row) for row in rows)
+
+    async def get_provider_integration_by_account(
+        self, *, project_id: UUID, provider: str, external_account_id: str
+    ) -> ProviderIntegration | None:
+        row = await self.session.scalar(
+            select(ProviderIntegrationRow)
+            .where(
+                ProviderIntegrationRow.project_id == project_id,
+                ProviderIntegrationRow.provider == provider,
+                ProviderIntegrationRow.external_account_id == external_account_id,
             )
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        return ProviderIntegration(
+            id=row.id,
+            project_id=row.project_id,
+            provider=Provider(row.provider),
+            external_account_id=row.external_account_id,
+            connected_by=row.connected_by,
+            connected=row.connected,
+        )
+
+    def _integration_credential(self, row: ProviderIntegrationRow) -> ProviderCredential | None:
+        if not row.credential_ciphertext or not row.credential_key_id:
+            return None
+        cipher = self._required_cipher()
+        return cipher.decrypt(row.id, row.credential_ciphertext, row.credential_key_id)
+
+    async def connect_repository(self, repository: Repository) -> bool:
         try:
-            row = RepositoryRow(
-                id=repository.id,
-                project_id=repository.project_id,
-                connector_id=repository.integration_id,
-                provider=repository.provider.value,
-                provider_repository_id=repository.provider_repository_id,
-                slug=repository.slug.value,
-                web_url=repository.web_url,
-                default_branch=repository.default_branch,
+            row = await self.session.scalar(
+                select(RepositoryRow)
+                .where(
+                    RepositoryRow.project_id == repository.project_id,
+                    RepositoryRow.provider == repository.provider.value,
+                    RepositoryRow.provider_repository_id == repository.provider_repository_id,
+                )
+                .with_for_update()
             )
-            self.session.add(row)
-            await self.session.flush()
-        except IntegrityError as error:
-            raise HubApplicationError(
-                "repository_already_connected",
-                "Repository is already connected to this project",
-                kind="conflict",
-            ) from error
+            if row is None:
+                result = await self.session.execute(
+                    insert(RepositoryRow)
+                    .values(
+                        id=repository.id,
+                        project_id=repository.project_id,
+                        connector_id=repository.integration_id,
+                        provider=repository.provider.value,
+                        provider_repository_id=repository.provider_repository_id,
+                        slug=repository.slug.value,
+                        web_url=repository.web_url,
+                        default_branch=repository.default_branch,
+                        connected=repository.connected,
+                        connected_at=func.now(),
+                    )
+                    .on_conflict_do_nothing()
+                )
+                return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+            if (
+                row.id != repository.id
+                or row.connector_id != repository.integration_id
+                or row.connected
+            ):
+                return False
+            result = await self.session.execute(
+                update(RepositoryRow)
+                .where(
+                    RepositoryRow.id == repository.id,
+                    RepositoryRow.project_id == repository.project_id,
+                    RepositoryRow.connector_id == repository.integration_id,
+                    RepositoryRow.provider == repository.provider.value,
+                    RepositoryRow.provider_repository_id == repository.provider_repository_id,
+                    RepositoryRow.connected.is_(False),
+                )
+                .values(
+                    slug=repository.slug.value,
+                    web_url=repository.web_url,
+                    default_branch=repository.default_branch,
+                    connected=repository.connected,
+                    connected_at=func.now(),
+                )
+            )
+            return bool(result.rowcount == 1)  # type: ignore[attr-defined]
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
-    async def disconnect_repository(self, *, project_id: UUID, repository_id: UUID) -> None:
-        result = await self.session.execute(
-            delete(RepositoryRow).where(
+    async def get_repository_state(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> Repository | None:
+        row = await self.session.scalar(
+            select(RepositoryRow)
+            .where(
                 RepositoryRow.id == repository_id,
                 RepositoryRow.project_id == project_id,
             )
+            .with_for_update()
         )
-        if result.rowcount == 0:  # type: ignore[attr-defined]
-            raise HubApplicationError(
-                "repository_not_found", "Connected repository was not found", kind="not_found"
+        return None if row is None else self._repository_from_row(row)
+
+    async def get_repository_by_provider_id(
+        self, *, project_id: UUID, connector_id: UUID, provider_repository_id: str
+    ) -> Repository | None:
+        row = await self.session.scalar(
+            select(RepositoryRow)
+            .where(
+                RepositoryRow.project_id == project_id,
+                RepositoryRow.connector_id == connector_id,
+                RepositoryRow.provider_repository_id == provider_repository_id,
             )
+            .with_for_update()
+        )
+        return None if row is None else self._repository_from_row(row)
+
+    async def connected_provider_repository_ids(
+        self, *, project_id: UUID, connector_id: UUID
+    ) -> frozenset[str]:
+        rows = await self.session.scalars(
+            select(RepositoryRow.provider_repository_id).where(
+                RepositoryRow.project_id == project_id,
+                RepositoryRow.connector_id == connector_id,
+                RepositoryRow.connected.is_(True),
+            )
+        )
+        return frozenset(rows)
+
+    async def save_repository(self, repository: Repository) -> bool:
+        result = await self.session.execute(
+            update(RepositoryRow)
+            .where(
+                RepositoryRow.id == repository.id,
+                RepositoryRow.project_id == repository.project_id,
+            )
+            .values(connected=repository.connected)
+        )
+        return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+
+    async def revoke_all_repository_access(self, *, project_id: UUID, repository_id: UUID) -> None:
+        repository_ids = select(RepositoryRow.id).where(
+            RepositoryRow.project_id == project_id,
+            RepositoryRow.id == repository_id,
+        )
+        await self.session.execute(
+            delete(RepositoryAccessRow).where(
+                RepositoryAccessRow.repository_id == repository_ids.scalar_subquery()
+            )
+        )
 
     async def get_repository(
         self, *, project_id: UUID, repository_id: UUID
@@ -195,6 +361,7 @@ class SQLAlchemyIntegrationRepository(
             slug=row.slug,
             web_url=row.web_url,
             default_branch=row.default_branch,
+            connected=row.connected,
         )
 
     async def list_repositories(
@@ -226,59 +393,31 @@ class SQLAlchemyIntegrationRepository(
                     slug=row.slug,
                     web_url=row.web_url,
                     default_branch=row.default_branch,
+                    connected=row.connected,
                 )
                 for row in rows
             )
         )
 
-    async def grant_repository_access(self, *, project_id: UUID, access: RepositoryAccess) -> None:
-        project = await self.session.scalar(
-            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
+    async def grant_repository_access(self, access: RepositoryAccess) -> None:
+        statement = insert(RepositoryAccessRow).values(
+            project_id=access.project_id,
+            repository_id=access.repository_id,
+            user_id=access.user_id,
+            role=access.role.value,
         )
-        if project is None:
-            raise HubApplicationError(
-                "project_not_found", "Project was not found", kind="not_found"
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[
+                    RepositoryAccessRow.repository_id,
+                    RepositoryAccessRow.user_id,
+                ],
+                set_={
+                    "project_id": statement.excluded.project_id,
+                    "role": access.role.value,
+                },
             )
-        repository = await self.session.scalar(
-            select(RepositoryRow)
-            .where(
-                RepositoryRow.id == access.repository_id,
-                RepositoryRow.project_id == project_id,
-            )
-            .with_for_update()
         )
-        if repository is None:
-            raise HubApplicationError(
-                "repository_not_found", "Connected repository was not found", kind="not_found"
-            )
-        row = await self.session.get(RepositoryAccessRow, (access.repository_id, access.user_id))
-        if row is None:
-            self.session.add(
-                RepositoryAccessRow(
-                    repository_id=access.repository_id,
-                    user_id=access.user_id,
-                    role=access.role.value,
-                )
-            )
-        else:
-            row.role = access.role.value
-        await self.session.flush()
-
-    async def project_member_exists(self, *, project_id: UUID, user_id: UUID) -> bool:
-        project = await self.session.scalar(
-            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
-        )
-        if project is None:
-            return False
-        membership = await self.session.scalar(
-            select(ProjectMembershipRow)
-            .where(
-                ProjectMembershipRow.project_id == project_id,
-                ProjectMembershipRow.user_id == user_id,
-            )
-            .with_for_update(read=True)
-        )
-        return membership is not None
 
     async def revoke_repository_access(
         self, *, project_id: UUID, repository_id: UUID, user_id: UUID
@@ -305,9 +444,23 @@ class SQLAlchemyIntegrationRepository(
             )
         )
 
+    async def find_repositories_by_provider_id(
+        self, *, provider_repository_id: str
+    ) -> tuple[Repository, ...]:
+        try:
+            rows = await self.session.scalars(
+                select(RepositoryRow).where(
+                    RepositoryRow.provider == Provider.GITHUB.value,
+                    RepositoryRow.provider_repository_id == provider_repository_id,
+                )
+            )
+            return tuple(self._repository_from_row(row) for row in rows)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
     async def list_repository_members(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> ListRepositoryMembersResult:
+    ) -> ListRepositoryMembersResult | None:
         exists = await self.session.scalar(
             select(RepositoryRow.id).where(
                 RepositoryRow.id == repository_id,
@@ -315,9 +468,7 @@ class SQLAlchemyIntegrationRepository(
             )
         )
         if exists is None:
-            raise HubApplicationError(
-                "repository_not_found", "Connected repository was not found", kind="not_found"
-            )
+            return None
         rows = await self.session.scalars(
             select(RepositoryAccessRow)
             .where(RepositoryAccessRow.repository_id == repository_id)
@@ -326,28 +477,6 @@ class SQLAlchemyIntegrationRepository(
         return ListRepositoryMembersResult(
             items=tuple(RepositoryMemberResult(user_id=row.user_id, role=row.role) for row in rows)
         )
-
-    async def get_repository_provider_access(
-        self, *, project_id: UUID, repository_id: UUID
-    ) -> RepositoryProviderAccess:
-        result = await self.session.execute(
-            select(RepositoryRow, ProviderIntegrationRow)
-            .join(ProviderIntegrationRow, ProviderIntegrationRow.id == RepositoryRow.connector_id)
-            .where(
-                RepositoryRow.id == repository_id,
-                RepositoryRow.project_id == project_id,
-                ProviderIntegrationRow.project_id == project_id,
-            )
-            .with_for_update(read=True)
-        )
-        found = result.first()
-        if found is None:
-            raise HubApplicationError(
-                "repository_not_found", "Connected repository was not found", kind="not_found"
-            )
-        repository, connector = found
-        credential = self._integration_credential(connector)
-        return RepositoryProviderAccess(repository.slug, credential.access_token)
 
     @staticmethod
     def _provider_integration_result(row: ProviderIntegrationRow) -> ProviderIntegrationDetails:
@@ -358,13 +487,24 @@ class SQLAlchemyIntegrationRepository(
             account=row.external_account_id,
             connected_by=row.connected_by,
             connected_at=row.created_at,
+            connected=row.connected,
+        )
+
+    @staticmethod
+    def _repository_from_row(row: RepositoryRow) -> Repository:
+        return Repository(
+            id=row.id,
+            project_id=row.project_id,
+            integration_id=row.connector_id,
+            provider=Provider(row.provider),
+            provider_repository_id=row.provider_repository_id,
+            slug=RepositorySlug(row.slug),
+            web_url=row.web_url,
+            default_branch=row.default_branch,
+            connected=row.connected,
         )
 
     def _required_cipher(self) -> ProviderCredentialCipher:
         if self.cipher is None:
-            raise HubApplicationError(
-                "credential_encryption_unavailable",
-                "Provider credential encryption is not configured",
-                kind="unavailable",
-            )
+            raise ProviderCredentialError("credential_encryption_unavailable")
         return self.cipher

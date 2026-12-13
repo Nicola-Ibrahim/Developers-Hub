@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.authorization import authorization_facts
 from hub.infra.persistence.authorization import (
+    deployment_repository_for_operation,
     repository_role_for_operation,
     target_project_id,
     trusted_ownership_facts,
@@ -74,6 +75,13 @@ class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
             facts = replace(facts, target_exists=connector is not None)
 
         repository_id = getattr(operation, "repository_id", None)
+        deployment_id = getattr(operation, "deployment_id", None)
+        if isinstance(deployment_id, UUID) and actual_project is not None:
+            repository_id = await deployment_repository_for_operation(
+                self._session,
+                project_id=actual_project,
+                deployment_id=deployment_id,
+            )
         if isinstance(repository_id, UUID) and actual_project is not None:
             exists, repository_role = await repository_role_for_operation(
                 self._session,

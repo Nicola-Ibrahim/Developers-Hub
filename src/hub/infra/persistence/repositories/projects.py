@@ -2,13 +2,12 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.projects import (
-    ProjectReferences,
     ProjectRepository,
 )
 from hub.application.projects.get_project import (
@@ -25,8 +24,12 @@ from hub.application.projects.list_projects import (
 from hub.application.shared.errors import ledger_unavailable
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
-from hub.infra.persistence.models.project import ProjectEnvironmentRow
-from hub.infra.persistence.models.project_access import ProjectMembershipRow, ProjectRow, TeamRow
+from hub.infra.persistence.models.project import (
+    ProjectEnvironmentRow,
+    ProjectMembershipRow,
+    ProjectRow,
+    TeamRow,
+)
 from shared.db.unit_of_work import DatabaseUnavailable
 
 
@@ -36,7 +39,13 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def register_references(self, project_name: str, team_name: str) -> ProjectReferences:
+    async def lock_registration(self, project_name: str) -> None:
+        """Serialize creation for the globally unique project name in this transaction."""
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(project_name, 0)))
+        )
+
+    async def ensure_team(self, team_name: str) -> UUID:
         await self._session.execute(
             insert(TeamRow)
             .values(name=team_name)
@@ -47,17 +56,7 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
         )
         if team is None:
             raise DatabaseUnavailable()
-        await self._session.execute(
-            insert(ProjectRow)
-            .values(name=project_name)
-            .on_conflict_do_nothing(index_elements=[ProjectRow.name])
-        )
-        project = await self._session.scalar(
-            select(ProjectRow).where(ProjectRow.name == project_name).with_for_update()
-        )
-        if project is None:
-            raise DatabaseUnavailable()
-        return ProjectReferences(project_id=project.id, team_id=team.id)
+        return team.id
 
     async def get(self, project_id: UUID) -> Project | None:
         try:
@@ -75,11 +74,25 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
                 row.owning_team_id,
                 TeamName(row.owning_team_name) if row.owning_team_name else None,
                 tuple(
-                    Environment(item.id, project_id, EnvironmentName(item.name))
+                    Environment(
+                        item.id,
+                        project_id,
+                        EnvironmentName(item.name),
+                        item.maximum_lifetime_seconds,
+                    )
                     for item in environments
                 ),
                 row.configured,
             )
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def get_by_name(self, project_name: str) -> Project | None:
+        try:
+            row = await self._session.scalar(
+                select(ProjectRow).where(ProjectRow.name == project_name).with_for_update()
+            )
+            return None if row is None else await self.get(row.id)
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
@@ -102,18 +115,32 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
                 project.owning_team_name.value if project.owning_team_name else None
             )
             row.configured = project.configured
-            existing_names = set(
+            existing_environments = tuple(
                 await self._session.scalars(
-                    select(ProjectEnvironmentRow.name).where(
-                        ProjectEnvironmentRow.project_id == project.id
-                    )
+                    select(ProjectEnvironmentRow)
+                    .where(ProjectEnvironmentRow.project_id == project.id)
+                    .with_for_update()
                 )
             )
-            self._session.add_all(
-                environment
-                for environment in self._environment_rows(project)
-                if environment.name not in existing_names
-            )
+            existing_by_id = {item.id: item for item in existing_environments}
+            desired_ids = {environment.id for environment in project.environments}
+            for environment in project.environments:
+                existing = existing_by_id.get(environment.id)
+                if existing is None:
+                    self._session.add(
+                        ProjectEnvironmentRow(
+                            id=environment.id,
+                            project_id=project.id,
+                            name=environment.name.value,
+                            maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
+                        )
+                    )
+                else:
+                    existing.name = environment.name.value
+                    existing.maximum_lifetime_seconds = environment.maximum_lifetime_seconds
+            for existing in existing_environments:
+                if existing.id not in desired_ids:
+                    await self._session.delete(existing)
             await self._session.flush()
             return True
         except IntegrityError as error:
@@ -148,7 +175,13 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
             for project, environment in rows:
                 details = grouped.setdefault(project.id, (project, []))
                 if environment is not None:
-                    details[1].append(ProjectEnvironment(id=environment.id, name=environment.name))
+                    details[1].append(
+                        ProjectEnvironment(
+                            id=environment.id,
+                            name=environment.name,
+                            maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
+                        )
+                    )
             return ListProjectsResult(
                 items=tuple(
                     ProjectSummary(
@@ -182,6 +215,7 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
                 id=environment.id,
                 project_id=project.id,
                 name=environment.name.value,
+                maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
             )
             for environment in project.environments
         ]
@@ -202,6 +236,11 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
             owning_team_name=row.owning_team_name,
             configured=row.configured,
             environments=tuple(
-                ProjectEnvironmentResult(id=item.id, name=item.name) for item in environments
+                ProjectEnvironmentResult(
+                    id=item.id,
+                    name=item.name,
+                    maximum_lifetime_seconds=item.maximum_lifetime_seconds,
+                )
+                for item in environments
             ),
         )

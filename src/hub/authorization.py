@@ -32,6 +32,7 @@ def authorization_facts(
                 "operation_id",
                 "workflow_run_id",
                 "deployment_id",
+                "instance_id",
                 "project_id",
             )
             if isinstance(getattr(command_or_query, key, None), UUID)

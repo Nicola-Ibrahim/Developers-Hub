@@ -4,10 +4,15 @@ from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration, R
 from hub.domain.resources.lease import ResourceLease
 from hub.domain.resources.operation import OperationRetryPolicy, ResourceOperation
 from hub.domain.resources.resource import Resource
-from hub.domain.resources.specification import ResourceSpecification
+from hub.domain.resources.specification import (
+    DatabaseSpecification,
+    ResourceSpecification,
+    VirtualMachineSpecification,
+)
 
 __all__ = [
     "Capacity",
+    "DatabaseSpecification",
     "OperationRetryPolicy",
     "ProjectQuotaConfiguration",
     "Resource",
@@ -15,4 +20,5 @@ __all__ = [
     "ResourceLease",
     "ResourceOperation",
     "ResourceSpecification",
+    "VirtualMachineSpecification",
 ]

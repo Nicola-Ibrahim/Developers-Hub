@@ -9,6 +9,8 @@ _UTC = UTC
 
 
 def _require_utc(value: datetime, *, field: str) -> datetime:
+    if not isinstance(value, datetime):
+        raise LeaseViolation(f"{field} must be a datetime.")
     if value.tzinfo is None or value.utcoffset() is None:
         raise LeaseViolation(f"{field} must be a timezone-aware UTC datetime.")
     if value.utcoffset() != timedelta(0):
@@ -71,6 +73,18 @@ class ResourceLease:
         if requested > maximum:
             raise LeaseViolation("Requested expiry exceeds the maximum resource lifetime.")
         return ResourceLease(self.created_at, requested, self.max_lifetime_seconds)
+
+    def cap_maximum_lifetime(self, maximum_lifetime_seconds: int) -> "ResourceLease":
+        if (
+            isinstance(maximum_lifetime_seconds, bool)
+            or not isinstance(maximum_lifetime_seconds, int)
+            or maximum_lifetime_seconds <= 0
+            or maximum_lifetime_seconds > self.max_lifetime_seconds
+        ):
+            raise LeaseViolation("Maximum resource lifetime cap is invalid.")
+        if self.expires_at > self.created_at + timedelta(seconds=maximum_lifetime_seconds):
+            raise LeaseViolation("Requested lease exceeds the maximum resource lifetime.")
+        return ResourceLease(self.created_at, self.expires_at, maximum_lifetime_seconds)
 
     def rebase(self, accepted_at: datetime) -> "ResourceLease":
         accepted = _require_utc(accepted_at, field="accepted_at")

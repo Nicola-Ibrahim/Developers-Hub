@@ -1,15 +1,20 @@
 from typing import ClassVar
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from identity.application.interfaces.users import UserProfile, UserRepository
+from identity.application.interfaces.users import UserRepository
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import SessionAuthenticationRejected
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class GetProfileResult(UserProfile):
-    pass
+class GetProfileResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    user_id: UUID
+    username: str
+    display_name: str | None
 
 
 class GetProfileQuery(BaseModel, Query[GetProfileResult]):
@@ -30,4 +35,9 @@ class GetProfileHandler:
         profile = await self.users.get_profile(self.principal.user_id)
         if profile is None:
             raise SessionAuthenticationRejected()
-        return GetProfileResult.model_validate(profile.model_dump())
+        username, display_name = profile
+        return GetProfileResult(
+            user_id=self.principal.user_id,
+            username=username,
+            display_name=display_name,
+        )

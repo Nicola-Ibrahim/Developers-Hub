@@ -1,5 +1,6 @@
 """Hub bounded-context Dishka module."""
 
+from datetime import timedelta
 from uuid import UUID
 
 from dishka import AsyncContainer, Provider, Scope, provide
@@ -10,6 +11,20 @@ from hub.application.integrations.get_repository import GetRepositoryReader
 from hub.application.integrations.list_provider_integrations import ListProviderIntegrationsReader
 from hub.application.integrations.list_repositories import ListRepositoriesReader
 from hub.application.integrations.list_repository_members import ListRepositoryMembersReader
+from hub.application.interfaces.delivery import (
+    BuildLogReader,
+    BuildRepository,
+    BuildTaskScheduler,
+    DeploymentLogReader,
+    DeploymentReader,
+    DeploymentRepository,
+    DeploymentTaskScheduler,
+)
+from hub.application.interfaces.environments import (
+    EnvironmentInstanceReader,
+    EnvironmentInstanceRepository,
+    PullRequestPreviewCleanupScheduler,
+)
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -17,15 +32,22 @@ from hub.application.interfaces.integrations import (
 )
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import (
+    ResourceOperationScheduler,
     ResourceRepository,
 )
 from hub.application.projects.get_project import GetProjectReader
 from hub.application.projects.list_projects import ListProjectsReader
-from hub.application.resources.catalog import ApprovedPostgresCatalog
+from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.resources.get_operation import OperationProgressReader
 from hub.application.resources.reader import ResourceReader
 from hub.contracts import HubFacade as HubFacadeContract
-from hub.domain.resources.capacity import ProjectQuotaConfiguration
+from hub.domain.delivery.build import BuildRetryPolicy
+from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration
+from hub.domain.resources.target import (
+    InfrastructureProvider,
+    InfrastructureTarget,
+    TargetCapability,
+)
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
 from hub.infra.operation_progress import CurrentOperationProgressReader
@@ -33,6 +55,15 @@ from hub.infra.persistence.authorization_facts import (
     AuthorizationFactsReader,
     SQLAlchemyAuthorizationFactsReader,
 )
+from hub.infra.persistence.outbox import (
+    SqlAlchemyBuildTaskScheduler,
+    SqlAlchemyDeploymentTaskScheduler,
+    SqlAlchemyPullRequestPreviewCleanupScheduler,
+    SqlAlchemyResourceOperationScheduler,
+)
+from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
+from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentRepository
+from hub.infra.persistence.repositories.environments import SQLAlchemyEnvironmentInstanceRepository
 from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
@@ -78,6 +109,14 @@ class HubModule(Provider):
         return settings.installation_id
 
     @provide(scope=Scope.APP)
+    def build_target_id(self, settings: BackendSettings) -> str:
+        return settings.build_target_id
+
+    @provide(scope=Scope.APP)
+    def build_retry_policy(self) -> BuildRetryPolicy:
+        return BuildRetryPolicy()
+
+    @provide(scope=Scope.APP)
     def project_quota_policy(self) -> ProjectQuotaConfiguration:
         return ProjectQuotaConfiguration()
 
@@ -93,24 +132,264 @@ class HubModule(Provider):
         )
 
     @provide(scope=Scope.APP)
-    def approved_catalog(self, settings: BackendSettings) -> ApprovedPostgresCatalog:
-        from hub.application.resources.catalog import PostgresOption
+    def approved_catalog(self, settings: BackendSettings) -> ApprovedResourceCatalog:
+        from hub.application.resources.catalog import (
+            PostgresOption,
+            ResourceSize,
+            VirtualMachineOption,
+        )
 
-        enabled = settings.local_provider_enabled and settings.resource_key is not None
-        return ApprovedPostgresCatalog(
+        enabled = (
+            settings.local_provider_enabled
+            and settings.installation_id is not None
+            and settings.resource_key is not None
+        )
+        target = InfrastructureTarget(
+            id=settings.docker_target_id,
+            name=settings.docker_target_name,
+            provider=InfrastructureProvider.DOCKER,
+            capabilities=frozenset({TargetCapability.POSTGRES_DATABASE}),
+            available=enabled,
+            configuration_reference="BACKEND_DOCKER_URL",
+            capacity=Capacity(
+                settings.local_target_max_resources,
+                settings.local_target_max_cpu_millis,
+                settings.local_target_max_memory_bytes,
+                settings.local_target_max_storage_bytes,
+            ),
+        )
+        build_targets: tuple[InfrastructureTarget, ...] = ()
+        if settings.build_provider_enabled:
+            assert settings.build_target_max_resources is not None
+            assert settings.build_target_max_cpu_millis is not None
+            assert settings.build_target_max_memory_bytes is not None
+            assert settings.build_target_max_storage_bytes is not None
+            build_target = InfrastructureTarget(
+                id=settings.build_target_id,
+                name=settings.build_target_name,
+                provider=InfrastructureProvider.DOCKER,
+                capabilities=frozenset({TargetCapability.IMAGE_BUILD}),
+                available=True,
+                configuration_reference="BACKEND_BUILD_DOCKER_URL",
+                capacity=Capacity(
+                    settings.build_target_max_resources,
+                    settings.build_target_max_cpu_millis,
+                    settings.build_target_max_memory_bytes,
+                    settings.build_target_max_storage_bytes,
+                ),
+            )
+            build_targets = (build_target,)
+        deployment_targets: tuple[InfrastructureTarget, ...] = ()
+        if settings.deployment_provider_enabled:
+            assert settings.deployment_target_max_resources is not None
+            assert settings.deployment_target_max_cpu_millis is not None
+            assert settings.deployment_target_max_memory_bytes is not None
+            deployment_target = InfrastructureTarget(
+                id=settings.deployment_target_id,
+                name=settings.deployment_target_name,
+                provider=InfrastructureProvider.DOCKER,
+                capabilities=frozenset({TargetCapability.CONTAINER_DEPLOYMENT}),
+                available=True,
+                configuration_reference="BACKEND_DEPLOYMENT_DOCKER_URL",
+                capacity=Capacity(
+                    settings.deployment_target_max_resources,
+                    settings.deployment_target_max_cpu_millis,
+                    settings.deployment_target_max_memory_bytes,
+                    0,
+                ),
+            )
+            deployment_targets = (deployment_target,)
+        vm_targets: tuple[InfrastructureTarget, ...] = ()
+        vm_options: tuple[VirtualMachineOption, ...] = ()
+        if settings.ec2_vm_provider_enabled:
+            assert settings.ec2_vm_target_max_resources is not None
+            assert settings.ec2_vm_target_max_cpu_millis is not None
+            assert settings.ec2_vm_target_max_memory_bytes is not None
+            assert settings.ec2_vm_target_max_storage_bytes is not None
+            assert settings.ec2_vm_cpu_millis is not None
+            assert settings.ec2_vm_memory_bytes is not None
+            assert settings.ec2_vm_root_volume_gib is not None
+            assert settings.ec2_vm_image_version is not None
+            assert settings.ec2_vm_image_id is not None
+            assert settings.ec2_vm_image_owner_id is not None
+            assert settings.ec2_vm_instance_type is not None
+            vm_target = InfrastructureTarget(
+                id=settings.ec2_vm_target_id,
+                name=settings.ec2_vm_target_name,
+                provider=InfrastructureProvider.AWS_EC2,
+                capabilities=frozenset({TargetCapability.VIRTUAL_MACHINE}),
+                available=True,
+                configuration_reference="BACKEND_EC2_VM_*",
+                capacity=Capacity(
+                    settings.ec2_vm_target_max_resources,
+                    settings.ec2_vm_target_max_cpu_millis,
+                    settings.ec2_vm_target_max_memory_bytes,
+                    settings.ec2_vm_target_max_storage_bytes,
+                ),
+            )
+            vm_targets = (vm_target,)
+            vm_options = (
+                VirtualMachineOption(
+                    version=settings.ec2_vm_image_version,
+                    target_id=vm_target.id,
+                    size=ResourceSize(
+                        settings.ec2_vm_instance_type,
+                        settings.ec2_vm_cpu_millis,
+                        settings.ec2_vm_memory_bytes,
+                        settings.ec2_vm_root_volume_gib * 1024**3,
+                    ),
+                    requestable=True,
+                    unavailable_reason=None,
+                    image_id=settings.ec2_vm_image_id,
+                    image_owner_id=settings.ec2_vm_image_owner_id,
+                    network_profile_id=settings.ec2_vm_network_profile_id,
+                ),
+            )
+        rds_targets: tuple[InfrastructureTarget, ...] = ()
+        rds_options: tuple[PostgresOption, ...] = ()
+        if settings.rds_provider_enabled:
+            assert settings.rds_storage_gib is not None
+            assert settings.rds_cpu_millis is not None
+            assert settings.rds_memory_bytes is not None
+            assert settings.rds_target_max_resources is not None
+            assert settings.rds_target_max_cpu_millis is not None
+            assert settings.rds_target_max_memory_bytes is not None
+            assert settings.rds_target_max_storage_bytes is not None
+            assert settings.rds_postgres_version is not None
+            assert settings.rds_instance_class is not None
+            rds_target = InfrastructureTarget(
+                id=settings.rds_target_id,
+                name=settings.rds_target_name,
+                provider=InfrastructureProvider.AWS_RDS,
+                capabilities=frozenset({TargetCapability.POSTGRES_DATABASE}),
+                available=(
+                    settings.installation_id is not None and settings.resource_key is not None
+                ),
+                configuration_reference="BACKEND_RDS_*",
+                capacity=Capacity(
+                    settings.rds_target_max_resources,
+                    settings.rds_target_max_cpu_millis,
+                    settings.rds_target_max_memory_bytes,
+                    settings.rds_target_max_storage_bytes,
+                ),
+                provisioning_timeout=timedelta(hours=2),
+            )
+            rds_targets = (rds_target,)
+            rds_options = (
+                PostgresOption(
+                    version=settings.rds_postgres_version,
+                    target_id=rds_target.id,
+                    size=ResourceSize(
+                        settings.rds_instance_class,
+                        settings.rds_cpu_millis,
+                        settings.rds_memory_bytes,
+                        settings.rds_storage_gib * 1024**3,
+                    ),
+                    requestable=rds_target.available,
+                    unavailable_reason=None if rds_target.available else "provider_not_enabled",
+                ),
+            )
+        if deployment_targets and deployment_targets[0].id == target.id:
+            deployment_target = deployment_targets[0]
+            target = InfrastructureTarget(
+                id=target.id,
+                name=target.name,
+                provider=target.provider,
+                capabilities=target.capabilities | deployment_target.capabilities,
+                available=target.available and deployment_target.available,
+                configuration_reference=target.configuration_reference,
+                capacity=Capacity(
+                    target.capacity.resources + deployment_target.capacity.resources,
+                    target.capacity.cpu_millis + deployment_target.capacity.cpu_millis,
+                    target.capacity.memory_bytes + deployment_target.capacity.memory_bytes,
+                    target.capacity.storage_bytes + deployment_target.capacity.storage_bytes,
+                ),
+            )
+            deployment_targets = ()
+        return ApprovedResourceCatalog(
             (
                 PostgresOption(
+                    version=settings.postgres_version,
+                    target_id=target.id,
                     requestable=enabled,
                     unavailable_reason=None if enabled else "provider_not_enabled",
                 ),
-            )
+                *rds_options,
+            ),
+            targets=(target, *build_targets, *deployment_targets, *vm_targets, *rds_targets),
+            virtual_machines=vm_options,
         )
 
     @provide(scope=Scope.APP)
     def github_provider(self, settings: BackendSettings) -> GitHubProvider:
-        return GitHubProviderAdapter(settings.github_api_url)
+        return GitHubProviderAdapter(
+            settings.github_api_url,
+            app_id=settings.github_app_id,
+            app_private_key=(
+                settings.github_app_private_key.get_secret_value()
+                if settings.github_app_private_key is not None
+                else None
+            ),
+        )
 
     integration_repository = provide(SQLAlchemyIntegrationRepository, scope=Scope.ACTION)
+    build_repository = provide(SQLAlchemyBuildRepository, scope=Scope.ACTION)
+    deployment_repository = provide(SQLAlchemyDeploymentRepository, scope=Scope.ACTION)
+    environment_instance_repository = provide(
+        SQLAlchemyEnvironmentInstanceRepository, scope=Scope.ACTION
+    )
+
+    @provide(scope=Scope.ACTION, provides=BuildRepository)
+    def build_write_repository(self, repository: SQLAlchemyBuildRepository) -> BuildRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=BuildLogReader)
+    def build_log_reader(self, repository: SQLAlchemyBuildRepository) -> BuildLogReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=BuildTaskScheduler)
+    def build_task_scheduler(self, session: AsyncSession) -> BuildTaskScheduler:
+        return SqlAlchemyBuildTaskScheduler(session)
+
+    @provide(scope=Scope.ACTION, provides=DeploymentTaskScheduler)
+    def deployment_task_scheduler(self, session: AsyncSession) -> DeploymentTaskScheduler:
+        return SqlAlchemyDeploymentTaskScheduler(session)
+
+    @provide(scope=Scope.ACTION, provides=PullRequestPreviewCleanupScheduler)
+    def pull_request_preview_cleanup_scheduler(
+        self, session: AsyncSession
+    ) -> PullRequestPreviewCleanupScheduler:
+        return SqlAlchemyPullRequestPreviewCleanupScheduler(session)
+
+    @provide(scope=Scope.ACTION, provides=DeploymentRepository)
+    def deployment_write_repository(
+        self, repository: SQLAlchemyDeploymentRepository
+    ) -> DeploymentRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=DeploymentReader)
+    def deployment_read_repository(
+        self, repository: SQLAlchemyDeploymentRepository
+    ) -> DeploymentReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=DeploymentLogReader)
+    def deployment_log_reader(
+        self, repository: SQLAlchemyDeploymentRepository
+    ) -> DeploymentLogReader:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=EnvironmentInstanceRepository)
+    def environment_instance_write_repository(
+        self, repository: SQLAlchemyEnvironmentInstanceRepository
+    ) -> EnvironmentInstanceRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=EnvironmentInstanceReader)
+    def environment_instance_reader(
+        self, repository: SQLAlchemyEnvironmentInstanceRepository
+    ) -> EnvironmentInstanceReader:
+        return repository
 
     @provide(scope=Scope.ACTION, provides=IntegrationRepository)
     def integration_write_repository(
@@ -159,6 +438,10 @@ class HubModule(Provider):
         return repository
 
     resource_repository = provide(SQLAlchemyResourceRepository, scope=Scope.ACTION)
+
+    @provide(scope=Scope.ACTION, provides=ResourceOperationScheduler)
+    def resource_operation_scheduler(self, session: AsyncSession) -> ResourceOperationScheduler:
+        return SqlAlchemyResourceOperationScheduler(session)
 
     @provide(scope=Scope.ACTION, provides=ResourceRepository)
     def resource_write_repository(

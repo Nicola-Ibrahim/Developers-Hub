@@ -74,6 +74,7 @@ def test_authenticated_principal_is_action_context_and_does_not_leak_between_act
         resource_key_id="test",
         docker_url="unix:///tmp/docker.sock",
         postgres_image="postgres:16",
+        postgres_version="16",
         advertised_host="localhost",
         local_provider_enabled=False,
         opa_url="http://localhost:8181",

@@ -6,9 +6,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.interfaces.provisioning import (
-    ProvisioningQueue,
-)
+from hub.application.interfaces.provisioning import ProvisioningQueue
 from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
@@ -29,10 +27,11 @@ RESOURCE_OPERATION_TASK = RESOURCE_OPERATION
 @inject(patch_module=True)
 async def process_resource_operation(
     operation_id: UUID,
-    worker: FromDishka[ResourceWorkerHandler],
+    worker: FromDishka[ResourceWorkerHandler | None],
 ) -> None:
     """Process one durable resource operation identified by its ledger ID."""
-    await worker.process(operation_id)
+    if worker is not None:
+        await worker.process(operation_id)
 
 
 @broker.task(
@@ -44,11 +43,13 @@ async def process_resource_operation(
 )
 @inject(patch_module=True)
 async def recover_resource_operations(
-    queue: FromDishka[ProvisioningQueue],
+    queue: FromDishka[ProvisioningQueue | None],
     sessions: FromDishka[async_sessionmaker[AsyncSession]],
     settings: FromDishka[TaskiqSettings],
 ) -> int:
     """Persist bounded wake-ups for due or lease-expired operations."""
+    if queue is None:
+        return 0
     operation_ids = await queue.recoverable_operation_ids()
     if not operation_ids:
         return 0
@@ -73,6 +74,20 @@ async def recover_resource_operations(
 
 
 @broker.task(
+    task_name="devops_platform.resources.reconcile_provider_state",
+    schedule=[{"interval": 300}],
+    retry_on_error=True,
+    max_retries=5,
+    delay=5,
+)
+@inject(patch_module=True)
+async def reconcile_provider_state(worker: FromDishka[ResourceWorkerHandler | None]) -> None:
+    """Reconcile externally observed provider objects against the durable ledger."""
+    if worker is not None:
+        await worker.reconcile()
+
+
+@broker.task(
     task_name="devops_platform.resources.sweep_expired",
     schedule=[{"interval": 60}],
     retry_on_error=True,
@@ -80,6 +95,7 @@ async def recover_resource_operations(
     delay=5,
 )
 @inject(patch_module=True)
-async def sweep_expired_resources(queue: FromDishka[ProvisioningQueue]) -> None:
+async def sweep_expired_resources(worker: FromDishka[ResourceWorkerHandler | None]) -> None:
     """Schedule expired-resource cleanup independently of individual work items."""
-    await queue.sweep()
+    if worker is not None:
+        await worker.expire_resources()

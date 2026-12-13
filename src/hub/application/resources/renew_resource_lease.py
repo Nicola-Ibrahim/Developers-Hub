@@ -11,7 +11,7 @@ from hub.domain.resources.resource import ResourceRevision, ResourceRevisionConf
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class RenewDatabaseLeaseResult(BaseModel):
+class RenewResourceLeaseResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     id: UUID
@@ -30,7 +30,7 @@ class RenewDatabaseLeaseResult(BaseModel):
     failure_code: str | None
 
 
-class RenewDatabaseLeaseCommand(BaseModel, Command[RenewDatabaseLeaseResult]):
+class RenewResourceLeaseCommand(BaseModel, Command[RenewResourceLeaseResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="resources.lease.renew", resource="resource"
     )
@@ -42,12 +42,12 @@ class RenewDatabaseLeaseCommand(BaseModel, Command[RenewDatabaseLeaseResult]):
     expires_at: datetime
 
 
-@command_handler(RenewDatabaseLeaseCommand)
-class RenewDatabaseLeaseHandler:
+@command_handler(RenewResourceLeaseCommand)
+class RenewResourceLeaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: RenewDatabaseLeaseCommand) -> RenewDatabaseLeaseResult:
+    async def execute(self, command: RenewResourceLeaseCommand) -> RenewResourceLeaseResult:
         resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         try:
@@ -63,7 +63,7 @@ class RenewDatabaseLeaseHandler:
         except (LeaseViolation, TransitionViolation) as error:
             raise HubApplicationError("invalid_lease", error.message, kind="conflict") from error
         await self.repository.save_renewal(renewed)
-        return RenewDatabaseLeaseResult(
+        return RenewResourceLeaseResult(
             id=renewed.id,
             project_id=renewed.project_id,
             environment_id=renewed.environment_id,

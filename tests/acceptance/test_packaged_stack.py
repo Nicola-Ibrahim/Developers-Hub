@@ -81,8 +81,13 @@ def test_packaged_stack():
                 "BACKEND_RESOURCE_KEY_ID": "acceptance",
                 "BACKEND_DOCKER_URL": "unix:///var/run/docker.sock",
                 "BACKEND_POSTGRES_IMAGE": "postgres:16",
+                "BACKEND_POSTGRES_VERSION": "16",
                 "BACKEND_ADVERTISED_HOST": "127.0.0.1",
                 "BACKEND_LOCAL_PROVIDER_ENABLED": "true",
+                "BACKEND_LOCAL_TARGET_MAX_RESOURCES": "10",
+                "BACKEND_LOCAL_TARGET_MAX_CPU_MILLIS": "10000",
+                "BACKEND_LOCAL_TARGET_MAX_MEMORY_BYTES": "10737418240",
+                "BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES": "107374182400",
                 "BACKEND_OPA_URL": "http://opa:8181",
                 "BACKEND_GITHUB_API_URL": "https://api.github.com",
                 "API_TITLE": "DevOps Hub API",
@@ -321,6 +326,7 @@ from hub.infra.provisioning.adapters.docker_postgres import (
     DockerPostgresProvider,
 )
 from hub.infra.persistence.models.resources import QuotaBudget
+from hub.domain.resources.specification import DatabaseSpecification
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
 from shared.db.engine import create_async_database_engine
@@ -343,8 +349,10 @@ async def probe():
             1,
             uuid4(),
             "provision",
-            500,
-            536870912,
+            "local",
+            DatabaseSpecification(
+                "postgres", "16", "local", "small", 500, 536870912, 1024**3
+            ),
             DatabaseCredentials(
                 "verify_user",
                 "verify_db",
@@ -355,6 +363,7 @@ async def probe():
         provider = DockerPostgresProvider(
             backend_settings.docker_url,
             backend_settings.postgres_image,
+                backend_settings.postgres_version,
             backend_settings.advertised_host,
         )
         try:

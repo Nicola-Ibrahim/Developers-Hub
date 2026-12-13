@@ -4,29 +4,26 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.resources import (
     ResourceConnectionSecret,
     ResourceRepository,
+    ResourceRequestReplay,
 )
 from hub.application.resources.get_operation import GetOperationResult
 from hub.application.resources.get_resource import GetResourceResult
 from hub.application.resources.list_resources import ListResourcesResult, ResourceSummary
 from hub.application.resources.reader import ResourceReader
-from hub.application.shared.errors import (
-    HubApplicationError,
-    ledger_unavailable,
-    resource_not_found,
-)
+from hub.application.shared.errors import ledger_unavailable, resource_not_found
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource as DomainResource
 from hub.domain.resources.resource import ResourceStatus
-from hub.infra.persistence.models.project import ProjectEnvironmentRow
-from hub.infra.persistence.models.project_access import ProjectRow
+from hub.infra.persistence.models.project import ProjectEnvironmentRow, ProjectRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
     Operation,
@@ -37,18 +34,18 @@ from hub.infra.persistence.models.resources import (
 from hub.infra.persistence.models.resources import (
     Resource as ResourceRow,
 )
-from hub.infra.persistence.outbox import enqueue_resource_operation
 from hub.infra.persistence.resource_mapping import (
     apply_resource_operation,
     apply_resource_state,
     operation_row_from_state,
     resource_from_row,
     resource_operation_from_row,
+    resource_row_from_state,
 )
 
 
 class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
-    """Persist a resource aggregate and its atomic request/lifecycle writes."""
+    """Persist resource aggregates and scoped resource read models."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -70,34 +67,44 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
             )
             await self._session.flush()
 
+    async def initialize_target_quota(self, target_id: str, capacity: Capacity) -> None:
+        statement = (
+            insert(QuotaBudget)
+            .values(
+                scope="target",
+                scope_id=target_id,
+                max_resources=capacity.resources,
+                max_cpu_millis=capacity.cpu_millis,
+                max_memory_bytes=capacity.memory_bytes,
+                max_storage_bytes=capacity.storage_bytes,
+            )
+            .on_conflict_do_nothing(index_elements=[QuotaBudget.scope, QuotaBudget.scope_id])
+        )
+        await self._session.execute(statement)
+        await self._session.flush()
+
     async def replay_request(
-        self, *, project_id: UUID, actor_id: UUID, key: IdempotencyKey, request_hash: str
-    ) -> ResourceOperation | None:
+        self, *, project_id: UUID, actor_id: UUID, route: str, key: IdempotencyKey
+    ) -> ResourceRequestReplay | None:
         try:
             prior = await self._session.scalar(
                 select(IdempotencyRecord).where(
                     IdempotencyRecord.user_id == actor_id,
                     IdempotencyRecord.project_id == project_id,
-                    IdempotencyRecord.route == "/api/v1/resources",
+                    IdempotencyRecord.route == route,
                     IdempotencyRecord.key == key.value,
                 )
             )
             if prior is None:
                 return None
-            if prior.request_hash != request_hash:
-                raise HubApplicationError(
-                    "idempotency_conflict",
-                    "Idempotency key was already used for a different request",
-                    kind="conflict",
-                )
             operation = await self._session.get(Operation, prior.operation_id)
-            if operation is None:
-                raise resource_not_found()
-            if operation.resource_id != prior.resource_id:
-                raise resource_not_found()
-            return resource_operation_from_row(operation)
-        except HubApplicationError:
-            raise
+            return ResourceRequestReplay(
+                request_hash=prior.request_hash,
+                resource_id=prior.resource_id,
+                operation=(
+                    resource_operation_from_row(operation) if operation is not None else None
+                ),
+            )
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
@@ -147,20 +154,11 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
         self,
         updated: DomainResource,
         operation_state: ResourceOperation,
-        *,
-        reason: str,
-    ) -> ResourceOperation:
+    ) -> None:
         resource = self._locked_resources.get(updated.id)
         if resource is None or resource.project_id != updated.project_id:
             raise resource_not_found()
-        if (
-            operation_state.action != "delete"
-            or operation_state.resource_id != resource.id
-            or operation_state.resource_generation != updated.generation
-        ):
-            raise ValueError("Deletion operation does not match the resource lifecycle.")
         apply_resource_state(resource, updated)
-        resource.deletion_reason = reason
         operation = self._locked_operations.get(operation_state.id)
         if operation is None:
             operation = operation_row_from_state(
@@ -170,26 +168,18 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
         else:
             apply_resource_operation(operation, operation_state)
         await self._session.flush()
-        await enqueue_resource_operation(
-            self._session, operation_state.id, operation_state.next_attempt_at
-        )
-        return resource_operation_from_row(operation)
 
-    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret:
+    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret | None:
         resource = await self._session.scalar(
             select(ResourceRow).where(ResourceRow.id == resource_id).with_for_update(read=True)
         )
         if resource is None:
             raise resource_not_found()
         secret = await self._session.get(ResourceSecret, resource.id)
-        if secret is None or resource.endpoint is None:
-            raise HubApplicationError(
-                "resource_not_ready", "Resource access is not available", kind="conflict"
-            )
+        if secret is None:
+            return None
         return ResourceConnectionSecret(
             resource_id=resource.id,
-            host=str(resource.endpoint["host"]),
-            port=int(resource.endpoint["port"]),
             ciphertext=secret.ciphertext,
             key_id=secret.key_id,
         )
@@ -283,82 +273,58 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
             failure_code=row.failure_code,
         )
 
-    async def accept_database_request(
+    async def add_resource(self, resource: DomainResource) -> None:
+        try:
+            self._session.add(resource_row_from_state(resource))
+            await self._session.flush()
+        except SQLAlchemyError as exc:
+            raise ledger_unavailable() from exc
+
+    async def add_operation(self, operation: ResourceOperation, *, created_at: datetime) -> None:
+        try:
+            self._session.add(operation_row_from_state(operation, created_at=created_at))
+            await self._session.flush()
+        except SQLAlchemyError as exc:
+            raise ledger_unavailable() from exc
+
+    async def reserve_capacity(self, resource: DomainResource) -> None:
+        try:
+            self._session.add(
+                Reservation(
+                    resource_id=resource.id,
+                    cpu_millis=resource.specification.cpu_millis,
+                    memory_bytes=resource.specification.memory_bytes,
+                    storage_bytes=resource.specification.storage_bytes,
+                )
+            )
+            await self._session.flush()
+        except SQLAlchemyError as exc:
+            raise ledger_unavailable() from exc
+
+    async def record_idempotent_request(
         self,
         *,
         actor_id: UUID,
         resource: DomainResource,
-        operation: ResourceOperation,
+        operation_id: UUID,
+        route: str,
         key: IdempotencyKey,
         request_hash: str,
-    ) -> ResourceOperation:
+    ) -> None:
         try:
-            state = resource
-            now = state.created_at
-            resource_id = state.id
-            if (
-                operation.resource_id != resource_id
-                or operation.resource_generation != state.generation
-                or operation.action != "provision"
-            ):
-                raise ValueError("Provisioning operation does not match the resource request.")
-            resource_row = ResourceRow(
-                id=resource_id,
-                environment_id=state.environment_id,
-                owner_id=state.owner_id,
-                project_id=state.project_id,
-                display_name=state.name.value,
-                template_id=state.specification.template_id,
-                target_id=state.specification.target_id,
-                size_id=state.specification.size_id,
-                configuration={
-                    "version": state.specification.version,
-                    "max_lifetime_seconds": state.lease.max_lifetime_seconds,
-                    "cpu_millis": state.specification.cpu_millis,
-                    "memory_bytes": state.specification.memory_bytes,
-                    "storage_bytes": state.specification.storage_bytes,
-                    "storage_enforcement": state.specification.storage_enforcement,
-                },
-                desired_state=state.desired_state.value,
-                status=state.status.value,
-                revision=state.revision,
-                generation=state.generation,
-                installation_id=state.installation_id,
-                created_at=now,
-                expires_at=state.lease.expires_at,
-            )
-            operation_row = operation_row_from_state(operation, created_at=now)
-            # Explicit parent flushes keep insertion order independent of ORM
-            # relationship declarations while retaining one atomic transaction.
-            self._session.add(resource_row)
-            await self._session.flush()
-            self._session.add(operation_row)
-            await self._session.flush()
-            await enqueue_resource_operation(self._session, operation_row.id, now)
-            self._session.add_all(
-                [
-                    Reservation(
-                        resource_id=resource_id,
-                        cpu_millis=state.specification.cpu_millis,
-                        memory_bytes=state.specification.memory_bytes,
-                        storage_bytes=state.specification.storage_bytes,
-                    ),
-                    IdempotencyRecord(
-                        user_id=actor_id,
-                        project_id=state.project_id,
-                        route="/api/v1/resources",
-                        key=key.value,
-                        request_hash=request_hash,
-                        resource_id=resource_id,
-                        operation_id=operation.id,
-                        created_at=now,
-                    ),
-                ]
+            self._session.add(
+                IdempotencyRecord(
+                    user_id=actor_id,
+                    project_id=resource.project_id,
+                    route=route,
+                    key=key.value,
+                    request_hash=request_hash,
+                    resource_id=resource.id,
+                    operation_id=operation_id,
+                    created_at=resource.created_at,
+                )
             )
             await self._session.flush()
-            return resource_operation_from_row(operation_row)
-        except HubApplicationError:
-            raise
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
@@ -366,72 +332,30 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
         self,
         *,
         project_id: UUID,
-        actor_id: UUID,
         resource: DomainResource,
-        key: IdempotencyKey,
-        request_hash: str,
-    ) -> ResourceAdmission | ResourceOperation:
-        """Lock quota facts so the handler can apply the domain admission rule."""
+    ) -> ResourceAdmission:
+        """Lock and return project, environment, and capacity facts for domain admission."""
         try:
-            if project_id != resource.project_id:
-                raise resource_not_found()
             registration = await self._session.scalar(
                 select(ProjectRow).where(ProjectRow.id == project_id).with_for_update(read=True)
             )
-            if registration is None or not registration.configured:
-                raise resource_not_found()
             environment = await self._session.scalar(
                 select(ProjectEnvironmentRow).where(
                     ProjectEnvironmentRow.id == resource.environment_id,
                     ProjectEnvironmentRow.project_id == project_id,
                 )
             )
-            if environment is None:
-                raise resource_not_found()
-            if resource.environment_id is None:
-                raise resource_not_found()
-
             quota_keys = sorted(
                 (("project", str(project_id)), ("target", resource.specification.target_id))
             )
-            budgets: dict[tuple[str, str], QuotaBudget] = {}
+            budgets: dict[tuple[str, str], QuotaBudget | None] = {}
             for scope, scope_id in quota_keys:
                 budget = await self._session.scalar(
                     select(QuotaBudget)
                     .where(QuotaBudget.scope == scope, QuotaBudget.scope_id == scope_id)
                     .with_for_update()
                 )
-                if budget is None:
-                    raise HubApplicationError(
-                        "quota_unconfigured",
-                        "Required resource quota is not configured",
-                        kind="unavailable",
-                    )
                 budgets[(scope, scope_id)] = budget
-
-            # A request sharing this project quota can wait behind a committed request.
-            # Recheck idempotency after the lock and before applying the capacity rule.
-            prior = await self._session.scalar(
-                select(IdempotencyRecord).where(
-                    IdempotencyRecord.user_id == actor_id,
-                    IdempotencyRecord.project_id == project_id,
-                    IdempotencyRecord.route == "/api/v1/resources",
-                    IdempotencyRecord.key == key.value,
-                )
-            )
-            if prior is not None:
-                if prior.request_hash != request_hash:
-                    raise HubApplicationError(
-                        "idempotency_conflict",
-                        "Idempotency key was already used for a different request",
-                        kind="conflict",
-                    )
-                operation = await self._session.get(Operation, prior.operation_id)
-                if operation is None:
-                    raise resource_not_found()
-                if operation.resource_id != prior.resource_id:
-                    raise resource_not_found()
-                return resource_operation_from_row(operation)
 
             async def usage_for(scope: str, scope_id: str) -> Capacity:
                 filters = (
@@ -466,22 +390,34 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
                 environment_id=resource.environment_id,
                 target_id=resource.specification.target_id,
                 project_usage=project_usage,
-                project_limit=Capacity(
-                    project_budget.max_resources,
-                    project_budget.max_cpu_millis,
-                    project_budget.max_memory_bytes,
-                    project_budget.max_storage_bytes,
+                project_exists=registration is not None,
+                project_configured=registration is not None and registration.configured,
+                environment_exists=environment is not None,
+                environment_maximum_lifetime_seconds=(
+                    environment.maximum_lifetime_seconds if environment is not None else None
+                ),
+                project_limit=(
+                    Capacity(
+                        project_budget.max_resources,
+                        project_budget.max_cpu_millis,
+                        project_budget.max_memory_bytes,
+                        project_budget.max_storage_bytes,
+                    )
+                    if project_budget is not None
+                    else None
                 ),
                 target_usage=target_usage,
-                target_limit=Capacity(
-                    target_budget.max_resources,
-                    target_budget.max_cpu_millis,
-                    target_budget.max_memory_bytes,
-                    target_budget.max_storage_bytes,
+                target_limit=(
+                    Capacity(
+                        target_budget.max_resources,
+                        target_budget.max_cpu_millis,
+                        target_budget.max_memory_bytes,
+                        target_budget.max_storage_bytes,
+                    )
+                    if target_budget is not None
+                    else None
                 ),
                 accepted_at=accepted_at.astimezone(UTC),
             )
-        except HubApplicationError:
-            raise
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc

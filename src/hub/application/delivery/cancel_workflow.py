@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -37,14 +38,15 @@ class CancelWorkflowHandler:
     async def prepare_external(
         self, command: CancelWorkflowCommand
     ) -> ExternalCall[WorkflowRunCancelled]:
-        access = await self.integrations.get_repository_provider_access(
+        access = await get_repository_provider_access(
+            self.integrations,
             project_id=command.project_id,
             repository_id=command.repository_id,
         )
         github = self.github
 
         async def invoke() -> WorkflowRunCancelled:
-            await github.cancel_workflow(access.access_token, access.slug, command.run_id)
+            await github.cancel_workflow(access.credential, access.slug, command.run_id)
             return WorkflowRunCancelled(repository_id=command.repository_id, run_id=command.run_id)
 
         return ExternalCall(invoke)

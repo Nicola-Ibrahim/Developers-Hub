@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -12,7 +13,7 @@ from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
 
 
-class DeploymentResult(BaseModel):
+class ProviderDeploymentSummary(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     id: str
@@ -25,24 +26,24 @@ class DeploymentResult(BaseModel):
     updated_at: datetime
 
 
-class ListDeploymentsResult(BaseModel):
+class ListProviderDeploymentsResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[DeploymentResult, ...]
+    items: tuple[ProviderDeploymentSummary, ...]
 
 
-class ListDeploymentsQuery(BaseModel, Query[ListDeploymentsResult]):
+class ListProviderDeploymentsQuery(BaseModel, Query[ListProviderDeploymentsResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
-        action="delivery.deployments.list", resource="workflow"
+        action="delivery.provider_deployments.list", resource="workflow"
     )
 
     project_id: UUID
     repository_id: UUID
 
 
-@external_query_handler(ListDeploymentsQuery)
-class ListDeploymentsHandler:
+@external_query_handler(ListProviderDeploymentsQuery)
+class ListProviderDeploymentsHandler:
     def __init__(
         self,
         integrations: IntegrationRepository,
@@ -51,18 +52,18 @@ class ListDeploymentsHandler:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(
-        self, query: ListDeploymentsQuery
-    ) -> ExternalCall[ListDeploymentsResult]:
-        access = await self.integrations.get_repository_provider_access(
-            project_id=query.project_id, repository_id=query.repository_id
+        self, query: ListProviderDeploymentsQuery
+    ) -> ExternalCall[ListProviderDeploymentsResult]:
+        access = await get_repository_provider_access(
+            self.integrations, project_id=query.project_id, repository_id=query.repository_id
         )
         github = self.github
 
-        async def invoke() -> ListDeploymentsResult:
-            rows = await github.list_deployments(access.access_token, access.slug)
-            return ListDeploymentsResult(
+        async def invoke() -> ListProviderDeploymentsResult:
+            rows = await github.list_deployments(access.credential, access.slug)
+            return ListProviderDeploymentsResult(
                 items=tuple(
-                    DeploymentResult(
+                    ProviderDeploymentSummary(
                         id=row.id,
                         environment=row.environment,
                         state=row.state,

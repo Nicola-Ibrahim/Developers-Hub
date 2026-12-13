@@ -17,6 +17,9 @@ class HubFacade(ABC):
     @abstractmethod
     async def query(self, query: Query[ResultT]) -> Result[ResultT]: ...
 
+    @abstractmethod
+    async def execute_internal(self, command: Command[ResultT]) -> Result[ResultT]: ...
+
 
 class HubAccountDeactivation(ABC):
     """Transaction-compatible Hub membership policy for Identity deactivation."""

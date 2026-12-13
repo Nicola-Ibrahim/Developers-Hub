@@ -1,9 +1,10 @@
 """Public provider delivery views and workflow dispatch payload."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from api.core.schemas import Contract
 
@@ -14,6 +15,140 @@ class WorkflowView(Contract):
     path: str
     state: str
     html_url: str
+
+
+class PullRequestView(Contract):
+    number: int
+    title: str
+    state: Literal["open", "closed"]
+    head_branch: str
+    head_commit_sha: str
+    web_url: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class BranchView(Contract):
+    name: str
+    commit_sha: str
+
+
+class SourceRevisionView(Contract):
+    requested_ref: str
+    commit_sha: str
+
+
+class BuildRequest(Contract):
+    source_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    dockerfile_path: str = Field(default="Dockerfile", min_length=1, max_length=255)
+    build_context: str = Field(default=".", min_length=1, max_length=255)
+    architecture: Literal["linux_amd64", "linux_arm64"] = "linux_amd64"
+
+
+class BuildAcceptedView(Contract):
+    build_id: UUID
+    project_id: UUID
+    repository_id: UUID
+    source_commit_sha: str
+    status: Literal["queued"]
+    generation: int
+
+
+class BuildActionView(Contract):
+    build_id: UUID
+    status: Literal["queued", "cancelled"]
+    generation: int
+
+
+class BuildLogsView(Contract):
+    build_id: UUID
+    generation: int
+    content: str = Field(max_length=65_536, repr=False)
+
+
+class DeploymentDeletionView(Contract):
+    deployment_id: UUID
+    status: Literal["deleting", "deleted"]
+    generation: int
+
+
+class DeploymentRequest(Contract):
+    environment_id: UUID
+    target_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")
+    service_name: str = Field(min_length=1, max_length=63)
+    port: int = Field(ge=1, le=65535)
+    health_check_path: str = Field(min_length=1, max_length=1024)
+    health_check_timeout_seconds: int = Field(default=5, ge=1, le=120)
+    cpu_millis: int = Field(gt=0)
+    memory_bytes: int = Field(gt=0)
+    environment: tuple["DeploymentEnvironmentVariable", ...] = ()
+
+
+class DeploymentEnvironmentVariable(Contract):
+    name: str = Field(pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
+    public_value: str = Field(max_length=4096, repr=False)
+
+    @model_validator(mode="after")
+    def reject_control_characters(self) -> "DeploymentEnvironmentVariable":
+        if any(ord(character) < 32 or ord(character) == 127 for character in self.public_value):
+            raise ValueError("Public environment values cannot contain control characters")
+        return self
+
+
+class DeploymentAcceptedView(Contract):
+    deployment_id: UUID
+    environment_id: UUID
+    build_id: UUID
+    status: Literal["requested"]
+    generation: int
+
+
+class ManagedDeploymentView(Contract):
+    id: UUID
+    project_id: UUID
+    repository_id: UUID
+    environment_id: UUID
+    build_id: UUID
+    source_commit_sha: str
+    status: Literal[
+        "requested",
+        "deploying",
+        "verifying",
+        "ready",
+        "failed",
+        "cancelled",
+        "deleting",
+        "deleted",
+    ]
+    generation: int
+    attempts: int
+    created_at: datetime
+    started_at: datetime | None
+    ready_at: datetime | None
+    completed_at: datetime | None
+    endpoint: str | None
+    failure_code: str | None
+
+
+class DeploymentLogsView(Contract):
+    deployment_id: UUID
+    generation: int
+    content: str = Field(max_length=65_536, repr=False)
+
+
+class BuildView(Contract):
+    id: UUID
+    project_id: UUID
+    repository_id: UUID
+    source_commit_sha: str
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    generation: int
+    attempts: int
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+    failure_code: str | None
+    artifact_digest: str | None
 
 
 class WorkflowRunView(Contract):

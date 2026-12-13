@@ -12,24 +12,26 @@ from test_foundation_postgres import async_engine_for
 
 from hub.application.projects.create_project import (
     CreateProjectCommand,
+    CreateProjectHandler,
 )
 from hub.application.resources.catalog import (
     PostgresOption,
     ResourceSize,
 )
-from hub.application.resources.request_database import (  # noqa: E501
-    DatabaseRequest,
+from hub.application.resources.request_resource import (  # noqa: E501
+    RESOURCE_REQUEST_ROUTE,
+    ResourceRequestInput,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import DomainError
-from hub.domain.projects.environment import Environment, EnvironmentName
+from hub.domain.errors import LeaseViolation, ResourceQuotaExceeded, ResourceQuotaUnconfigured
+from hub.domain.projects.environment import EnvironmentName
 from hub.domain.projects.project import Project, ProjectName, TeamName
-from hub.domain.resources.capacity import Capacity, ResourceAdmission
+from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
-from hub.domain.resources.specification import ResourceSpecification
-from hub.infra.persistence.models.project_access import ProjectRow, TeamRow
+from hub.domain.resources.specification import DatabaseSpecification
+from hub.infra.persistence.models.project import ProjectRow, TeamRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
     Operation,
@@ -39,6 +41,7 @@ from hub.infra.persistence.models.resources import (
 from hub.infra.persistence.models.resources import (
     Resource as ResourceRow,
 )
+from hub.infra.persistence.outbox import SqlAlchemyResourceOperationScheduler
 from hub.infra.persistence.repositories.projects import (
     SQLAlchemyProjectRepository,
 )
@@ -69,7 +72,9 @@ def access(user_id, project_id):
 
 
 def command_for(project_id, environment_id, *, display_name="test-db"):
-    return DatabaseRequest(environment_id, display_name, "postgres", "16", "local", "small", 3600)
+    return ResourceRequestInput(
+        environment_id, display_name, "postgres", "16", "local", "small", 3600
+    )
 
 
 def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
@@ -80,25 +85,13 @@ def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
     )
 
 
-async def register(database, command, project_id, team_id):
+async def register(database, command):
     async with AsyncSession(database) as session, session.begin():
-        registration = Project(
-            id=project_id,
-            name=ProjectName(command.name),
-            owning_team_id=team_id,
-            owning_team_name=TeamName(command.owning_team),
-            environments=tuple(
-                Environment(uuid4(), project_id, EnvironmentName(name))
-                for name in command.environments
-            ),
-            configured=True,
-        )
-        projects = SQLAlchemyProjectRepository(session)
-        await projects.add(registration)
-        await SQLAlchemyResourceRepository(session).initialize_project_quota(
-            project_id, Capacity(3, 2000, 2147483648, 5368709120)
-        )
-        return await projects.get_project(project_id)
+        return await CreateProjectHandler(
+            SQLAlchemyProjectRepository(session),
+            SQLAlchemyResourceRepository(session),
+            ProjectQuotaConfiguration(),
+        ).execute(command)
 
 
 async def request(
@@ -114,7 +107,7 @@ async def request(
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName(request.display_name),
-        specification=ResourceSpecification(
+        specification=DatabaseSpecification(
             request.template_id,
             request.version,
             request.target_id,
@@ -131,6 +124,7 @@ async def request(
     async with AsyncSession(database) as session, session.begin():
         return await accept_lifecycle(
             SQLAlchemyResourceRepository(session),
+            SqlAlchemyResourceOperationScheduler(session),
             user_id,
             project_id,
             lifecycle,
@@ -149,7 +143,7 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
         owner_id=user_id,
         installation_id=uuid4(),
         name=ResourceName(request.display_name),
-        specification=ResourceSpecification(
+        specification=DatabaseSpecification(
             request.template_id,
             request.version,
             request.target_id,
@@ -165,28 +159,38 @@ def lifecycle_for(user_id, project_id, environment_id, now, ttl_seconds=3600):
     )
 
 
-async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, digest):
+async def accept_lifecycle(repository, scheduler, user_id, project_id, lifecycle, key, digest):
     admission = await repository.lock_admission(
         project_id=project_id,
-        actor_id=user_id,
         resource=lifecycle,
+    )
+    replay = await repository.replay_request(
+        project_id=project_id,
+        actor_id=user_id,
+        route=RESOURCE_REQUEST_ROUTE,
         key=key,
-        request_hash=digest,
     )
-    if not isinstance(admission, ResourceAdmission):
-        return admission
-    admission.require_matches(lifecycle)
-    requested = Capacity(
-        1,
-        lifecycle.specification.cpu_millis,
-        lifecycle.specification.memory_bytes,
-        lifecycle.specification.storage_bytes,
-    )
+    if replay is not None:
+        if replay.request_hash != digest:
+            raise HubApplicationError(
+                "idempotency_conflict",
+                "Idempotency key was already used for a different request",
+                kind="conflict",
+            )
+        if replay.operation is None or replay.operation.resource_id != replay.resource_id:
+            raise HubApplicationError(
+                "not_found", "Resource or project not found", kind="not_found"
+            )
+        return replay.operation
     try:
-        admission.require_available(requested)
-    except DomainError as error:
+        lifecycle = admission.require_admissible(lifecycle)
+    except ResourceQuotaExceeded as error:
         raise HubApplicationError(
             "quota_exceeded", "Resource request exceeds configured capacity", kind="conflict"
+        ) from error
+    except ResourceQuotaUnconfigured as error:
+        raise HubApplicationError(
+            "quota_unconfigured", "Required resource quota is not configured", kind="unavailable"
         ) from error
     accepted_lifecycle = lifecycle.accepted_at(admission.accepted_at)
     operation = ResourceOperation.provisioning_requested(
@@ -195,13 +199,19 @@ async def accept_lifecycle(repository, user_id, project_id, lifecycle, key, dige
         generation=accepted_lifecycle.generation,
         now=admission.accepted_at,
     )
-    return await repository.accept_database_request(
+    await repository.add_resource(accepted_lifecycle)
+    await repository.add_operation(operation, created_at=admission.accepted_at)
+    await repository.reserve_capacity(accepted_lifecycle)
+    await repository.record_idempotent_request(
         actor_id=user_id,
         resource=accepted_lifecycle,
-        operation=operation,
+        operation_id=operation.id,
+        route=RESOURCE_REQUEST_ROUTE,
         key=key,
         request_hash=digest,
     )
+    await scheduler.schedule(operation.id, available_at=admission.accepted_at)
+    return operation
 
 
 def test_registration_is_idempotent_configurable_and_creates_only_project_quota(postgres_engine):
@@ -211,8 +221,8 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
         name="demo", owning_team="platform", environments=("dev", "test")
     )
     try:
-        first = asyncio.run(register(database, registration, project_id, team_id))
-        second = asyncio.run(register(database, registration, project_id, team_id))
+        first = asyncio.run(register(database, registration))
+        second = asyncio.run(register(database, registration))
         assert first == second
         assert [environment.name for environment in first.environments] == ["dev", "test"]
         with pytest.raises(HubApplicationError) as conflict:
@@ -224,8 +234,6 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
                         owning_team="platform",
                         environments=("dev",),
                     ),
-                    project_id,
-                    team_id,
                 )
             )
         assert conflict.value.kind == "conflict"
@@ -259,11 +267,40 @@ def test_project_can_be_configured_once(postgres_engine):
                     owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
         assert result.configured
+    finally:
+        asyncio.run(database.dispose())
+
+
+def test_concurrent_project_registration_serializes_by_project_name(postgres_engine):
+    database = async_engine_for(postgres_engine)
+    command = CreateProjectCommand(
+        name="concurrent-demo", owning_team="platform", environments=("dev", "preview")
+    )
+
+    async def create_concurrently():
+        return await asyncio.gather(register(database, command), register(database, command))
+
+    try:
+        first, second = asyncio.run(create_concurrently())
+        assert first.project_id == second.project_id
+        assert tuple(item.id for item in first.environments) == tuple(
+            item.id for item in second.environments
+        )
+        with Session(postgres_engine) as session:
+            projects = session.scalars(
+                select(ProjectRow).where(ProjectRow.name == "concurrent-demo")
+            ).all()
+            assert len(projects) == 1
+            budgets = session.scalars(
+                select(QuotaBudget).where(
+                    QuotaBudget.scope == "project",
+                    QuotaBudget.scope_id == str(first.project_id),
+                )
+            ).all()
+            assert len(budgets) == 1
     finally:
         asyncio.run(database.dispose())
 
@@ -291,11 +328,27 @@ def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_e
                 repository = SQLAlchemyProjectRepository(session)
                 loaded = await repository.get(project_id)
                 assert loaded is not None
+                assert {item.maximum_lifetime_seconds for item in loaded.environments} == {86_400}
                 assert await repository.save(loaded.rename(ProjectName("after")))
                 updated = await repository.get(project_id)
                 assert updated is not None
                 assert updated.name.value == "after"
                 assert updated.environments == loaded.environments
+                policy_updated = updated.set_environment_maximum_lifetime(
+                    environment_id=updated.environments[0].id,
+                    maximum_lifetime_seconds=3600,
+                )
+                assert await repository.save(policy_updated)
+                policy_loaded = await repository.get(project_id)
+                assert policy_loaded is not None
+                assert (
+                    next(
+                        item.maximum_lifetime_seconds
+                        for item in policy_loaded.environments
+                        if item.id == updated.environments[0].id
+                    )
+                    == 3600
+                )
                 missing = Project.register(
                     project_id=uuid4(),
                     name=ProjectName("missing"),
@@ -309,6 +362,88 @@ def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_e
             await database.dispose()
 
     asyncio.run(update_project())
+
+
+def test_resource_admission_applies_project_environment_lifetime(postgres_engine):
+    user_id, project_id, _ = seed_identity(postgres_engine, project_name="lifetime-policy")
+    database = async_engine_for(postgres_engine)
+    registration = asyncio.run(
+        register(
+            database,
+            CreateProjectCommand(
+                name="lifetime-policy",
+                owning_team="platform",
+                environments=("dev",),
+            ),
+        )
+    )
+    environment_id = registration.environments[0].id
+    now = datetime.now(UTC)
+
+    async def verify_policy_cap() -> None:
+        try:
+            async with AsyncSession(database) as session, session.begin():
+                projects = SQLAlchemyProjectRepository(session)
+                project = await projects.get(project_id)
+                assert project is not None
+                policy = project.set_environment_maximum_lifetime(
+                    environment_id=environment_id,
+                    maximum_lifetime_seconds=1800,
+                )
+                assert await projects.save(policy)
+
+                repository = SQLAlchemyResourceRepository(session)
+                await repository.initialize_target_quota(
+                    "local", Capacity(10, 10000, 10_000_000_000, 10_000_000_000)
+                )
+                selected = option()
+                request = command_for(project_id, environment_id)
+                resource = Resource.request(
+                    resource_id=uuid4(),
+                    project_id=project_id,
+                    environment_id=environment_id,
+                    owner_id=user_id,
+                    installation_id=uuid4(),
+                    name=ResourceName(request.display_name),
+                    specification=DatabaseSpecification(
+                        request.template_id,
+                        request.version,
+                        request.target_id,
+                        selected.size.id,
+                        selected.size.cpu_millis,
+                        selected.size.memory_bytes,
+                        selected.size.storage_bytes,
+                        selected.size.storage_enforcement,
+                    ),
+                    now=now,
+                    ttl_seconds=900,
+                    max_lifetime_seconds=selected.max_lifetime_seconds,
+                )
+                admission = await repository.lock_admission(
+                    project_id=project_id,
+                    resource=resource,
+                )
+                admitted = admission.require_admissible(resource)
+                assert admitted.lease.max_lifetime_seconds == 1800
+
+                too_long = Resource.request(
+                    resource_id=uuid4(),
+                    project_id=project_id,
+                    environment_id=environment_id,
+                    owner_id=user_id,
+                    installation_id=uuid4(),
+                    name=ResourceName("too-long-db"),
+                    specification=resource.specification,
+                    now=now,
+                    ttl_seconds=1801,
+                    max_lifetime_seconds=selected.max_lifetime_seconds,
+                )
+                with pytest.raises(LeaseViolation):
+                    admission.require_admissible(too_long)
+        finally:
+            await database.dispose()
+
+    asyncio.run(verify_policy_cap())
 
 
 def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postgres_engine):
@@ -365,10 +500,16 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
             async with AsyncSession(database) as session:
                 repository = SQLAlchemyResourceRepository(session)
                 return await repository.replay_request(
-                    access(user_id, project_id), IdempotencyKey("same-key"), "a" * 64
+                    project_id=project_id,
+                    actor_id=user_id,
+                    route=RESOURCE_REQUEST_ROUTE,
+                    key=IdempotencyKey("same-key"),
                 )
 
-        assert asyncio.run(replay_after_acceptance()) == first
+        replay = asyncio.run(replay_after_acceptance())
+        assert replay is not None
+        assert replay.request_hash == "a" * 64
+        assert replay.operation == first
     finally:
         asyncio.run(database.dispose())
 
@@ -650,6 +791,7 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
                             )
                             return await accept_lifecycle(
                                 SQLAlchemyResourceRepository(request_session),
+                                SqlAlchemyResourceOperationScheduler(request_session),
                                 user_id,
                                 project_id,
                                 lifecycle_for(user_id, project_id, environment_id, accepted_at, 1),
@@ -726,6 +868,7 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
                 async with session.begin():
                     await accept_lifecycle(
                         SQLAlchemyResourceRepository(session),
+                        SqlAlchemyResourceOperationScheduler(session),
                         user_id,
                         project_id,
                         lifecycle_for(
@@ -791,6 +934,7 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
                 async with AsyncSession(database) as session, session.begin():
                     await accept_lifecycle(
                         SQLAlchemyResourceRepository(session),
+                        SqlAlchemyResourceOperationScheduler(session),
                         user_id,
                         project_id,
                         lifecycle_for(user_id, project_id, uuid4(), now),
@@ -800,5 +944,35 @@ def test_request_requires_registered_environment_and_target_quota(postgres_engin
 
             asyncio.run(invalid_environment())
         assert wrong_environment.value.kind == "not_found"
+    finally:
+        asyncio.run(database.dispose())
+
+
+def test_target_quota_initialization_preserves_operator_capacity(postgres_engine):
+    database = async_engine_for(postgres_engine)
+    operator_capacity = Capacity(2, 1500, 3 * 2**30, 8 * 2**30)
+    configured_capacity = Capacity(10, 10000, 10 * 2**30, 100 * 2**30)
+
+    async def initialize(capacity):
+        async with AsyncSession(database) as session, session.begin():
+            await SQLAlchemyResourceRepository(session).initialize_target_quota("local", capacity)
+
+    try:
+        asyncio.run(initialize(operator_capacity))
+        asyncio.run(initialize(configured_capacity))
+        with Session(postgres_engine) as session:
+            budget = session.get(QuotaBudget, ("target", "local"))
+            assert budget is not None
+            assert (
+                budget.max_resources,
+                budget.max_cpu_millis,
+                budget.max_memory_bytes,
+                budget.max_storage_bytes,
+            ) == (
+                operator_capacity.resources,
+                operator_capacity.cpu_millis,
+                operator_capacity.memory_bytes,
+                operator_capacity.storage_bytes,
+            )
     finally:
         asyncio.run(database.dispose())

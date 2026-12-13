@@ -25,6 +25,10 @@ from hub.application.projects.list_projects import (
     ProjectEnvironment,
     ProjectSummary,
 )
+from hub.application.projects.update_environment_policy import (
+    EnvironmentPolicyUpdated,
+    UpdateEnvironmentPolicyCommand,
+)
 from hub.application.resources.get_operation import (
     GetOperationQuery,
     GetOperationResult,
@@ -39,9 +43,9 @@ from hub.application.resources.list_resources import (
     ListResourcesResult,
     ResourceSummary,
 )
-from hub.application.resources.request_database import (  # noqa: E501
-    AcceptedDatabaseRequest,
-    RequestDatabaseCommand,
+from hub.application.resources.request_resource import (  # noqa: E501
+    AcceptedResourceRequest,
+    RequestResourceCommand,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.contracts import HubFacade
@@ -79,6 +83,24 @@ def _request_payload() -> dict[str, object]:
     }
 
 
+def test_resource_request_accepts_catalog_pinned_vm_image_versions() -> None:
+    request = ResourceRequest(
+        **(
+            _request_payload()
+            | {
+                "version": "al2023-2026.01",
+                "template_id": "virtual-machine",
+                "target_id": "aws-ec2",
+                "size_id": "t3.small",
+            }
+        )
+    )
+
+    assert request.version == "al2023-2026.01"
+    with pytest.raises(ValidationError):
+        ResourceRequest(**(_request_payload() | {"version": "al2023/$latest"}))
+
+
 class FakePlatformQueries:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
@@ -94,11 +116,11 @@ class FakePlatformQueries:
         if error is not None:
             raise error
 
-    async def request_database(self, actor_id, project_id, command, key) -> AcceptedDatabaseRequest:
+    async def request_resource(self, actor_id, project_id, command, key) -> AcceptedResourceRequest:
         self._authorize(actor_id)
         self._raise_error("request")
-        self.calls.append(("request_database", actor_id, project_id, command, key))
-        return AcceptedDatabaseRequest(
+        self.calls.append(("request_resource", actor_id, project_id, command, key))
+        return AcceptedResourceRequest(
             resource_id=RESOURCE_ID, operation_id=OPERATION_ID, status="pending"
         )
 
@@ -123,7 +145,9 @@ class FakePlatformQueries:
             owning_team_name=summary.owning_team_name,
             configured=summary.configured,
             environments=tuple(
-                ProjectEnvironmentResult(id=item.id, name=item.name)
+                ProjectEnvironmentResult(
+                    id=item.id, name=item.name, maximum_lifetime_seconds=86_400
+                )
                 for item in summary.environments
             ),
         )
@@ -136,7 +160,9 @@ class FakePlatformQueries:
             owning_team_id=uuid4(),
             owning_team_name="platform",
             configured=True,
-            environments=(ProjectEnvironment(id=ENVIRONMENT_ID, name="dev"),),
+            environments=(
+                ProjectEnvironment(id=ENVIRONMENT_ID, name="dev", maximum_lifetime_seconds=86_400),
+            ),
         )
 
     async def resources(self, actor_id, project_id, after, limit) -> ListResourcesResult:
@@ -186,8 +212,18 @@ class FakePlatformQueries:
         )
 
     async def execute(self, command):
-        assert isinstance(command, RequestDatabaseCommand)
-        result = await self.request_database(
+        if isinstance(command, UpdateEnvironmentPolicyCommand):
+            self._raise_error("update_environment_policy")
+            self.calls.append(("update_environment_policy", OWNER_ID, command))
+            return Result.ok(
+                EnvironmentPolicyUpdated(
+                    project_id=command.project_id,
+                    environment_id=command.environment_id,
+                    maximum_lifetime_seconds=command.maximum_lifetime_seconds,
+                )
+            )
+        assert isinstance(command, RequestResourceCommand)
+        result = await self.request_resource(
             OWNER_ID, command.project_id, command.request, command.idempotency_key
         )
         return Result.ok(result)
@@ -279,13 +315,10 @@ def test_request_resource_returns_accepted_operation_and_forwards_private_inputs
             "status": "pending",
             "status_url": f"/api/v1/operations/{OPERATION_ID}",
             "events_url": f"/api/v1/operations/{OPERATION_ID}/events",
-            "application_id": None,
-            "step_id": None,
-            "deployment_id": None,
             "replayed": False,
         }
         name, actor_id, project_id, command, forwarded_key = queries.calls[0]
-        assert name == "request_database"
+        assert name == "request_resource"
         assert actor_id == OWNER_ID
         assert project_id == PROJECT_ID
         assert not hasattr(command, "project_id")
@@ -386,7 +419,13 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
             str(PROJECT_ID),
             str(ENVIRONMENT_ID),
         ]
-        assert project.json()["environments"] == [{"id": str(ENVIRONMENT_ID), "name": "dev"}]
+        assert project.json()["environments"] == [
+            {
+                "id": str(ENVIRONMENT_ID),
+                "name": "dev",
+                "maximum_lifetime_seconds": 86_400,
+            }
+        ]
         assert page.json()["items"][0]["status"] == "pending"
         assert page.json()["next_cursor"] is None
         assert resource.json()["owner_id"] == str(OWNER_ID)
@@ -400,6 +439,36 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
             "operation",
         ]
         assert all(call[1] == OWNER_ID for call in queries.calls)
+    finally:
+        asyncio.run(container.close())
+
+
+def test_project_environment_lifetime_policy_route_is_authenticated_and_typed():
+    queries = FakePlatformQueries()
+    client, container = _client(queries)
+    try:
+        with client:
+            response = client.put(
+                f"/api/v1/projects/{PROJECT_ID}/environments/{ENVIRONMENT_ID}/policy",
+                headers=browser_headers(),
+                json={"maximum_lifetime_seconds": 3600},
+            )
+            invalid = client.put(
+                f"/api/v1/projects/{PROJECT_ID}/environments/{ENVIRONMENT_ID}/policy",
+                headers=browser_headers(),
+                json={"maximum_lifetime_seconds": 2_592_001},
+            )
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "project_id": str(PROJECT_ID),
+            "environment_id": str(ENVIRONMENT_ID),
+            "maximum_lifetime_seconds": 3600,
+        }
+        assert invalid.status_code == 422
+        assert len(queries.calls) == 1
+        assert queries.calls[0][0] == "update_environment_policy"
+        assert isinstance(queries.calls[0][2], UpdateEnvironmentPolicyCommand)
     finally:
         asyncio.run(container.close())
 

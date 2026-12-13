@@ -1,0 +1,516 @@
+"""Build aggregate for immutable, generation-fenced source builds."""
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from enum import StrEnum
+from uuid import UUID
+
+from hub.domain.delivery.artifact import OciImageArtifact
+from hub.domain.delivery.source_revision import SourceRevision
+from hub.domain.errors import DomainError, ResourceQuotaExceeded, TransitionViolation
+from hub.domain.resources.target import InfrastructureTarget, TargetCapability
+
+_CONFIGURATION_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+_SUPPORTED_ARCHITECTURES = frozenset({"linux_amd64", "linux_arm64"})
+_FAILURE_CODE = re.compile(r"[a-z][a-z0-9_]{0,79}\Z")
+
+
+def _validate_repository_path(value: str, field: str, *, allow_dot: bool = False) -> None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 255
+        or "\\" in value
+        or ":" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+        or value.startswith("/")
+        or value.endswith("/")
+        or any(part in {"", ".."} for part in value.split("/"))
+        or (value == "." and not allow_dot)
+        or (value != "." and any(part == "." for part in value.split("/")))
+    ):
+        raise DomainError(f"Build {field} must be a safe repository-relative path.")
+
+
+def build_configuration_digest(
+    *, dockerfile_path: str, build_context: str, architecture: str
+) -> str:
+    _validate_repository_path(dockerfile_path, "Dockerfile path")
+    _validate_repository_path(build_context, "build context", allow_dot=True)
+    if build_context != "." and not dockerfile_path.startswith(build_context + "/"):
+        raise DomainError("Build Dockerfile must be inside its build context.")
+    if not isinstance(architecture, str) or architecture not in _SUPPORTED_ARCHITECTURES:
+        raise DomainError("Build architecture is unsupported.")
+    canonical = json.dumps(
+        {
+            "architecture": architecture,
+            "build_context": build_context,
+            "dockerfile_path": dockerfile_path,
+            "version": 1,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _aware(value: datetime, field: str) -> None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise DomainError(f"Build {field} must be a timezone-aware datetime.")
+
+
+class BuildStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True)
+class BuildCapacity:
+    active_builds: int
+    maximum_builds: int
+
+    def __post_init__(self) -> None:
+        if any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in (self.active_builds, self.maximum_builds)
+        ):
+            raise DomainError("Build capacity facts must be non-negative integers.")
+
+    def require_available(self) -> None:
+        if self.active_builds >= self.maximum_builds:
+            raise ResourceQuotaExceeded("Configured image-build capacity is exhausted.")
+
+
+@dataclass(frozen=True, slots=True)
+class BuildRetryPolicy:
+    max_attempts: int = 3
+    initial_delay: timedelta = timedelta(seconds=5)
+    maximum_delay: timedelta = timedelta(minutes=5)
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_attempts, bool)
+            or not isinstance(self.max_attempts, int)
+            or self.max_attempts < 1
+            or not isinstance(self.initial_delay, timedelta)
+            or self.initial_delay <= timedelta(0)
+            or not isinstance(self.maximum_delay, timedelta)
+            or self.maximum_delay < self.initial_delay
+        ):
+            raise DomainError("Build retry policy is invalid.")
+
+    def permits(self, *, attempts: int, retryable: bool) -> bool:
+        if (
+            isinstance(attempts, bool)
+            or not isinstance(attempts, int)
+            or attempts < 0
+            or not isinstance(retryable, bool)
+        ):
+            raise DomainError("Build retry decision inputs are invalid.")
+        return retryable and attempts < self.max_attempts
+
+    def delay_after(self, *, attempts: int) -> timedelta:
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
+            raise DomainError("Build retry attempt number is invalid.")
+        delay = self.initial_delay
+        for _ in range(attempts - 1):
+            delay = min(delay * 2, self.maximum_delay)
+            if delay == self.maximum_delay:
+                break
+        return delay
+
+
+@dataclass(frozen=True, slots=True)
+class Build:
+    id: UUID
+    project_id: UUID
+    repository_id: UUID
+    target_id: str
+    source_revision: SourceRevision
+    configuration_digest: str
+    architecture: str
+    status: BuildStatus
+    generation: int
+    version: int
+    attempts: int
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    provider_reference: str | None = None
+    claim_token: UUID | None = None
+    claim_expires_at: datetime | None = None
+    artifact: OciImageArtifact | None = None
+    failure_code: str | None = None
+    dockerfile_path: str = "Dockerfile"
+    build_context: str = "."
+
+    def __post_init__(self) -> None:
+        if any(
+            not isinstance(value, UUID) for value in (self.id, self.project_id, self.repository_id)
+        ):
+            raise DomainError("Build identities must be UUIDs.")
+        if not isinstance(self.target_id, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,99}", self.target_id
+        ):
+            raise DomainError("Build target identity is invalid.")
+        if not isinstance(self.source_revision, SourceRevision):
+            raise DomainError("Build source revision is invalid.")
+        if not isinstance(self.configuration_digest, str) or not _CONFIGURATION_DIGEST.fullmatch(
+            self.configuration_digest
+        ):
+            raise DomainError("Build configuration digest is invalid.")
+        if (
+            not isinstance(self.architecture, str)
+            or self.architecture not in _SUPPORTED_ARCHITECTURES
+        ):
+            raise DomainError("Build architecture is unsupported.")
+        _validate_repository_path(self.dockerfile_path, "Dockerfile path")
+        _validate_repository_path(self.build_context, "build context", allow_dot=True)
+        if self.build_context != "." and not self.dockerfile_path.startswith(
+            self.build_context + "/"
+        ):
+            raise DomainError("Build Dockerfile must be inside its build context.")
+        if not isinstance(self.status, BuildStatus):
+            raise DomainError("Build status is invalid.")
+        if (
+            isinstance(self.generation, bool)
+            or not isinstance(self.generation, int)
+            or self.generation < 1
+            or isinstance(self.version, bool)
+            or not isinstance(self.version, int)
+            or self.version < 0
+            or isinstance(self.attempts, bool)
+            or not isinstance(self.attempts, int)
+            or self.attempts < 0
+        ):
+            raise DomainError("Build generation and attempt count are invalid.")
+        _aware(self.created_at, "creation time")
+        if self.started_at is not None:
+            _aware(self.started_at, "start time")
+            if self.started_at < self.created_at:
+                raise DomainError("Build cannot start before it was accepted.")
+        if self.completed_at is not None:
+            _aware(self.completed_at, "completion time")
+            if self.completed_at < self.created_at or (
+                self.started_at is not None and self.completed_at < self.started_at
+            ):
+                raise DomainError("Build cannot complete before it starts.")
+        if self.claim_token is not None and not isinstance(self.claim_token, UUID):
+            raise DomainError("Build worker claim identity is invalid.")
+        if self.claim_expires_at is not None:
+            _aware(self.claim_expires_at, "worker claim expiry")
+            if self.started_at is None or self.claim_expires_at <= self.started_at:
+                raise DomainError("Build worker claim must expire after execution starts.")
+        if self.provider_reference is not None and (
+            not isinstance(self.provider_reference, str)
+            or not self.provider_reference.strip()
+            or self.provider_reference != self.provider_reference.strip()
+            or len(self.provider_reference) > 255
+        ):
+            raise DomainError("Build provider reference is invalid.")
+        if self.failure_code is not None and (
+            not isinstance(self.failure_code, str) or not _FAILURE_CODE.fullmatch(self.failure_code)
+        ):
+            raise DomainError("Build failure code is invalid.")
+        self._validate_lifecycle()
+
+    @classmethod
+    def accept(
+        cls,
+        *,
+        build_id: UUID,
+        project_id: UUID,
+        repository_id: UUID,
+        target: InfrastructureTarget,
+        source_revision: SourceRevision,
+        architecture: str,
+        now: datetime,
+        dockerfile_path: str = "Dockerfile",
+        build_context: str = ".",
+    ) -> "Build":
+        if not isinstance(target, InfrastructureTarget):
+            raise DomainError("Build infrastructure target is invalid.")
+        target.require(TargetCapability.IMAGE_BUILD)
+        configuration_digest = build_configuration_digest(
+            dockerfile_path=dockerfile_path,
+            build_context=build_context,
+            architecture=architecture,
+        )
+        return cls(
+            id=build_id,
+            project_id=project_id,
+            repository_id=repository_id,
+            target_id=target.id,
+            source_revision=source_revision,
+            configuration_digest=configuration_digest,
+            architecture=architecture,
+            status=BuildStatus.QUEUED,
+            generation=1,
+            version=0,
+            attempts=0,
+            created_at=now,
+            dockerfile_path=dockerfile_path,
+            build_context=build_context,
+        )
+
+    @property
+    def deployable_artifact(self) -> OciImageArtifact | None:
+        return self.artifact if self.status is BuildStatus.SUCCEEDED else None
+
+    def start(
+        self,
+        *,
+        generation: int,
+        provider_reference: str,
+        claim_token: UUID,
+        claim_expires_at: datetime,
+        now: datetime,
+    ) -> "Build":
+        self._require_generation(generation)
+        _aware(now, "start time")
+        _aware(claim_expires_at, "worker claim expiry")
+        if (
+            self.status is not BuildStatus.QUEUED
+            or not isinstance(claim_token, UUID)
+            or claim_expires_at <= now
+            or not isinstance(provider_reference, str)
+            or not provider_reference.strip()
+            or provider_reference != provider_reference.strip()
+            or len(provider_reference) > 255
+        ):
+            raise TransitionViolation("Only a queued build can start with a provider reference.")
+        return replace(
+            self,
+            status=BuildStatus.RUNNING,
+            version=self.version + 1,
+            attempts=self.attempts + 1,
+            started_at=now,
+            completed_at=None,
+            provider_reference=provider_reference,
+            claim_token=claim_token,
+            claim_expires_at=claim_expires_at,
+            failure_code=None,
+        )
+
+    def reclaim(
+        self, *, generation: int, claim_token: UUID, claim_expires_at: datetime, now: datetime
+    ) -> "Build":
+        self._require_generation(generation)
+        _aware(now, "claim recovery time")
+        _aware(claim_expires_at, "worker claim expiry")
+        if (
+            self.status is not BuildStatus.RUNNING
+            or self.claim_expires_at is None
+            or now < self.claim_expires_at
+            or not isinstance(claim_token, UUID)
+            or claim_expires_at <= now
+        ):
+            raise TransitionViolation("Build worker claim is not eligible for recovery.")
+        return replace(
+            self,
+            version=self.version + 1,
+            attempts=self.attempts + 1,
+            claim_token=claim_token,
+            claim_expires_at=claim_expires_at,
+        )
+
+    def renew_claim(
+        self, *, generation: int, claim_token: UUID, claim_expires_at: datetime, now: datetime
+    ) -> "Build":
+        self._require_claim(generation, claim_token, now)
+        _aware(claim_expires_at, "worker claim expiry")
+        if self.claim_expires_at is None or claim_expires_at <= self.claim_expires_at:
+            raise DomainError("Build worker claim renewal must extend its expiry.")
+        return replace(self, version=self.version + 1, claim_expires_at=claim_expires_at)
+
+    def succeed(
+        self,
+        *,
+        generation: int,
+        claim_token: UUID,
+        artifact: OciImageArtifact,
+        now: datetime,
+    ) -> "Build":
+        self._require_claim(generation, claim_token, now)
+        _aware(now, "completion time")
+        if not self._artifact_matches(artifact, completed_at=now):
+            raise DomainError("Build artifact does not match the accepted build inputs.")
+        return replace(
+            self,
+            status=BuildStatus.SUCCEEDED,
+            version=self.version + 1,
+            completed_at=now,
+            claim_token=None,
+            claim_expires_at=None,
+            artifact=artifact,
+            failure_code=None,
+        )
+
+    def fail(
+        self, *, generation: int, claim_token: UUID, failure_code: str, now: datetime
+    ) -> "Build":
+        self._require_claim(generation, claim_token, now)
+        _aware(now, "completion time")
+        if not isinstance(failure_code, str) or not _FAILURE_CODE.fullmatch(failure_code):
+            raise DomainError("Build failure code is invalid.")
+        return replace(
+            self,
+            status=BuildStatus.FAILED,
+            version=self.version + 1,
+            completed_at=now,
+            claim_token=None,
+            claim_expires_at=None,
+            artifact=None,
+            failure_code=failure_code,
+        )
+
+    def cancel(self, *, generation: int, now: datetime) -> "Build":
+        self._require_generation(generation)
+        _aware(now, "cancellation time")
+        if self.status not in {BuildStatus.QUEUED, BuildStatus.RUNNING}:
+            raise TransitionViolation("Only an active build can be cancelled.")
+        return replace(
+            self,
+            status=BuildStatus.CANCELLED,
+            version=self.version + 1,
+            completed_at=now,
+            claim_token=None,
+            claim_expires_at=None,
+            artifact=None,
+            failure_code=None,
+        )
+
+    def retry(self, *, now: datetime, max_attempts: int) -> "Build":
+        _aware(now, "retry time")
+        if (
+            self.status not in {BuildStatus.FAILED, BuildStatus.CANCELLED}
+            or isinstance(max_attempts, bool)
+            or not isinstance(max_attempts, int)
+            or max_attempts < 1
+            or self.attempts >= max_attempts
+        ):
+            raise TransitionViolation("Build is not eligible for retry.")
+        if self.completed_at is not None and now < self.completed_at:
+            raise DomainError("Build cannot be retried before its previous attempt ends.")
+        return replace(
+            self,
+            status=BuildStatus.QUEUED,
+            generation=self.generation + 1,
+            version=self.version + 1,
+            started_at=None,
+            completed_at=None,
+            provider_reference=None,
+            claim_token=None,
+            claim_expires_at=None,
+            artifact=None,
+            failure_code=None,
+        )
+
+    def _require_generation(self, generation: int) -> None:
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or generation != self.generation
+        ):
+            raise TransitionViolation("Build result belongs to a stale generation.")
+
+    def _require_claim(self, generation: int, claim_token: UUID, now: datetime) -> None:
+        self._require_generation(generation)
+        _aware(now, "provider result time")
+        if (
+            self.status is not BuildStatus.RUNNING
+            or not isinstance(claim_token, UUID)
+            or claim_token != self.claim_token
+            or self.claim_expires_at is None
+            or now >= self.claim_expires_at
+        ):
+            raise TransitionViolation("Build result does not own an active worker claim.")
+
+    def _validate_lifecycle(self) -> None:
+        if self.status is BuildStatus.QUEUED:
+            if (
+                self.completed_at is not None
+                or self.artifact is not None
+                or self.failure_code
+                or self.claim_token is not None
+                or self.claim_expires_at is not None
+            ):
+                raise DomainError("A queued build cannot have a terminal outcome.")
+            if self.attempts == 0:
+                if self.started_at is not None or self.provider_reference is not None:
+                    raise DomainError("An unstarted build cannot have provider execution state.")
+            elif self.started_at is not None or self.provider_reference is not None:
+                raise DomainError("A retried build must clear its previous execution state.")
+        elif self.status is BuildStatus.RUNNING:
+            if (
+                self.attempts < 1
+                or self.started_at is None
+                or self.completed_at is not None
+                or self.provider_reference is None
+                or self.claim_token is None
+                or self.claim_expires_at is None
+                or self.artifact is not None
+                or self.failure_code is not None
+            ):
+                raise DomainError("A running build requires an active provider attempt.")
+        elif self.status is BuildStatus.SUCCEEDED:
+            if (
+                self.attempts < 1
+                or self.started_at is None
+                or self.completed_at is None
+                or self.provider_reference is None
+                or self.artifact is None
+                or self.failure_code is not None
+                or self.claim_token is not None
+                or self.claim_expires_at is not None
+                or not self._artifact_matches(self.artifact, completed_at=self.completed_at)
+            ):
+                raise DomainError("A successful build requires its immutable artifact.")
+        elif self.status is BuildStatus.FAILED:
+            if (
+                self.attempts < 1
+                or self.started_at is None
+                or self.completed_at is None
+                or self.provider_reference is None
+                or self.failure_code is None
+                or self.artifact is not None
+                or self.claim_token is not None
+                or self.claim_expires_at is not None
+            ):
+                raise DomainError("A failed build requires a failure outcome and no artifact.")
+        elif self.status is BuildStatus.CANCELLED:
+            if (
+                self.completed_at is None
+                or self.artifact is not None
+                or self.failure_code is not None
+                or self.claim_token is not None
+                or self.claim_expires_at is not None
+                or (self.started_at is None and self.provider_reference is not None)
+                or (
+                    self.started_at is not None
+                    and (self.provider_reference is None or self.attempts < 1)
+                )
+            ):
+                raise DomainError("A cancelled build requires a terminal time and no artifact.")
+
+    def _artifact_matches(
+        self, artifact: OciImageArtifact | None, *, completed_at: datetime | None
+    ) -> bool:
+        return (
+            isinstance(artifact, OciImageArtifact)
+            and completed_at is not None
+            and self.started_at is not None
+            and artifact.build_id == self.id
+            and artifact.project_id == self.project_id
+            and artifact.repository_id == self.repository_id
+            and artifact.source_revision == self.source_revision
+            and artifact.configuration_digest == self.configuration_digest
+            and artifact.architecture == self.architecture
+            and self.started_at <= artifact.created_at <= completed_at
+        )

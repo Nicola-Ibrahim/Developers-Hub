@@ -10,7 +10,7 @@ from shared.mediator.messages import Command, Query
 
 def authorization_action_for(command_or_query: object) -> str:
     if isinstance(command_or_query, type):
-        if not issubclass(command_or_query, (Command, Query)):
+        if not issubclass(command_or_query, Command | Query):
             raise ValueError(
                 f"No stable authorization action is configured for {command_or_query.__qualname__}"
             )

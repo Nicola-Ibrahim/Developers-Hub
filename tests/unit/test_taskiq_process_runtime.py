@@ -8,9 +8,19 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncEngine
 from taskiq_redis import ListRedisScheduleSource, RedisStreamBroker
 
+from hub.application.delivery.process_build import BuildWorkerHandler
+from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.interfaces.delivery import (
+    BuildExecutionQueue,
+    BuildSourceProvider,
+    DeploymentExecutionQueue,
+)
+from hub.application.interfaces.provisioning import ProvisioningQueue
+from hub.application.resources.provisioning import ResourceWorkerHandler
 from shared.db.settings import DatabaseSettings
 from shared.outbox import OutboxRelay
 from shared.taskiq.broker import broker
@@ -41,8 +51,13 @@ def _isolated_environment() -> dict[str, str]:
             "BACKEND_RESOURCE_KEY_ID": "test",
             "BACKEND_DOCKER_URL": "unix:///var/run/docker.sock",
             "BACKEND_POSTGRES_IMAGE": "postgres:16",
+            "BACKEND_POSTGRES_VERSION": "16",
             "BACKEND_ADVERTISED_HOST": "127.0.0.1",
             "BACKEND_LOCAL_PROVIDER_ENABLED": "false",
+            "BACKEND_LOCAL_TARGET_MAX_RESOURCES": "10",
+            "BACKEND_LOCAL_TARGET_MAX_CPU_MILLIS": "10000",
+            "BACKEND_LOCAL_TARGET_MAX_MEMORY_BYTES": "10737418240",
+            "BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES": "107374182400",
             "BACKEND_OPA_URL": "http://opa:8181",
             "BACKEND_GITHUB_API_URL": "https://api.github.com",
             "DATABASE_CONNECT_TIMEOUT": "3",
@@ -153,6 +168,16 @@ def test_worker_composition_starts_closes_and_can_restart_without_external_conne
         # Resolving the relay validates worker-specific Dishka bindings without
         # opening a database connection or connecting to Redis.
         assert isinstance(await container.get(OutboxRelay), OutboxRelay)
+        assert isinstance(await container.get(BuildExecutionQueue), BuildExecutionQueue)
+        assert isinstance(await container.get(DeploymentExecutionQueue), DeploymentExecutionQueue)
+        assert isinstance(await container.get(BuildSourceProvider), BuildSourceProvider)
+        async with container(scope=Scope.REQUEST) as request_container:
+            assert isinstance(await request_container.get(BuildWorkerHandler), BuildWorkerHandler)
+            assert isinstance(
+                await request_container.get(DeploymentWorkerHandler), DeploymentWorkerHandler
+            )
+            assert await request_container.get(ResourceWorkerHandler | None) is None
+        assert await container.get(ProvisioningQueue | None) is None
         await close_worker(container)
 
     asyncio.run(cycle())
@@ -196,3 +221,9 @@ def test_shared_stream_broker_and_scheduler_register_subdomain_tasks() -> None:
     assert broker.find_task("shared.outbox.publish_due") is not None
     assert broker.find_task("devops_platform.resources.process_operation") is not None
     assert broker.find_task("devops_platform.resources.process_operation") is not None
+    assert broker.find_task("developers_hub.delivery.process_build") is not None
+    assert broker.find_task("developers_hub.delivery.recover_builds") is not None
+    assert broker.find_task("developers_hub.delivery.process_deployment") is not None
+    assert broker.find_task("developers_hub.delivery.recover_deployments") is not None
+    assert broker.find_task("developers_hub.environments.deploy_preview") is not None
+    assert broker.find_task("developers_hub.environments.recover_preview_deployments") is not None

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -12,7 +13,7 @@ from hub.application.shared.external_execution import ExternalCall
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
 
 
-class GetDeploymentResult(BaseModel):
+class GetProviderDeploymentResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     id: str
@@ -25,10 +26,10 @@ class GetDeploymentResult(BaseModel):
     updated_at: datetime
 
 
-class GetDeploymentQuery(BaseModel, Query[GetDeploymentResult]):
+class GetProviderDeploymentQuery(BaseModel, Query[GetProviderDeploymentResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
-        action="delivery.deployments.get", resource="workflow"
+        action="delivery.provider_deployments.get", resource="workflow"
     )
 
     project_id: UUID
@@ -36,8 +37,8 @@ class GetDeploymentQuery(BaseModel, Query[GetDeploymentResult]):
     deployment_id: str = Field(pattern=r"^[0-9]{1,20}$")
 
 
-@external_query_handler(GetDeploymentQuery)
-class GetDeploymentHandler:
+@external_query_handler(GetProviderDeploymentQuery)
+class GetProviderDeploymentHandler:
     def __init__(
         self,
         integrations: IntegrationRepository,
@@ -46,16 +47,16 @@ class GetDeploymentHandler:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(
-        self, query: GetDeploymentQuery
-    ) -> ExternalCall[GetDeploymentResult]:
-        access = await self.integrations.get_repository_provider_access(
-            project_id=query.project_id, repository_id=query.repository_id
+        self, query: GetProviderDeploymentQuery
+    ) -> ExternalCall[GetProviderDeploymentResult]:
+        access = await get_repository_provider_access(
+            self.integrations, project_id=query.project_id, repository_id=query.repository_id
         )
         github = self.github
 
-        async def invoke() -> GetDeploymentResult:
-            row = await github.get_deployment(access.access_token, access.slug, query.deployment_id)
-            return GetDeploymentResult(
+        async def invoke() -> GetProviderDeploymentResult:
+            row = await github.get_deployment(access.credential, access.slug, query.deployment_id)
+            return GetProviderDeploymentResult(
                 id=row.id,
                 environment=row.environment,
                 state=row.state,

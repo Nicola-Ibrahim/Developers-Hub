@@ -4,8 +4,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.integrations import IntegrationRepository
+from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.access import RepositoryAccess, RepositoryRole
+from hub.domain.errors import DomainError
+from hub.domain.integrations.access import RepositoryRole
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
@@ -31,25 +33,41 @@ class GrantRepositoryAccessCommand(BaseModel, Command[GrantRepositoryAccessResul
 
 @command_handler(GrantRepositoryAccessCommand)
 class GrantRepositoryAccessHandler:
-    def __init__(self, repository: IntegrationRepository) -> None:
+    def __init__(
+        self,
+        repository: IntegrationRepository,
+        memberships: ProjectMembershipRepository,
+    ) -> None:
         self.repository = repository
+        self.memberships = memberships
 
     async def execute(self, command: GrantRepositoryAccessCommand) -> GrantRepositoryAccessResult:
         role = RepositoryRole.parse(command.role)
-        access = RepositoryAccess(command.repository_id, command.user_id, role)
-        if not await self.repository.project_member_exists(
+        membership_state = await self.memberships.membership_state(
             project_id=command.project_id,
             user_id=command.user_id,
-        ):
+        )
+        membership = membership_state.membership
+        if not membership_state.active_user or membership is None:
             raise HubApplicationError(
                 "project_member_required",
                 "Repository access can only be granted to a project member",
                 kind="conflict",
             )
-        await self.repository.grant_repository_access(
-            project_id=command.project_id,
-            access=access,
+        repository = await self.repository.get_repository_state(
+            project_id=command.project_id, repository_id=command.repository_id
         )
+        if repository is None:
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
+            )
+        try:
+            access = repository.grant_access(membership=membership, role=role)
+        except DomainError as error:
+            raise HubApplicationError(
+                "repository_access_rejected", error.message, kind="conflict"
+            ) from error
+        await self.repository.grant_repository_access(access)
         return GrantRepositoryAccessResult(
             repository_id=access.repository_id,
             user_id=access.user_id,

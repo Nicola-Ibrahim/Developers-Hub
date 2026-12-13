@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 
-from dishka import AnyOf, AsyncContainer, Provider, Scope, make_async_container, provide
+from dishka import AsyncContainer, Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import FastapiProvider
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -12,11 +12,11 @@ from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
 from hub import application as hub_application
 from hub.application.interfaces.projects import ProjectMembershipRepository
+from hub.application.projects.account_deactivation import ProjectAccountDeactivation
 from hub.application.projects.list_project_members import ListProjectMembersReader
 from hub.contracts import HubAccountDeactivation
 from hub.infra.credentials_provider import ResourceCredentialProvider
-from hub.infra.persistence.repositories.project_access import (
-    SQLAlchemyProjectAccessRules,
+from hub.infra.persistence.repositories.memberships import (
     SQLAlchemyProjectMembershipRepository,
 )
 from hub.module import HubModule
@@ -31,29 +31,19 @@ from shared.mediator import HandlerDiscovery
 
 
 class IdentityHubIntegrationProvider(Provider):
-    """Bind the project access contract shared by Identity and Hub."""
+    """Bind Hub's membership contract for cross-context account deactivation."""
 
     def __init__(self) -> None:
         super().__init__(scope=Scope.ACTION)
 
     @provide
-    def project_access_rules(
+    def project_membership_repository(
         self,
         session: AsyncSession,
-        identity_users: IdentityUserDirectory,
-    ) -> AnyOf[SQLAlchemyProjectAccessRules, HubAccountDeactivation]:
-        return SQLAlchemyProjectAccessRules(session, identity_users)
-
-    @provide
-    def project_access_repository(
-        self,
-        session: AsyncSession,
-        rules: SQLAlchemyProjectAccessRules,
         identity_users: IdentityUserDirectory,
     ) -> SQLAlchemyProjectMembershipRepository:
         return SQLAlchemyProjectMembershipRepository(
             session=session,
-            rules=rules,
             identity_users=identity_users,
         )
 
@@ -68,6 +58,12 @@ class IdentityHubIntegrationProvider(Provider):
         self, repository: SQLAlchemyProjectMembershipRepository
     ) -> ListProjectMembersReader:
         return repository
+
+    @provide(provides=HubAccountDeactivation)
+    def account_deactivation(
+        self, memberships: ProjectMembershipRepository
+    ) -> HubAccountDeactivation:
+        return ProjectAccountDeactivation(memberships)
 
 
 def make_api_container(

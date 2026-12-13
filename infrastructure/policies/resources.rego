@@ -10,12 +10,15 @@ default target_not_found := false
 
 target_read_actions := {"resources.get", "resources.operations.get"}
 
-owned_write_actions := {"resources.lease.renew", "resources.database.delete"}
+owned_read_actions := {"resources.virtual_machines.endpoint.get"}
+
+owned_write_actions := {"resources.lease.renew", "resources.delete"}
 
 targeted_actions := target_read_actions | {
 	"resources.database.connection.get",
+	"resources.virtual_machines.endpoint.get",
 	"resources.lease.renew",
-	"resources.database.delete",
+	"resources.delete",
 }
 
 allow if {
@@ -32,13 +35,21 @@ allow if {
 }
 
 allow if {
-	input.action in {"resources.catalog.list", "resources.database.request"}
+	input.action in {"resources.catalog.list", "resources.request"}
 	project_member
 	common.project_matches
 }
 
 allow if {
 	input.action == "resources.database.connection.get"
+	project_member
+	common.project_matches
+	input.resource.exists == true
+	owner_allowed
+}
+
+allow if {
+	input.action in owned_read_actions
 	project_member
 	common.project_matches
 	input.resource.exists == true
@@ -70,7 +81,7 @@ target_not_found if {
 }
 
 ownership_denied if {
-	input.action in ({"resources.database.connection.get"} | owned_write_actions)
+	input.action in (({"resources.database.connection.get"} | owned_read_actions) | owned_write_actions)
 	project_member
 	common.project_matches
 	input.resource.exists == true

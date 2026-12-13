@@ -1,0 +1,105 @@
+"""Request durable cleanup for one Hub-managed deployment."""
+
+from typing import ClassVar
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from hub.application.interfaces.delivery import DeploymentRepository, DeploymentTaskScheduler
+from hub.application.interfaces.environments import EnvironmentInstanceRepository
+from hub.application.shared.errors import HubApplicationError
+from hub.domain.delivery.deployment import DeploymentStatus
+from hub.domain.errors import TransitionViolation
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class DeploymentDeletionRequested(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    deployment_id: UUID
+    status: DeploymentStatus
+    generation: int
+
+
+class DeleteDeploymentCommand(BaseModel, Command[DeploymentDeletionRequested]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.deployments.delete", resource="deployment"
+    )
+
+    project_id: UUID
+    deployment_id: UUID
+
+
+@command_handler(DeleteDeploymentCommand)
+class DeleteDeploymentHandler:
+    def __init__(
+        self,
+        repository: DeploymentRepository,
+        environments: EnvironmentInstanceRepository,
+        scheduler: DeploymentTaskScheduler,
+    ) -> None:
+        self._repository = repository
+        self._environments = environments
+        self._scheduler = scheduler
+
+    async def execute(self, command: DeleteDeploymentCommand) -> DeploymentDeletionRequested:
+        deployment = await self._repository.get(
+            project_id=command.project_id,
+            deployment_id=command.deployment_id,
+        )
+        if deployment is None:
+            raise HubApplicationError(
+                "deployment_not_found", "Deployment was not found", kind="not_found"
+            )
+        environment = await self._environments.get(
+            project_id=deployment.project_id,
+            instance_id=deployment.environment_id,
+        )
+        if (
+            environment is None
+            or environment.project_id != deployment.project_id
+            or deployment.id not in environment.deployment_ids
+        ):
+            raise HubApplicationError(
+                "deployment_not_found", "Deployment was not found", kind="not_found"
+            )
+        now = await self._repository.current_time()
+        try:
+            updated_environment = environment.request_deployment_removal(
+                deployment_id=deployment.id,
+                now=now,
+            )
+        except TransitionViolation as error:
+            raise HubApplicationError(
+                "deployment_environment_conflict",
+                error.message,
+                kind="conflict",
+            ) from error
+
+        if deployment.status not in {DeploymentStatus.DELETING, DeploymentStatus.DELETED}:
+            deployment = deployment.request_deletion(now=now)
+            if not await self._repository.save(deployment):
+                raise HubApplicationError(
+                    "deployment_changed",
+                    "Deployment state changed; retry the operation",
+                    kind="conflict",
+                )
+            await self._scheduler.schedule(
+                deployment.id,
+                deployment.generation,
+                available_at=now,
+            )
+        if updated_environment is not environment and not await self._environments.save(
+            updated_environment
+        ):
+            raise HubApplicationError(
+                "environment_changed",
+                "Environment changed while removing its deployment",
+                kind="conflict",
+            )
+        return DeploymentDeletionRequested(
+            deployment_id=deployment.id,
+            status=deployment.status,
+            generation=deployment.generation,
+        )

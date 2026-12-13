@@ -3,14 +3,14 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.resources import ResourceRepository
+from hub.application.interfaces.resources import ResourceOperationScheduler, ResourceRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import TransitionViolation
 from hub.domain.resources.operation import OperationStatus
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class DatabaseDeletionRequested(BaseModel):
+class ResourceDeletionRequested(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     resource_id: UUID
@@ -18,9 +18,9 @@ class DatabaseDeletionRequested(BaseModel):
     status: OperationStatus
 
 
-class DeleteDatabaseCommand(BaseModel, Command[DatabaseDeletionRequested]):
+class DeleteResourceCommand(BaseModel, Command[ResourceDeletionRequested]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
-        action="resources.database.delete", resource="resource"
+        action="resources.delete", resource="resource"
     )
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
@@ -28,12 +28,15 @@ class DeleteDatabaseCommand(BaseModel, Command[DatabaseDeletionRequested]):
     resource_id: UUID
 
 
-@command_handler(DeleteDatabaseCommand)
-class DeleteDatabaseHandler:
-    def __init__(self, repository: ResourceRepository) -> None:
+@command_handler(DeleteResourceCommand)
+class DeleteResourceHandler:
+    def __init__(
+        self, repository: ResourceRepository, scheduler: ResourceOperationScheduler
+    ) -> None:
         self.repository = repository
+        self.scheduler = scheduler
 
-    async def execute(self, command: DeleteDatabaseCommand) -> DatabaseDeletionRequested:
+    async def execute(self, command: DeleteResourceCommand) -> ResourceDeletionRequested:
         resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         existing = await self.repository.load_deletion_operation(
@@ -51,12 +54,13 @@ class DeleteDatabaseHandler:
                 "invalid_resource_transition", error.message, kind="conflict"
             ) from error
         if not enqueue:
-            return DatabaseDeletionRequested(
+            return ResourceDeletionRequested(
                 resource_id=deleting.id, operation_id=operation.id, status=operation.status
             )
-        accepted = await self.repository.save_deletion(deleting, operation, reason="requested")
-        return DatabaseDeletionRequested(
-            resource_id=accepted.resource_id,
-            operation_id=accepted.id,
-            status=accepted.status,
+        await self.repository.save_deletion(deleting, operation)
+        await self.scheduler.schedule(operation.id, available_at=operation.next_attempt_at)
+        return ResourceDeletionRequested(
+            resource_id=deleting.id,
+            operation_id=operation.id,
+            status=operation.status,
         )

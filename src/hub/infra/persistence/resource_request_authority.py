@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.infra.persistence.models.project_access import (
+from hub.infra.persistence.models.project import (
     ProjectMembershipRow,
     ProjectRow,
 )

@@ -1,0 +1,39 @@
+import asyncio
+from uuid import uuid4
+
+from hub.application.environments.process_pull_request_closed import (
+    ProcessPullRequestClosedCommand,
+    ProcessPullRequestClosedHandler,
+)
+
+
+class CleanupScheduler:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, object]] = []
+
+    async def schedule(
+        self,
+        *,
+        provider_repository_id: str,
+        pull_request_number: int,
+        delivery_id,
+    ):
+        self.calls.append((provider_repository_id, pull_request_number, delivery_id))
+        return delivery_id
+
+
+def test_handler_records_verified_pull_request_cleanup_request():
+    async def run() -> None:
+        scheduler = CleanupScheduler()
+        command = ProcessPullRequestClosedCommand(
+            provider_repository_id="123456",
+            pull_request_number=27,
+            delivery_id=uuid4(),
+        )
+
+        result = await ProcessPullRequestClosedHandler(scheduler).execute(command)
+
+        assert result.delivery_id == command.delivery_id
+        assert scheduler.calls == [("123456", 27, command.delivery_id)]
+
+    asyncio.run(run())

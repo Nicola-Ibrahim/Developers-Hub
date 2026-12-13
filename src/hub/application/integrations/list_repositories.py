@@ -19,6 +19,7 @@ class RepositoryDetails(BaseModel):
     slug: str
     web_url: str
     default_branch: str
+    connected: bool
 
 
 class ListRepositoriesResult(BaseModel):

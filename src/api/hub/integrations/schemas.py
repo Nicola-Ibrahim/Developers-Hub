@@ -4,13 +4,22 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 
 from api.core.schemas import Contract
 
 
 class ConnectProviderRequest(Contract):
-    access_token: SecretStr
+    access_token: SecretStr | None = None
+    installation_id: int | None = Field(
+        default=None, gt=0, le=9_223_372_036_854_775_807, strict=True
+    )
+
+    @model_validator(mode="after")
+    def require_one_credential_mode(self) -> "ConnectProviderRequest":
+        if (self.access_token is None) == (self.installation_id is None):
+            raise ValueError("Provide exactly one of access_token or installation_id.")
+        return self
 
 
 class ConnectRepositoryRequest(Contract):
@@ -29,6 +38,7 @@ class ConnectorView(Contract):
     account: str
     connected_by: UUID
     connected_at: datetime
+    connected: bool
 
 
 class RepositoryView(Contract):
@@ -40,6 +50,7 @@ class RepositoryView(Contract):
     slug: str
     web_url: str
     default_branch: str
+    connected: bool
 
 
 class AvailableRepositoryView(Contract):

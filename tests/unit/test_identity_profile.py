@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from identity.application.interfaces.users import UserProfile
 from identity.application.profile.get_profile import GetProfileHandler, GetProfileQuery
 from identity.application.profile.update_profile import UpdateProfileCommand, UpdateProfileHandler
 from identity.contracts import AuthenticatedPrincipal
@@ -24,11 +23,7 @@ def test_profile_read_and_update_use_injected_principal():
 
         async def get_profile(self, requested_user_id):
             self.owner_ids.append(requested_user_id)
-            return UserProfile(
-                user_id=requested_user_id,
-                username="immutable-name",
-                display_name=None,
-            )
+            return "immutable-name", None
 
         async def get_for_update(self, requested_user_id):
             self.owner_ids.append(requested_user_id)

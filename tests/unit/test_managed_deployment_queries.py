@@ -1,0 +1,118 @@
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+
+from hub.application.delivery.get_managed_deployment import (
+    GetManagedDeploymentHandler,
+    GetManagedDeploymentQuery,
+    ManagedDeploymentResult,
+)
+from hub.application.delivery.list_managed_deployments import (
+    ListManagedDeploymentsHandler,
+    ListManagedDeploymentsQuery,
+)
+from hub.application.shared.errors import HubApplicationError
+from hub.domain.delivery.deployment import DeploymentStatus
+
+
+def result(*, endpoint: str | None = None) -> ManagedDeploymentResult:
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    return ManagedDeploymentResult(
+        id=uuid4(),
+        project_id=uuid4(),
+        repository_id=uuid4(),
+        environment_id=uuid4(),
+        build_id=uuid4(),
+        source_commit_sha="a" * 40,
+        status=DeploymentStatus.READY if endpoint else DeploymentStatus.DEPLOYING,
+        generation=1,
+        attempts=1,
+        created_at=now,
+        started_at=now,
+        ready_at=now if endpoint else None,
+        completed_at=None,
+        endpoint=endpoint,
+        failure_code=None,
+    )
+
+
+class DeploymentReaderStub:
+    def __init__(self, value: ManagedDeploymentResult | None) -> None:
+        self.value = value
+        self.calls = []
+
+    async def get_result(self, **kwargs):
+        self.calls.append(("get", kwargs))
+        return self.value
+
+    async def list_results(self, **kwargs):
+        self.calls.append(("list", kwargs))
+        return (self.value,) if self.value is not None else ()
+
+
+def test_get_managed_deployment_uses_project_repository_scoped_read():
+    deployment = result(endpoint="https://preview.example.test")
+    reader = DeploymentReaderStub(deployment)
+    handler = GetManagedDeploymentHandler(reader)
+    query = GetManagedDeploymentQuery(
+        project_id=deployment.project_id,
+        repository_id=deployment.repository_id,
+        deployment_id=deployment.id,
+    )
+
+    observed = asyncio.run(handler.execute(query))
+
+    assert observed == deployment
+    assert reader.calls == [
+        (
+            "get",
+            {
+                "project_id": deployment.project_id,
+                "repository_id": deployment.repository_id,
+                "deployment_id": deployment.id,
+            },
+        )
+    ]
+
+
+def test_managed_deployment_list_is_scoped_and_limited():
+    deployment = result()
+    reader = DeploymentReaderStub(deployment)
+    handler = ListManagedDeploymentsHandler(reader)
+    query = ListManagedDeploymentsQuery(
+        project_id=deployment.project_id,
+        repository_id=deployment.repository_id,
+        limit=12,
+    )
+
+    observed = asyncio.run(handler.execute(query))
+
+    assert observed.items == (deployment,)
+    assert reader.calls == [
+        (
+            "list",
+            {
+                "project_id": deployment.project_id,
+                "repository_id": deployment.repository_id,
+                "limit": 12,
+            },
+        )
+    ]
+
+
+def test_get_managed_deployment_returns_not_found_for_other_repository():
+    deployment = result()
+    reader = DeploymentReaderStub(None)
+    handler = GetManagedDeploymentHandler(reader)
+    query = GetManagedDeploymentQuery(
+        project_id=deployment.project_id,
+        repository_id=deployment.repository_id,
+        deployment_id=deployment.id,
+    )
+
+    with pytest.raises(HubApplicationError) as error:
+        asyncio.run(handler.execute(query))
+
+    assert error.value.kind == "not_found"

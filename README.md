@@ -10,9 +10,10 @@ A project-centric internal developer platform (IDP) built as a DDD-inspired Pyth
 | --- | --- |
 | Identity | Accounts, password authentication, JWT-backed browser sessions and CSRF protection |
 | Projects | Project metadata, environments and membership |
-| Integrations | GitHub connectors, connected repositories and repository-level access |
-| Delivery | GitHub Actions workflows, runs, logs and deployment monitoring |
-| Resources | Temporary PostgreSQL provisioning, quotas, leases and durable operations |
+| Integrations | GitHub connectors, connected repositories, access and source discovery |
+| Delivery | GitHub Actions monitoring, immutable source builds, OCI artifacts and Hub-managed deployments |
+| Environments | Development and preview instances, dependency readiness, lifetime and coordinated cleanup |
+| Resources | Temporary PostgreSQL and optional EC2 virtual machines, quotas, leases and durable operations |
 
 ## Architecture
 
@@ -163,7 +164,9 @@ API documentation: <http://127.0.0.1:8000/docs> · Readiness: <http://127.0.0.1:
 
 The API, worker, scheduler and migration services use the same backend image. PostgreSQL and Redis use persistent volumes.
 
-Local provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID, resource encryption configuration and suitable Docker access. GitHub connectors require `BACKEND_PROVIDER_CREDENTIAL_KEY` and its key ID. Connector credentials are encrypted at rest. Restrict Docker daemon access to trusted operators: container environment variables may contain secrets.
+Local provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID, resource encryption configuration, suitable Docker access, and positive local target limits: `BACKEND_LOCAL_TARGET_MAX_RESOURCES`, `BACKEND_LOCAL_TARGET_MAX_CPU_MILLIS`, `BACKEND_LOCAL_TARGET_MAX_MEMORY_BYTES`, and `BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES`. The target quota row is initialized on the first valid resource request; an existing quota row remains authoritative and is never overwritten by application startup. GitHub connectors require `BACKEND_PROVIDER_CREDENTIAL_KEY` and its key ID. Connector credentials are encrypted at rest. Configure `BACKEND_GITHUB_WEBHOOK_SECRET` with the GitHub App webhook secret to enable signed pull request close events; verified events commit a deduplicated cleanup message to the transactional outbox, while the scheduled poller remains a recovery path. Restrict Docker daemon access to trusted operators: container environment variables may contain secrets.
+
+GitHub connections can use a project manager's provider token or a GitHub App installation. For App connections, configure the paired `BACKEND_GITHUB_APP_ID` and `BACKEND_GITHUB_APP_PRIVATE_KEY` values in the API and task-worker runtimes, then submit the installation ID to the project's connector endpoint. Hub verifies the installation belongs to that App, stores the installation reference encrypted, and mints short-lived installation tokens as needed. The App must be installed on the repositories the project will connect; no App credentials are needed until you enable this connection mode.
 
 ## Published stack
 
@@ -225,6 +228,6 @@ Releases require a reviewed semantic version tag, configured release authorizati
 
 ## Status
 
-Local Docker provisioning and provider-backed GitHub delivery are implemented. Production cloud resource provisioning and SSE progress streaming are not implemented. AWS Terraform describes an optional hosting target, not a confirmed live environment.
+The Hub includes project-scoped GitHub integrations, durable builds, container deployments, preview environments, database provisioning, and an optional AWS EC2 virtual-machine provider. Docker and EC2 adapters are configurable independently; EC2 is disabled by default. Resource operations, builds, and managed deployments expose bounded server-sent status streams; GitHub workflow runs remain available through scoped status and log queries. Unit and mocked-adapter tests pass, but remote Docker, registry, ingress, and AWS behavior have not been verified against live infrastructure. AWS Terraform describes an optional hosting target, not a confirmed live environment.
 
 [Architecture documentation](docs/README.md) · [Infrastructure guide](infrastructure/README.md)

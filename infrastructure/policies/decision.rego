@@ -4,6 +4,7 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 	results := [
 		data.devops.identity.allow,
 		data.devops.projects.allow,
+		data.devops.environments.allow,
 		data.devops.resources.allow,
 		data.devops.integrations.allow,
 		data.devops.delivery.allow,

@@ -22,6 +22,36 @@ class ProjectMembership:
     project_id: UUID
     role: ProjectRole
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.user_id, UUID) or not isinstance(self.project_id, UUID):
+            raise DomainError("Project membership identities must be UUIDs.")
+        if not isinstance(self.role, ProjectRole):
+            raise InvalidProjectRole()
+
+    def change_role(self, role: ProjectRole) -> "ProjectMembership":
+        if not isinstance(role, ProjectRole):
+            raise InvalidProjectRole()
+        if role is self.role:
+            return self
+        return ProjectMembership(self.user_id, self.project_id, role)
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMembershipState:
+    active_user: bool
+    membership: ProjectMembership | None
+    active_admin_count: int
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.active_user, bool)
+            or (self.membership is not None and not isinstance(self.membership, ProjectMembership))
+            or isinstance(self.active_admin_count, bool)
+            or not isinstance(self.active_admin_count, int)
+            or self.active_admin_count < 0
+        ):
+            raise DomainError("Active administrator count must be a non-negative integer.")
+
 
 @dataclass(frozen=True, slots=True)
 class ProjectMembershipPolicy:
@@ -60,11 +90,20 @@ class ProjectMembershipPolicy:
         current_role: ProjectRole | None,
         role: ProjectRole | None,
     ) -> None:
-        if role is not None and role.value == "admin":
-            return
+        if not isinstance(actor_id, UUID) or not isinstance(member_id, UUID):
+            raise DomainError("Project membership actor and member identities must be UUIDs.")
+        if (current_role is not None and not isinstance(current_role, ProjectRole)) or (
+            role is not None and not isinstance(role, ProjectRole)
+        ):
+            raise InvalidProjectRole()
         if actor_id == member_id:
             raise MembershipPolicyViolation("Ask another project administrator to change your role")
-        if not self.may_remove_active_admin(
-            removing_admin=current_role is not None and current_role.value == "admin"
-        ):
+        current_is_admin = current_role is ProjectRole.ADMIN
+        requested_is_admin = role is ProjectRole.ADMIN
+        resulting_admin_count = self.active_admin_count
+        if current_is_admin and not requested_is_admin:
+            resulting_admin_count -= 1
+        elif requested_is_admin and not current_is_admin:
+            resulting_admin_count += 1
+        if resulting_admin_count < 1:
             raise MembershipPolicyViolation("A project must retain at least one administrator")

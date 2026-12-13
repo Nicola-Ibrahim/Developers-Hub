@@ -1,0 +1,172 @@
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+
+from hub.application.delivery.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.resources.catalog import ApprovedResourceCatalog
+from hub.domain.delivery.build import BuildCapacity, BuildStatus
+from hub.domain.errors import DomainError
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.resources.capacity import Capacity
+from hub.domain.resources.target import (
+    InfrastructureProvider,
+    InfrastructureTarget,
+    InfrastructureTargetUnavailable,
+    TargetCapability,
+)
+
+NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
+
+
+def build_target(
+    capabilities=frozenset({TargetCapability.IMAGE_BUILD}), *, available: bool = True
+) -> InfrastructureTarget:
+    return InfrastructureTarget(
+        id="isolated-builder",
+        name="Isolated builder",
+        provider=InfrastructureProvider.DOCKER,
+        capabilities=capabilities,
+        available=available,
+        configuration_reference="BACKEND_BUILD_DOCKER_URL",
+        capacity=Capacity(5, 8000, 8_000_000_000, 50_000_000_000),
+    )
+
+
+class BuildRepositoryFake:
+    def __init__(self, active_builds: int = 0) -> None:
+        self.added = []
+        self.active_builds = active_builds
+
+    async def current_time(self):
+        return NOW
+
+    async def lock_build_capacity(self, *, target_id, capacity):
+        return BuildCapacity(
+            active_builds=self.active_builds,
+            maximum_builds=capacity.resources,
+        )
+
+    async def add(self, build):
+        self.added.append(build)
+
+    async def get(self, **_kwargs):
+        return None
+
+    async def save(self, _build):
+        return True
+
+
+class IntegrationRepositoryFake:
+    async def get_repository_state(self, *, project_id, repository_id):
+        self.connector_id = uuid4()
+        return Repository(
+            id=repository_id,
+            project_id=project_id,
+            integration_id=self.connector_id,
+            provider=Provider.GITHUB,
+            provider_repository_id="123",
+            slug=RepositorySlug("owner/repository"),
+            web_url="https://github.com/owner/repository",
+            default_branch="main",
+        )
+
+    async def get_provider_integration(self, *, project_id, connector_id):
+        return ProviderIntegration(connector_id, project_id, Provider.GITHUB, "owner", uuid4())
+
+    async def get_provider_credential(self, *, project_id, connector_id):
+        return ProviderCredential(access_token="token")
+
+
+class BuildTaskSchedulerFake:
+    def __init__(self, repository: BuildRepositoryFake) -> None:
+        self.repository = repository
+        self.scheduled = []
+
+    async def schedule(self, build_id, generation, *, available_at):
+        assert self.repository.added[-1].id == build_id
+        self.scheduled.append((build_id, generation, available_at))
+
+
+def command(**overrides) -> RequestBuildCommand:
+    return RequestBuildCommand(
+        project_id=uuid4(),
+        repository_id=uuid4(),
+        source_commit_sha="a" * 40,
+        **overrides,
+    )
+
+
+def handler(target: InfrastructureTarget, *, active_builds: int = 0):
+    repository = BuildRepositoryFake(active_builds)
+    scheduler = BuildTaskSchedulerFake(repository)
+    return (
+        RequestBuildHandler(
+            repository,
+            IntegrationRepositoryFake(),
+            scheduler,
+            ApprovedResourceCatalog(targets=(target,)),
+            target.id,
+        ),
+        repository,
+        scheduler,
+    )
+
+
+def test_request_build_persists_pinned_commit_then_schedules_same_generation():
+    request_handler, repository, scheduler = handler(build_target())
+    request = command(
+        dockerfile_path="service/Dockerfile",
+        build_context="service",
+        architecture="linux_arm64",
+    )
+
+    result = asyncio.run(request_handler.execute(request))
+
+    assert result.status is BuildStatus.QUEUED
+    assert result.source_commit_sha == "a" * 40
+    assert len(repository.added) == 1
+    build = repository.added[0]
+    assert build.dockerfile_path == "service/Dockerfile"
+    assert build.build_context == "service"
+    assert build.configuration_digest != "a" * 64
+    assert scheduler.scheduled == [(build.id, 1, NOW)]
+
+
+def test_request_build_rejects_unsafe_paths_before_persistence():
+    request_handler, repository, scheduler = handler(build_target())
+
+    with pytest.raises(DomainError, match="safe repository-relative"):
+        asyncio.run(request_handler.execute(command(dockerfile_path="../Dockerfile")))
+
+    assert repository.added == []
+    assert scheduler.scheduled == []
+
+
+def test_request_build_rejects_target_without_image_build_capability():
+    request_handler, repository, scheduler = handler(
+        build_target(frozenset({TargetCapability.POSTGRES_DATABASE}))
+    )
+
+    with pytest.raises(InfrastructureTargetUnavailable):
+        asyncio.run(request_handler.execute(command()))
+
+    assert repository.added == []
+    assert scheduler.scheduled == []
+
+
+def test_request_build_obeys_locked_target_concurrency_capacity():
+    target = build_target()
+    request_handler, repository, scheduler = handler(
+        target,
+        active_builds=target.capacity.resources,
+    )
+
+    with pytest.raises(DomainError, match="capacity is exhausted"):
+        asyncio.run(request_handler.execute(command()))
+
+    assert repository.added == []
+    assert scheduler.scheduled == []

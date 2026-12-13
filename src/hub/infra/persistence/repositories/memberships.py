@@ -1,0 +1,185 @@
+"""Project membership persistence and scoped member projections."""
+
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from hub.application.interfaces.projects import (
+    ProjectMembershipAdminFact,
+    ProjectMembershipRepository,
+)
+from hub.application.projects.list_project_members import (
+    ListProjectMembersReader,
+    ListProjectMembersResult,
+    ProjectMemberDetails,
+)
+from hub.domain.projects.membership import (
+    ProjectMembership,
+    ProjectMembershipState,
+    ProjectRole,
+)
+from hub.infra.persistence.models.project import (
+    ProjectMembershipRow,
+    ProjectRow,
+)
+from identity.contracts import IdentityUserDirectory
+
+
+class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository, ListProjectMembersReader):
+    def __init__(self, session: AsyncSession, identity_users: IdentityUserDirectory) -> None:
+        self._session = session
+        self._identity_users = identity_users
+
+    async def _project_ids_for_member(self, user_id: UUID) -> tuple[UUID, ...]:
+        ids = await self._session.scalars(
+            select(ProjectMembershipRow.project_id)
+            .where(ProjectMembershipRow.user_id == user_id)
+            .order_by(ProjectMembershipRow.project_id)
+        )
+        return tuple(ids.all())
+
+    async def _active_admin_count(self, project_id: UUID) -> int:
+        admin_ids = tuple(
+            await self._session.scalars(
+                select(ProjectMembershipRow.user_id).where(
+                    ProjectMembershipRow.project_id == project_id,
+                    ProjectMembershipRow.role == ProjectRole.ADMIN.value,
+                )
+            )
+        )
+        active_users = await self._identity_users.active_user_ids(admin_ids)
+        return len(active_users)
+
+    async def _lock_user_project_ids(self, user_id: UUID) -> tuple[UUID, ...] | None:
+        """Lock project rows in UUID order after the target account row is locked."""
+        initial = await self._project_ids_for_member(user_id)
+        if initial:
+            locked_projects = await self._session.scalars(
+                select(ProjectRow)
+                .where(ProjectRow.id.in_(initial))
+                .order_by(ProjectRow.id)
+                .with_for_update()
+            )
+            locked_projects.all()
+        current = await self._project_ids_for_member(user_id)
+        # A concurrent membership outside this lock set requires a fresh action transaction.
+        if not set(current).issubset(initial):
+            return None
+        return current
+
+    async def account_deactivation_facts(
+        self, user_id: UUID
+    ) -> tuple[ProjectMembershipAdminFact, ...] | None:
+        # Identity deactivation locks the account before this call; repeat the
+        # same lock here so callers cannot accidentally invert account/project
+        # lock ordering.
+        await self._identity_users.lock_user_ids((user_id,))
+        project_ids = await self._lock_user_project_ids(user_id)
+        if project_ids is None:
+            return None
+        facts: list[ProjectMembershipAdminFact] = []
+        for project_id in project_ids:
+            role = await self._session.scalar(
+                select(ProjectMembershipRow.role).where(
+                    ProjectMembershipRow.user_id == user_id,
+                    ProjectMembershipRow.project_id == project_id,
+                )
+            )
+            facts.append(
+                ProjectMembershipAdminFact(
+                    project_id=project_id,
+                    member_role=ProjectRole(role) if role is not None else None,
+                    active_admin_count=await self._active_admin_count(project_id),
+                )
+            )
+        return tuple(facts)
+
+    async def admin_memberships_for_user(self, user_id: UUID) -> tuple[ProjectMembership, ...]:
+        rows = await self._session.scalars(
+            select(ProjectMembershipRow)
+            .where(
+                ProjectMembershipRow.user_id == user_id,
+                ProjectMembershipRow.role == ProjectRole.ADMIN.value,
+            )
+            .order_by(ProjectMembershipRow.project_id)
+        )
+        return tuple(
+            ProjectMembership(row.user_id, row.project_id, ProjectRole(row.role)) for row in rows
+        )
+
+    async def membership_state(self, *, user_id: UUID, project_id: UUID) -> ProjectMembershipState:
+        await self._identity_users.lock_user_ids((user_id,))
+        if not await self.lock_project_membership_admin_scope(project_id):
+            return ProjectMembershipState(False, None, 0)
+        active_users = await self._identity_users.active_user_ids((user_id,))
+        row = await self._session.get(
+            ProjectMembershipRow, (user_id, project_id), with_for_update=True
+        )
+        membership = (
+            ProjectMembership(user_id, project_id, ProjectRole(row.role))
+            if row is not None
+            else None
+        )
+        return ProjectMembershipState(
+            active_user=user_id in active_users,
+            membership=membership,
+            active_admin_count=await self._active_admin_count(project_id),
+        )
+
+    async def save_membership(self, membership: ProjectMembership) -> None:
+        await self._identity_users.lock_user_ids((membership.user_id,))
+        await self.lock_project_membership_admin_scope(membership.project_id)
+        row = await self._session.get(
+            ProjectMembershipRow,
+            (membership.user_id, membership.project_id),
+            with_for_update=True,
+        )
+        if row is None:
+            self._session.add(
+                ProjectMembershipRow(
+                    user_id=membership.user_id,
+                    project_id=membership.project_id,
+                    role=membership.role.value,
+                )
+            )
+        else:
+            row.role = membership.role.value
+
+    async def remove_membership(self, *, project_id: UUID, user_id: UUID) -> None:
+        await self._identity_users.lock_user_ids((user_id,))
+        if not await self.lock_project_membership_admin_scope(project_id):
+            return
+        row = await self._session.get(
+            ProjectMembershipRow, (user_id, project_id), with_for_update=True
+        )
+        if row is not None:
+            await self._session.delete(row)
+
+    async def lock_project_membership_admin_scope(self, project_id: UUID) -> bool:
+        project = await self._session.scalar(
+            select(ProjectRow).where(ProjectRow.id == project_id).with_for_update()
+        )
+        return project is not None
+
+    async def list_project_members(self, *, project_id: UUID) -> ListProjectMembersResult:
+        memberships = tuple(
+            await self._session.execute(
+                select(ProjectMembershipRow.user_id, ProjectMembershipRow.role).where(
+                    ProjectMembershipRow.project_id == project_id
+                )
+            )
+        )
+        profiles = await self._identity_users.profiles(tuple(user_id for user_id, _ in memberships))
+        roles: dict[UUID, str] = {user_id: role for user_id, role in memberships}
+        return ListProjectMembersResult(
+            items=tuple(
+                ProjectMemberDetails(
+                    user_id=profile.user_id,
+                    username=profile.username,
+                    role=roles[profile.user_id],
+                    is_active=profile.active,
+                )
+                for profile in sorted(profiles, key=lambda item: item.username)
+            )
+        )

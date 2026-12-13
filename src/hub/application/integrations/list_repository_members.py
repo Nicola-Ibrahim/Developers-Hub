@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.shared.errors import HubApplicationError
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -24,7 +25,7 @@ class ListRepositoryMembersReader(ABC):
     @abstractmethod
     async def list_repository_members(
         self, *, project_id: UUID, repository_id: UUID
-    ) -> ListRepositoryMembersResult: ...
+    ) -> ListRepositoryMembersResult | None: ...
 
 
 class ListRepositoryMembersQuery(BaseModel, Query[ListRepositoryMembersResult]):
@@ -43,6 +44,11 @@ class ListRepositoryMembersHandler:
         self.repository = repository
 
     async def execute(self, query: ListRepositoryMembersQuery) -> ListRepositoryMembersResult:
-        return await self.repository.list_repository_members(
+        result = await self.repository.list_repository_members(
             project_id=query.project_id, repository_id=query.repository_id
         )
+        if result is None:
+            raise HubApplicationError(
+                "repository_not_found", "Connected repository was not found", kind="not_found"
+            )
+        return result

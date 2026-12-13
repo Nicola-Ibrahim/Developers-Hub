@@ -30,6 +30,17 @@ class SQLAlchemyIdentityUserDirectory(IdentityUserDirectory):
         )
         return frozenset(rows)
 
+    async def lock_user_ids(self, user_ids: tuple[UUID, ...]) -> frozenset[UUID]:
+        if not user_ids:
+            return frozenset()
+        rows = await self._session.scalars(
+            select(UserRow.id)
+            .where(UserRow.id.in_(user_ids))
+            .order_by(UserRow.id)
+            .with_for_update()
+        )
+        return frozenset(rows)
+
     async def profiles(self, user_ids: tuple[UUID, ...]) -> tuple[IdentityUserProfile, ...]:
         if not user_ids:
             return ()

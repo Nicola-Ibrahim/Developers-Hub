@@ -3,6 +3,8 @@
 from typing import Literal
 from uuid import UUID
 
+from pydantic import Field
+
 from api.core.schemas import Contract
 
 
@@ -24,7 +26,12 @@ class PostgresOptionView(Contract):
     unavailable_reason: str | None
 
 
+class VirtualMachineOptionView(PostgresOptionView):
+    pass
+
+
 class CatalogResponse(Contract):
     project_id: UUID
     templates: list[PostgresOptionView]
+    virtual_machines: list[VirtualMachineOptionView] = Field(default_factory=list)
     message: str

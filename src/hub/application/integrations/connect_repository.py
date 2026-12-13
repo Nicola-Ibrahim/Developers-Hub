@@ -3,14 +3,15 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.integrations.repository_provider_access import get_provider_credential
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.domain.integrations.integration import Provider
-from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.errors import DomainError
+from hub.domain.integrations.repository import Repository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
@@ -25,6 +26,7 @@ class ConnectRepositoryResult(BaseModel):
     slug: str
     web_url: str
     default_branch: str
+    connected: bool = True
 
 
 class ConnectRepositoryCommand(BaseModel, Command[ConnectRepositoryResult]):
@@ -44,16 +46,33 @@ class ConnectRepositoryHandler:
         self.repository, self.github = repository, github
 
     async def prepare_external(self, command: ConnectRepositoryCommand) -> ExternalCall[Repository]:
-        credential = await self.repository.get_provider_credential(
+        integration = await self.repository.get_provider_integration(
             project_id=command.project_id, connector_id=command.connector_id
         )
+        if integration is None:
+            raise HubApplicationError(
+                "connector_not_found", "GitHub connector was not found", kind="not_found"
+            )
+        if not integration.connected:
+            raise HubApplicationError(
+                "connector_disconnected",
+                "The GitHub connector is disconnected",
+                kind="unavailable",
+            )
+        credential = await get_provider_credential(
+            self.repository, project_id=command.project_id, connector_id=command.connector_id
+        )
+        if credential is None:
+            raise HubApplicationError(
+                "connector_credential_unavailable",
+                "The GitHub connector credential is unavailable",
+                kind="unavailable",
+            )
         provider_id = command.provider_repository_id
-        project_id = command.project_id
-        connector_id = command.connector_id
         github = self.github
 
         async def invoke() -> Repository:
-            available = await github.list_repositories(credential.access_token)
+            available = await github.list_repositories(credential)
             selected = next(
                 (item for item in available if item.provider_repository_id == provider_id),
                 None,
@@ -64,15 +83,12 @@ class ConnectRepositoryHandler:
                     "GitHub repository was not found",
                     kind="not_found",
                 )
-            return Repository(
-                uuid4(),
-                project_id,
-                connector_id,
-                Provider.GITHUB,
-                selected.provider_repository_id,
-                RepositorySlug(selected.slug),
-                selected.web_url,
-                selected.default_branch,
+            return integration.connect_repository(
+                repository_id=uuid4(),
+                provider_repository_id=selected.provider_repository_id,
+                slug=selected.slug,
+                web_url=selected.web_url,
+                default_branch=selected.default_branch,
             )
 
         return ExternalCall(invoke)
@@ -80,7 +96,57 @@ class ConnectRepositoryHandler:
     async def persist_external(
         self, command: ConnectRepositoryCommand, provider_result: Repository
     ) -> ConnectRepositoryResult:
-        await self.repository.connect_repository(provider_result)
+        if (
+            provider_result.project_id != command.project_id
+            or provider_result.integration_id != command.connector_id
+            or provider_result.provider_repository_id != command.provider_repository_id
+        ):
+            raise HubApplicationError(
+                "provider_repository_mismatch",
+                "Provider repository result does not match the requested scope",
+                kind="conflict",
+            )
+        integration = await self.repository.get_provider_integration(
+            project_id=provider_result.project_id,
+            connector_id=provider_result.integration_id,
+        )
+        if integration is None:
+            raise HubApplicationError(
+                "connector_not_found", "GitHub connector was not found", kind="not_found"
+            )
+        try:
+            provider_result = integration.connect_repository(
+                repository_id=provider_result.id,
+                provider_repository_id=provider_result.provider_repository_id,
+                slug=provider_result.slug.value,
+                web_url=provider_result.web_url,
+                default_branch=provider_result.default_branch,
+            )
+        except DomainError as error:
+            raise HubApplicationError(
+                "connector_disconnected",
+                "The GitHub connector is disconnected",
+                kind="unavailable",
+            ) from error
+        existing = await self.repository.get_repository_by_provider_id(
+            project_id=provider_result.project_id,
+            connector_id=provider_result.integration_id,
+            provider_repository_id=provider_result.provider_repository_id,
+        )
+        if existing is not None:
+            if existing.connected:
+                raise HubApplicationError(
+                    "repository_already_connected",
+                    "Repository is already connected to this project",
+                    kind="conflict",
+                )
+            provider_result = existing.reconnect(provider_result)
+        if not await self.repository.connect_repository(provider_result):
+            raise HubApplicationError(
+                "repository_already_connected",
+                "Repository is already connected to this project",
+                kind="conflict",
+            )
         return ConnectRepositoryResult(
             id=provider_result.id,
             project_id=provider_result.project_id,
@@ -90,4 +156,5 @@ class ConnectRepositoryHandler:
             slug=provider_result.slug.value,
             web_url=provider_result.web_url,
             default_branch=provider_result.default_branch,
+            connected=provider_result.connected,
         )

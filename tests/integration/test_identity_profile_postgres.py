@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
@@ -14,6 +15,7 @@ from test_foundation_postgres import async_engine_for, dispatch_browser
 from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
+from hub.infra.persistence.repositories.memberships import SQLAlchemyProjectMembershipRepository
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
 from identity.application.authentication.login import LoginCommand
 from identity.application.profile.get_profile import GetProfileQuery
@@ -349,6 +351,35 @@ def test_hub_authorization_and_identity_session_revalidation_share_lock_order(po
             await database.dispose()
 
     asyncio.run(authorize_and_revalidate())
+
+
+def test_membership_mutation_locks_identity_account_in_action_transaction(postgres_engine):
+    user_id, project_id, _username = seed_user(postgres_engine)
+    database = async_engine_for(postgres_engine)
+
+    async def lock_membership_scope() -> None:
+        try:
+            async with AsyncSession(database) as action_session, action_session.begin():
+                repository = SQLAlchemyProjectMembershipRepository(
+                    action_session, SQLAlchemyIdentityUserDirectory(action_session)
+                )
+                state = await repository.membership_state(user_id=user_id, project_id=project_id)
+                assert state.active_user
+
+                async with (
+                    AsyncSession(database) as concurrent_session,
+                    concurrent_session.begin(),
+                ):
+                    with pytest.raises(DBAPIError):
+                        await concurrent_session.scalar(
+                            select(UserRow)
+                            .where(UserRow.id == user_id)
+                            .with_for_update(nowait=True)
+                        )
+        finally:
+            await database.dispose()
+
+    asyncio.run(lock_membership_scope())
 
 
 def test_invalidated_password_setup_can_be_reconstructed_after_expiration(postgres_engine):

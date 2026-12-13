@@ -16,10 +16,15 @@ from hub.domain.resources.resource import Resource
 @dataclass(frozen=True)
 class ResourceConnectionSecret:
     resource_id: UUID
-    host: str
-    port: int
     ciphertext: bytes = field(repr=False)
     key_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceRequestReplay:
+    request_hash: str
+    resource_id: UUID
+    operation: ResourceOperation | None
 
 
 class ResourceRepository(ABC):
@@ -29,31 +34,43 @@ class ResourceRepository(ABC):
     async def initialize_project_quota(self, project_id: UUID, capacity: Capacity) -> None: ...
 
     @abstractmethod
+    async def initialize_target_quota(self, target_id: str, capacity: Capacity) -> None: ...
+
+    @abstractmethod
     async def replay_request(
-        self, *, project_id: UUID, actor_id: UUID, key: IdempotencyKey, request_hash: str
-    ) -> ResourceOperation | None: ...
+        self, *, project_id: UUID, actor_id: UUID, route: str, key: IdempotencyKey
+    ) -> ResourceRequestReplay | None: ...
 
     @abstractmethod
     async def lock_admission(
         self,
         *,
         project_id: UUID,
-        actor_id: UUID,
         resource: Resource,
-        key: IdempotencyKey,
-        request_hash: str,
-    ) -> ResourceAdmission | ResourceOperation: ...
+    ) -> ResourceAdmission: ...
 
     @abstractmethod
-    async def accept_database_request(
+    async def add_resource(self, resource: Resource) -> None: ...
+
+    @abstractmethod
+    async def add_operation(
+        self, operation: ResourceOperation, *, created_at: datetime
+    ) -> None: ...
+
+    @abstractmethod
+    async def reserve_capacity(self, resource: Resource) -> None: ...
+
+    @abstractmethod
+    async def record_idempotent_request(
         self,
         *,
         actor_id: UUID,
         resource: Resource,
-        operation: ResourceOperation,
+        operation_id: UUID,
+        route: str,
         key: IdempotencyKey,
         request_hash: str,
-    ) -> ResourceOperation: ...
+    ) -> None: ...
 
     @abstractmethod
     async def get_for_update(self, *, resource_id: UUID, shared_lock: bool = False) -> Resource: ...
@@ -70,9 +87,14 @@ class ResourceRepository(ABC):
     ) -> ResourceOperation | None: ...
 
     @abstractmethod
-    async def save_deletion(
-        self, resource: Resource, operation: ResourceOperation, *, reason: str
-    ) -> ResourceOperation: ...
+    async def save_deletion(self, resource: Resource, operation: ResourceOperation) -> None: ...
 
     @abstractmethod
-    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret: ...
+    async def connection(self, *, resource_id: UUID) -> ResourceConnectionSecret | None: ...
+
+
+class ResourceOperationScheduler(ABC):
+    """Durably schedule an accepted resource operation in the caller's transaction."""
+
+    @abstractmethod
+    async def schedule(self, operation_id: UUID, *, available_at: datetime) -> None: ...

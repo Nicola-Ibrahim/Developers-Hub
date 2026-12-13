@@ -57,6 +57,7 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
             raise AssertionError(f"unexpected persistence call: {values}")
 
     actor_id, project_id = uuid4(), uuid4()
+
     with pytest.raises(InvalidProjectRole, match="role"):
         asyncio.run(
             ManageProjectMembershipHandler(
@@ -66,7 +67,6 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
                     project_id=project_id,
                     user_id=uuid4(),
                     role="owner",
-                    now=NOW,
                 )
             )
         )

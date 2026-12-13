@@ -43,14 +43,15 @@ IO_LIBRARIES = {
     "pathlib",
     "subprocess",
     "socket",
-    "hashlib",
     "hmac",
     "secrets",
 }
+# `hashlib` is omitted: SHA-256 configuration and idempotency digests are pure
+# deterministic calculations, not infrastructure access.
 
 # Cross-context dependencies of Platform persistence.
-PROJECT_ACCESS_IMPORTS = {
-    "hub.infra.persistence.repositories.project_access": {
+PROJECT_MEMBERSHIP_IMPORTS = {
+    "hub.infra.persistence.repositories.memberships": {
         "identity.infra.persistence.models.user",
         "identity.infra.persistence.models.user.UserRow",
     },
@@ -66,7 +67,8 @@ HUB_IDENTITY_PRINCIPAL_IMPORTS = {
     "hub.application.integrations.list_repositories",
     "hub.application.projects.list_projects",
     "hub.application.projects.manage_project_membership",
-    "hub.application.resources.request_database",
+    "hub.application.resources.request_resource",
+    "hub.application.environments.request_preview",
 }
 
 # These Taskiq modules are worker-process composition points. They connect the
@@ -108,7 +110,7 @@ def context_name(module):
 
 
 def violation(module, target):
-    if target in PROJECT_ACCESS_IMPORTS.get(module, ()):
+    if target in PROJECT_MEMBERSHIP_IMPORTS.get(module, ()):
         return False
     if module in HUB_IDENTITY_PRINCIPAL_IMPORTS and target in {
         "identity.contracts",
@@ -175,11 +177,6 @@ def violation(module, target):
         }:
             return True
         if layer_parts in (["domain"], ["application"]) or module == "identity.contracts":
-            if other == "hashlib" and module in {
-                "hub.application.resources.idempotency",
-                "hub.application.resources.request_database",
-            }:
-                return False
             if other == "shared" or "infra" in target_parts[1:]:
                 return True
             if other == "pydantic" and layer_parts == ["application"]:
@@ -487,6 +484,27 @@ def test_initial_migration_is_explicit_snapshot():
         "4f7c92d18a63_identity_vocabulary.py",
         "5b91e430c2a1_rename_operation_revision_to_generation.py",
         "8c41d7a2e650_password_setup_invalidation.py",
+        "c6a902d813fe_build_aggregate.py",
+        "d86f2a9c31b0_resource_deletion_confirmation_state.py",
+        "ea2b41c9d630_resource_failure_state.py",
+        "5ea31c9d4b20_persist_environment_deployments.py",
+        "d402e7a5f16c_project_environment_lifetime.py",
+        "47b13d0e9a2c_fence_build_worker_claims.py",
+        "6f14c9a2b803_retain_disconnected_connectors.py",
+        "8b104f3d9c62_retain_disconnected_repositories.py",
+        "af21b7c9d630_persist_build_context.py",
+        "c2f71d8a4b09_scope_repository_connector_project.py",
+        "1d98c3f6a072_deployment_worker_claims.py",
+        "20b9d1c6a4ef_index_deployments_by_target.py",
+        "32c7e9f1a4b0_track_preview_build_state.py",
+        "5a8b21d6f430_track_preview_pull_requests.py",
+        "9c47e1a2d806_environment_database_version.py",
+        "b1c6e8d4207a_environment_deployment_specification.py",
+        "c3f91a7e2b64_store_bounded_build_execution_logs.py",
+        "d7a1f2c9b603_store_deployment_execution_logs.py",
+        "91f26a8c4d30_rename_connector_credential_ciphertext.py",
+        "f2a9c071d843_require_deleted_resources_without_failure.py",
+        "e4b85c2a9170_scope_repository_access_memberships.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]
@@ -497,6 +515,20 @@ def test_initial_migration_is_explicit_snapshot():
     assert "create_all(" not in initial
     assert "drop_all(" not in initial
     assert "registered_metadata" not in initial
+    repository_access_scope = migration_paths["e4b85c2a9170_scope_repository_access_memberships.py"]
+    assert 'down_revision: str | Sequence[str] | None = "f2a9c071d843"' in repository_access_scope
+    assert "fk_repository_access_membership_project" in repository_access_scope
+    assert "DELETE FROM repository_accesses" in repository_access_scope
+    connector_scope = migration_paths["c2f71d8a4b09_scope_repository_connector_project.py"]
+    assert 'down_revision: str | Sequence[str] | None = "af21b7c9d630"' in connector_scope
+    assert '"fk_repository_connector_project"' in connector_scope
+    assert '["project_id", "connector_id"]' in connector_scope
+    deployment_claims = migration_paths["1d98c3f6a072_deployment_worker_claims.py"]
+    assert 'down_revision: str | Sequence[str] | None = "c2f71d8a4b09"' in deployment_claims
+    assert '"ck_deployments_worker_claim"' in deployment_claims
+    build_claims = migration_paths["47b13d0e9a2c_fence_build_worker_claims.py"]
+    assert 'down_revision: str | Sequence[str] | None = "d402e7a5f16c"' in build_claims
+    assert "claim_token = gen_random_uuid()" in build_claims
 
     outbox = migration_paths["47e65e985b56_add_transactional_outbox.py"]
     assert re.search(r"revision: str = ['\"]47e65e985b56['\"]", outbox)

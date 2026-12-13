@@ -1,0 +1,331 @@
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+from hub.infra.persistence.repositories import worker_queue
+
+
+class _Transaction:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+
+class _Session:
+    def __init__(self, query_results):
+        self.query_results = iter(query_results)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    def begin(self):
+        return _Transaction()
+
+    async def scalars(self, _statement):
+        return next(self.query_results)
+
+
+def test_stale_environment_candidate_is_rejected_before_any_persistence_mutation(monkeypatch):
+    project_id, resource_id, environment_id = uuid4(), uuid4(), uuid4()
+    definition_id = uuid4()
+    expected_environment = SimpleNamespace(id=environment_id, version=1)
+    current_environment = SimpleNamespace(id=environment_id, version=2)
+    expected_operation = SimpleNamespace()
+    expected_resource = SimpleNamespace(id=resource_id, project_id=project_id, revision=4)
+    expected = SimpleNamespace(
+        resource=expected_resource,
+        operation=expected_operation,
+        environments=(expected_environment,),
+    )
+    resource_row = SimpleNamespace(revision=4, environment_id=definition_id)
+    operation_row = SimpleNamespace()
+    environment_row = SimpleNamespace(
+        id=environment_id, project_id=project_id, definition_id=definition_id
+    )
+    session = _Session(([environment_row], [], []))
+    queue = worker_queue.SqlAlchemyProvisioningQueue(
+        sessions=lambda: session,
+        installation_id=uuid4(),
+        cipher=None,
+        key_id="test",
+    )
+    monkeypatch.setattr(
+        queue,
+        "_locked",
+        AsyncMock(return_value=(resource_row, operation_row)),
+    )
+    monkeypatch.setattr(worker_queue, "_database_now", AsyncMock(return_value=datetime.now(UTC)))
+    monkeypatch.setattr(
+        worker_queue,
+        "resource_operation_from_row",
+        Mock(return_value=expected_operation),
+    )
+    monkeypatch.setattr(
+        worker_queue,
+        "environment_instance_from_rows",
+        Mock(return_value=current_environment),
+    )
+    apply_resource_state = Mock()
+    apply_resource_operation = Mock()
+    apply_environment_state = Mock()
+    enqueue_preview = AsyncMock()
+    monkeypatch.setattr(worker_queue, "apply_resource_state", apply_resource_state)
+    monkeypatch.setattr(worker_queue, "apply_resource_operation", apply_resource_operation)
+    monkeypatch.setattr(worker_queue, "apply_environment_instance_state", apply_environment_state)
+    monkeypatch.setattr(worker_queue, "enqueue_preview_deployment", enqueue_preview)
+
+    accepted = asyncio.run(
+        queue.persist_ready(
+            job=SimpleNamespace(),
+            expected=expected,
+            operation=SimpleNamespace(),
+            resource=SimpleNamespace(id=resource_id, project_id=project_id),
+            expected_environments=(expected_environment,),
+            environments=(),
+            preview_handoffs=(),
+        )
+    )
+
+    assert accepted is False
+    apply_resource_state.assert_not_called()
+    apply_resource_operation.assert_not_called()
+    apply_environment_state.assert_not_called()
+    enqueue_preview.assert_not_awaited()
+
+
+def test_ready_preview_environment_is_enqueued_from_domain_state(monkeypatch):
+    project_id, resource_id, environment_id, build_id = (uuid4() for _ in range(4))
+    definition_id = uuid4()
+    expected_environment = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        definition_id=definition_id,
+        version=3,
+        generation=2,
+    )
+    ready_environment = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        version=4,
+        generation=2,
+        build_id=build_id,
+        preview_deployment_is_ready=True,
+        ready_resource_ids=frozenset({resource_id}),
+    )
+    association = SimpleNamespace(resource_id=resource_id, ready=False)
+    resource_row = SimpleNamespace(revision=4, environment_id=definition_id)
+    environment_row = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        definition_id=definition_id,
+    )
+    session = _Session(([environment_row], [association], []))
+    expected_operation = object()
+    queue = worker_queue.SqlAlchemyProvisioningQueue(
+        sessions=lambda: session,
+        installation_id=uuid4(),
+        cipher=None,
+        key_id="test",
+    )
+    now = datetime.now(UTC)
+    monkeypatch.setattr(
+        queue, "_locked", AsyncMock(return_value=(resource_row, expected_operation))
+    )
+    monkeypatch.setattr(worker_queue, "_database_now", AsyncMock(return_value=now))
+    monkeypatch.setattr(
+        worker_queue,
+        "resource_operation_from_row",
+        Mock(return_value=expected_operation),
+    )
+    monkeypatch.setattr(
+        worker_queue,
+        "environment_instance_from_rows",
+        Mock(return_value=expected_environment),
+    )
+    monkeypatch.setattr(worker_queue, "apply_resource_state", Mock())
+    monkeypatch.setattr(worker_queue, "apply_resource_operation", Mock())
+    monkeypatch.setattr(worker_queue, "apply_environment_instance_state", Mock())
+    enqueue_preview = AsyncMock()
+    monkeypatch.setattr(worker_queue, "enqueue_preview_deployment", enqueue_preview)
+
+    accepted = asyncio.run(
+        queue.persist_ready(
+            job=SimpleNamespace(),
+            expected=SimpleNamespace(
+                resource=SimpleNamespace(id=resource_id, project_id=project_id, revision=4),
+                operation=expected_operation,
+                environments=(expected_environment,),
+            ),
+            operation=expected_operation,
+            resource=SimpleNamespace(id=resource_id, project_id=project_id),
+            expected_environments=(expected_environment,),
+            environments=(ready_environment,),
+            preview_handoffs=((environment_id, build_id),),
+        )
+    )
+
+    assert accepted is True
+    enqueue_preview.assert_awaited_once_with(
+        session,
+        project_id=project_id,
+        environment_id=environment_id,
+        build_id=build_id,
+        available_at=now,
+    )
+
+
+def test_invalid_environment_version_is_rejected_before_persistence_mutation(monkeypatch):
+    project_id, resource_id, environment_id = uuid4(), uuid4(), uuid4()
+    definition_id = uuid4()
+    environment = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        definition_id=definition_id,
+        version=3,
+        generation=2,
+    )
+    association = SimpleNamespace(resource_id=resource_id, ready=False)
+    resource_row = SimpleNamespace(revision=4, environment_id=definition_id)
+    operation_row = SimpleNamespace()
+    environment_row = SimpleNamespace(
+        id=environment_id, project_id=project_id, definition_id=definition_id
+    )
+    session = _Session(([environment_row], [association], []))
+    queue = worker_queue.SqlAlchemyProvisioningQueue(
+        sessions=lambda: session,
+        installation_id=uuid4(),
+        cipher=None,
+        key_id="test",
+    )
+    monkeypatch.setattr(
+        queue,
+        "_locked",
+        AsyncMock(return_value=(resource_row, operation_row)),
+    )
+    monkeypatch.setattr(worker_queue, "_database_now", AsyncMock(return_value=datetime.now(UTC)))
+    monkeypatch.setattr(
+        worker_queue,
+        "resource_operation_from_row",
+        Mock(return_value=SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        worker_queue,
+        "environment_instance_from_rows",
+        Mock(return_value=environment),
+    )
+    apply_resource_state = Mock()
+    apply_resource_operation = Mock()
+    apply_environment_state = Mock()
+    enqueue_preview = AsyncMock()
+    monkeypatch.setattr(worker_queue, "apply_resource_state", apply_resource_state)
+    monkeypatch.setattr(worker_queue, "apply_resource_operation", apply_resource_operation)
+    monkeypatch.setattr(worker_queue, "apply_environment_instance_state", apply_environment_state)
+    monkeypatch.setattr(worker_queue, "enqueue_preview_deployment", enqueue_preview)
+
+    accepted = asyncio.run(
+        queue.persist_ready(
+            job=SimpleNamespace(),
+            expected=SimpleNamespace(
+                resource=SimpleNamespace(id=resource_id, project_id=project_id, revision=4),
+                operation=SimpleNamespace(),
+                environments=(environment,),
+            ),
+            operation=SimpleNamespace(),
+            resource=SimpleNamespace(id=resource_id, project_id=project_id),
+            expected_environments=(environment,),
+            environments=(
+                SimpleNamespace(
+                    id=environment_id,
+                    project_id=project_id,
+                    version=3,
+                    generation=2,
+                    resource_ids=(resource_id,),
+                    ready_resource_ids=frozenset({resource_id}),
+                ),
+            ),
+            preview_handoffs=(),
+        )
+    )
+
+    assert accepted is False
+    apply_resource_state.assert_not_called()
+    apply_resource_operation.assert_not_called()
+    apply_environment_state.assert_not_called()
+    enqueue_preview.assert_not_awaited()
+
+
+def test_resource_readiness_rejects_environment_from_another_definition(monkeypatch):
+    project_id, resource_id, environment_id = uuid4(), uuid4(), uuid4()
+    resource_definition_id, instance_definition_id = uuid4(), uuid4()
+    expected_environment = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        definition_id=instance_definition_id,
+        version=1,
+        generation=1,
+    )
+    expected_operation = SimpleNamespace()
+    expected_resource = SimpleNamespace(id=resource_id, project_id=project_id, revision=4)
+    expected = SimpleNamespace(
+        resource=expected_resource,
+        operation=expected_operation,
+        environments=(expected_environment,),
+    )
+    resource_row = SimpleNamespace(revision=4, environment_id=resource_definition_id)
+    operation_row = SimpleNamespace()
+    environment_row = SimpleNamespace(
+        id=environment_id,
+        project_id=project_id,
+        definition_id=instance_definition_id,
+    )
+    session = _Session(([environment_row], [], []))
+    queue = worker_queue.SqlAlchemyProvisioningQueue(
+        sessions=lambda: session,
+        installation_id=uuid4(),
+        cipher=None,
+        key_id="test",
+    )
+    monkeypatch.setattr(
+        queue,
+        "_locked",
+        AsyncMock(return_value=(resource_row, operation_row)),
+    )
+    monkeypatch.setattr(worker_queue, "_database_now", AsyncMock(return_value=datetime.now(UTC)))
+    monkeypatch.setattr(
+        worker_queue,
+        "resource_operation_from_row",
+        Mock(return_value=expected_operation),
+    )
+    apply_resource_state = Mock()
+    apply_resource_operation = Mock()
+    apply_environment_state = Mock()
+    enqueue_preview = AsyncMock()
+    monkeypatch.setattr(worker_queue, "apply_resource_state", apply_resource_state)
+    monkeypatch.setattr(worker_queue, "apply_resource_operation", apply_resource_operation)
+    monkeypatch.setattr(worker_queue, "apply_environment_instance_state", apply_environment_state)
+    monkeypatch.setattr(worker_queue, "enqueue_preview_deployment", enqueue_preview)
+
+    accepted = asyncio.run(
+        queue.persist_ready(
+            job=SimpleNamespace(),
+            expected=expected,
+            operation=SimpleNamespace(),
+            resource=SimpleNamespace(id=resource_id, project_id=project_id),
+            expected_environments=(expected_environment,),
+            environments=(),
+            preview_handoffs=(),
+        )
+    )
+
+    assert accepted is False
+    apply_resource_state.assert_not_called()
+    apply_resource_operation.assert_not_called()
+    apply_environment_state.assert_not_called()
+    enqueue_preview.assert_not_awaited()

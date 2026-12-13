@@ -14,6 +14,7 @@ class EnvironmentResult(BaseModel):
 
     id: UUID
     name: str
+    maximum_lifetime_seconds: int
 
 
 class UpdateProjectResult(BaseModel):
@@ -56,7 +57,11 @@ class UpdateProjectHandler:
             owning_team_name=(project.owning_team_name.value if project.owning_team_name else None),
             configured=project.configured,
             environments=tuple(
-                EnvironmentResult(id=environment.id, name=environment.name.value)
+                EnvironmentResult(
+                    id=environment.id,
+                    name=environment.name.value,
+                    maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
+                )
                 for environment in project.environments
             ),
         )

@@ -1,10 +1,13 @@
 """Dashboard-facing identity contracts against isolated PostgreSQL schemas."""
 
 import asyncio
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from dishka import Provider, Scope, provide
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_browser_identity_postgres import ORIGIN, PASSWORD, PEPPER, seed_user
 from test_foundation_postgres import async_engine_for, client_for
@@ -14,7 +17,10 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from hub.application.resources.catalog import ListCatalogQuery
+from hub.infra.persistence.models.project import ProjectMembershipRow
 from identity.application.profile.update_profile import UpdateProfileCommand
+from identity.infra.persistence.models.user import UserRow
+from identity.infra.security.passwords import Argon2idPasswordHasher
 from identity.infra.persistence.models.user import UserRow
 from shared.authorization.dispatch import authorization_action_for
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
@@ -161,6 +167,68 @@ def test_membership_administration_enforces_role_project_and_admin_retention(pos
         assert admin.delete(f"{route}/{member_id}", headers=headers).status_code == 204
         assert member.get(route).status_code == 401
         assert len(admin.get(route).json()) == 1
+
+
+def test_concurrent_admin_demotion_retains_one_active_project_admin(postgres_engine):
+    first_admin_id, project_id, first_name = seed_user(postgres_engine)
+    second_admin_id = uuid.uuid4()
+    second_name = f"operator-{second_admin_id}"
+    with Session(postgres_engine) as session, session.begin():
+        session.add(
+            UserRow(
+                id=second_admin_id,
+                username=second_name,
+                is_active=True,
+                password_hash=Argon2idPasswordHasher().hash(PASSWORD),
+                security_version=1,
+            )
+        )
+        session.add(
+            ProjectMembershipRow(
+                user_id=second_admin_id,
+                project_id=project_id,
+                role="admin",
+            )
+        )
+
+    with (
+        client_for(postgres_engine, config()) as first,
+        client_for(postgres_engine, config()) as second,
+    ):
+        first_headers = login(first, first_name, project_id)
+        second_headers = login(second, second_name, project_id)
+        route = f"/api/v1/projects/{project_id}/members"
+
+        def demote(client, headers, user_id):
+            return client.put(
+                f"{route}/{user_id}",
+                headers=headers,
+                json={"role": "developer"},
+            ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            outcomes = list(
+                workers.map(
+                    lambda args: demote(*args),
+                    [
+                        (first, first_headers, first_admin_id),
+                        (second, second_headers, second_admin_id),
+                    ],
+                )
+            )
+
+    assert sorted(outcomes) == [204, 422]
+    with Session(postgres_engine) as session:
+        active_admins = session.scalars(
+            select(ProjectMembershipRow.user_id)
+            .join(UserRow, UserRow.id == ProjectMembershipRow.user_id)
+            .where(
+                ProjectMembershipRow.project_id == project_id,
+                ProjectMembershipRow.role == "admin",
+                UserRow.is_active.is_(True),
+            )
+        )
+        assert len(tuple(active_admins)) == 1
 
 
 @pytest.mark.parametrize("unavailable, expected", [(False, 403), (True, 503)])

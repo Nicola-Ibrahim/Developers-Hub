@@ -10,6 +10,8 @@ import pytest
 from sqlalchemy.dialects.postgresql import dialect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from hub.infra.persistence.outbox import enqueue_pull_request_preview_cleanup
+from hub.infra.task_topics import PULL_REQUEST_PREVIEW_CLEANUP
 from shared.outbox.model import OutboxMessage, OutboxStatus
 from shared.outbox.relay import OutboxRelay
 from shared.outbox.repository import OutboxRepository
@@ -134,6 +136,30 @@ def test_enqueue_uses_conflict_safe_deterministic_message_id() -> None:
         assert result == message_id
         compiled = str(cast(Any, session.statements[0]).compile(dialect=dialect()))  # type: ignore[no-untyped-call]
         assert "ON CONFLICT (id) DO NOTHING" in compiled
+
+    asyncio.run(run())
+
+
+def test_pull_request_cleanup_is_deduplicated_in_transactional_outbox() -> None:
+    async def run() -> None:
+        session = _EnqueueSession()
+        delivery_id = uuid4()
+        await enqueue_pull_request_preview_cleanup(
+            cast(AsyncSession, session),
+            provider_repository_id="123456",
+            pull_request_number=27,
+            delivery_id=delivery_id,
+        )
+
+        statement = cast(Any, session.statements[0])
+        compiled = statement.compile(dialect=dialect())  # type: ignore[no-untyped-call]
+        assert compiled.params["id"] == delivery_id
+        assert compiled.params["topic"] == PULL_REQUEST_PREVIEW_CLEANUP
+        assert compiled.params["payload"] == {
+            "provider_repository_id": "123456",
+            "pull_request_number": 27,
+        }
+        assert "ON CONFLICT (id) DO NOTHING" in str(compiled)
 
     asyncio.run(run())
 

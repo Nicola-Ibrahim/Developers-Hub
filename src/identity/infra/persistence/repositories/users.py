@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from identity.application.interfaces.users import (
     LoginAttemptState,
     UserCredentials,
-    UserProfile,
     UserRepository,
 )
 from identity.domain.authentication.login_throttle import LoginThrottle
@@ -32,11 +31,11 @@ class SQLAlchemyUserRepository(UserRepository):
         self._locked_users: dict[UUID, UserRow] = {}
         self._locked_password_setups: dict[UUID, PasswordSetupRow] = {}
 
-    async def get_profile(self, user_id: UUID) -> UserProfile | None:
+    async def get_profile(self, user_id: UUID) -> tuple[str, str | None] | None:
         row = await self._session.get(UserRow, user_id)
         if row is None:
             return None
-        return UserProfile(user_id=row.id, username=row.username, display_name=row.display_name)
+        return row.username, row.display_name
 
     async def get_credentials_by_username(self, username: Username) -> UserCredentials | None:
         row = await self._session.scalar(select(UserRow).where(UserRow.username == username.value))

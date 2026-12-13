@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -45,13 +46,13 @@ class ListWorkflowsHandler:
     async def prepare_external(
         self, query: ListWorkflowsQuery
     ) -> ExternalCall[ListWorkflowsResult]:
-        access = await self.integrations.get_repository_provider_access(
-            project_id=query.project_id, repository_id=query.repository_id
+        access = await get_repository_provider_access(
+            self.integrations, project_id=query.project_id, repository_id=query.repository_id
         )
         github = self.github
 
         async def invoke() -> ListWorkflowsResult:
-            rows = await github.list_workflows(access.access_token, access.slug)
+            rows = await github.list_workflows(access.credential, access.slug)
             return ListWorkflowsResult(
                 items=tuple(
                     WorkflowResult(

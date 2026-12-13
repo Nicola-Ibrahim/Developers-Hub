@@ -1,0 +1,166 @@
+"""Environment-instance query handlers return project-scoped lifecycle read models."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from hub.application.environments.get_instance import (
+    EnvironmentInstanceResult,
+    GetEnvironmentInstanceHandler,
+    GetEnvironmentInstanceQuery,
+)
+from hub.application.environments.list_instances import (
+    ListEnvironmentInstancesHandler,
+    ListEnvironmentInstancesQuery,
+)
+from hub.application.shared.errors import HubApplicationError
+from hub.domain.delivery.source_revision import SourceRevision
+from hub.domain.environments.instance import EnvironmentInstance, EnvironmentInstanceStatus
+from hub.domain.projects.environment import Environment, EnvironmentName
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _instance() -> EnvironmentInstance:
+    project_id, instance_id, owner_id, repository_id = (uuid4() for _ in range(4))
+    return EnvironmentInstance.request(
+        instance_id=instance_id,
+        project_id=project_id,
+        definition=Environment(uuid4(), project_id, EnvironmentName("preview"), 7200),
+        owner_id=owner_id,
+        source_repository_id=repository_id,
+        source_revision=SourceRevision("a" * 40),
+        resources=(),
+        deployments=(),
+        now=NOW,
+        expires_at=NOW + timedelta(hours=1),
+    )
+
+
+def _result(instance: EnvironmentInstance) -> EnvironmentInstanceResult:
+    return EnvironmentInstanceResult(
+        id=instance.id,
+        project_id=instance.project_id,
+        definition_id=instance.definition_id,
+        owner_id=instance.owner_id,
+        source_repository_id=instance.source_repository_id,
+        source_revision=instance.source_revision.commit_sha,
+        build_id=instance.build_id,
+        build_ready=instance.build_ready,
+        pull_request_number=instance.pull_request_number,
+        database_version=instance.database_version,
+        resource_ids=instance.resource_ids,
+        deployment_ids=instance.deployment_ids,
+        status=instance.status,
+        generation=instance.generation,
+        created_at=instance.created_at,
+        expires_at=instance.expires_at,
+        completed_at=instance.completed_at,
+        cleanup_requested_at=instance.cleanup_requested_at,
+        failure_code=instance.failure_code,
+    )
+
+
+def test_get_environment_instance_returns_the_scoped_lifecycle_state() -> None:
+    instance = _instance()
+
+    class Repository:
+        async def get_result(self, *, project_id, instance_id):
+            assert (project_id, instance_id) == (instance.project_id, instance.id)
+            return _result(instance)
+
+    result = asyncio.run(
+        GetEnvironmentInstanceHandler(Repository()).execute(
+            GetEnvironmentInstanceQuery(project_id=instance.project_id, instance_id=instance.id)
+        )
+    )
+
+    assert result.id == instance.id
+    assert result.project_id == instance.project_id
+    assert result.source_revision == "a" * 40
+    assert result.status is EnvironmentInstanceStatus.REQUESTED
+
+
+def test_get_environment_instance_hides_missing_or_foreign_targets() -> None:
+    class Repository:
+        async def get_result(self, *, project_id, instance_id):
+            return None
+
+    with pytest.raises(HubApplicationError) as error:
+        asyncio.run(
+            GetEnvironmentInstanceHandler(Repository()).execute(
+                GetEnvironmentInstanceQuery(project_id=uuid4(), instance_id=uuid4())
+            )
+        )
+    assert error.value.kind == "not_found"
+
+
+def test_list_environment_instances_is_scoped_bounded_and_status_filtered() -> None:
+    instance = _instance()
+
+    summary = _result(instance)
+
+    class Repository:
+        async def list(self, **values):
+            assert values == {
+                "project_id": instance.project_id,
+                "after": None,
+                "limit": 21,
+                "status": EnvironmentInstanceStatus.REQUESTED,
+            }
+            return (summary,)
+
+    result = asyncio.run(
+        ListEnvironmentInstancesHandler(Repository()).execute(
+            ListEnvironmentInstancesQuery(
+                project_id=instance.project_id,
+                after=None,
+                limit=20,
+                status="requested",
+            )
+        )
+    )
+    assert len(result.items) == 1
+    assert result.items[0] == summary
+    assert not result.has_more
+
+
+def test_list_environment_instances_trims_the_overfetch_and_reports_another_page() -> None:
+    summaries = tuple(_result(_instance()) for _ in range(3))
+
+    class Repository:
+        async def list(self, **values):
+            assert values["limit"] == 3
+            return summaries
+
+    result = asyncio.run(
+        ListEnvironmentInstancesHandler(Repository()).execute(
+            ListEnvironmentInstancesQuery(
+                project_id=summaries[0].project_id,
+                after=None,
+                limit=2,
+                status=None,
+            )
+        )
+    )
+
+    assert result.items == summaries[:2]
+    assert result.has_more
+
+
+def test_list_environment_instances_rejects_unknown_status() -> None:
+    class Repository:
+        async def list(self, **_values):
+            raise AssertionError("invalid status must be rejected before persistence")
+
+    with pytest.raises(HubApplicationError) as error:
+        asyncio.run(
+            ListEnvironmentInstancesHandler(Repository()).execute(
+                ListEnvironmentInstancesQuery(
+                    project_id=uuid4(), after=None, limit=20, status="unknown"
+                )
+            )
+        )
+    assert error.value.kind == "invalid"

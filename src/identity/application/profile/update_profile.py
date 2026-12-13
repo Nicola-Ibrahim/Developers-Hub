@@ -1,15 +1,20 @@
 from typing import ClassVar
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from identity.application.interfaces.users import UserProfile, UserRepository
+from identity.application.interfaces.users import UserRepository
 from identity.contracts import AuthenticatedPrincipal
 from identity.domain.errors import SessionAuthenticationRejected
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class UpdateProfileResult(UserProfile):
-    pass
+class UpdateProfileResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    user_id: UUID
+    username: str
+    display_name: str | None
 
 
 class UpdateProfileCommand(BaseModel, Command[UpdateProfileResult]):

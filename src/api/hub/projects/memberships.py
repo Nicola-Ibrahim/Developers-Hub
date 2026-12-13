@@ -1,6 +1,5 @@
 """Project membership administration endpoints."""
 
-from datetime import UTC, datetime
 from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
@@ -64,7 +63,6 @@ async def set_project_member(
         project_id=project_id,
         user_id=user_id,
         role=body.role,
-        now=datetime.now(UTC),
     )
     result = await module.execute(command)
     result.on_match(lambda value: value, raise_application_error)
@@ -88,7 +86,6 @@ async def remove_project_member(
         project_id=project_id,
         user_id=user_id,
         role=None,
-        now=datetime.now(UTC),
     )
     result = await module.execute(command)
     result.on_match(lambda value: value, raise_application_error)

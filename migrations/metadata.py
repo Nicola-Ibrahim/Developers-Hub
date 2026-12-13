@@ -2,11 +2,11 @@
 
 from sqlalchemy import MetaData
 
+from hub.infra.persistence.models import build as _build_models
+from hub.infra.persistence.models import deployments as _deployment_models
+from hub.infra.persistence.models import environments as _environment_models
 from hub.infra.persistence.models import integrations as _integration_models
 from hub.infra.persistence.models import project as _project_models
-from hub.infra.persistence.models import (
-    project_access as _project_access_models,
-)
 from hub.infra.persistence.models import resources as _platform_models
 from identity.infra.persistence.models import session as _identity_sessions
 from identity.infra.persistence.models import user as _identity_users
@@ -22,8 +22,10 @@ def registered_metadata() -> MetaData:
         _identity_users,
         _platform_models,
         _project_models,
-        _project_access_models,
         _integration_models,
+        _build_models,
+        _deployment_models,
+        _environment_models,
         _outbox_models,
     )
     return Base.metadata

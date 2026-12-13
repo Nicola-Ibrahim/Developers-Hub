@@ -35,6 +35,12 @@ class ResourceQuotaExceeded(DomainError):
     code = "resource_quota_exceeded"
 
 
+class ResourceQuotaUnconfigured(DomainError):
+    """A resource request has no configured project or target budget."""
+
+    code = "resource_quota_unconfigured"
+
+
 class ResourceNotReady(DomainError):
     """The resource cannot currently provide a client connection."""
 

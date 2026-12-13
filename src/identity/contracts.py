@@ -46,10 +46,15 @@ class IdentityUserProfile:
 
 
 class IdentityUserDirectory(ABC):
-    """Transaction-compatible, read-only account facts for trusted contexts."""
+    """Transaction-compatible account facts for trusted contexts."""
 
     @abstractmethod
     async def active_user_ids(self, user_ids: tuple[UUID, ...]) -> frozenset[UUID]: ...
+
+    @abstractmethod
+    async def lock_user_ids(self, user_ids: tuple[UUID, ...]) -> frozenset[UUID]:
+        """Lock existing accounts before a trusted context changes membership state."""
+        ...
 
     @abstractmethod
     async def profiles(self, user_ids: tuple[UUID, ...]) -> tuple[IdentityUserProfile, ...]: ...

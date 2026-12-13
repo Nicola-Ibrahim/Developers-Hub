@@ -17,11 +17,11 @@ from hub.application.resources.list_resources import (
 from hub.application.resources.read_connection import (
     GetDatabaseConnectionHandler,
 )
-from hub.application.resources.renew_lease import (
-    RenewDatabaseLeaseHandler,
+from hub.application.resources.renew_resource_lease import (
+    RenewResourceLeaseHandler,
 )
-from hub.application.resources.request_database import (  # noqa: E501
-    RequestDatabaseHandler,
+from hub.application.resources.request_resource import (  # noqa: E501
+    RequestResourceHandler,
 )
 from identity.contracts import AuthenticatedPrincipal
 from shared.db.settings import DatabaseSettings
@@ -57,8 +57,8 @@ def test_every_platform_handler_resolves_in_operation_scope_without_database_io(
             ):
                 repository = await scope.get(ResourceRepository)
                 for handler in (
-                    RequestDatabaseHandler,
-                    RenewDatabaseLeaseHandler,
+                    RequestResourceHandler,
+                    RenewResourceLeaseHandler,
                     GetDatabaseConnectionHandler,
                     ListResourcesHandler,
                 ):

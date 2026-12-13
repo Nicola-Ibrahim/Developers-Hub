@@ -17,6 +17,7 @@ from api.hub.integrations.schemas import (
     RepositoryMemberView,
     RepositoryView,
 )
+from api.hub.integrations.webhooks import router as github_webhooks_router
 from hub.application.integrations.connect_provider import ConnectProviderCommand
 from hub.application.integrations.connect_repository import ConnectRepositoryCommand
 from hub.application.integrations.disconnect_provider import DisconnectProviderCommand
@@ -39,6 +40,7 @@ from hub.application.integrations.revoke_repository_access import (
 from hub.contracts import HubFacade
 
 router = APIRouter(tags=["integrations"])
+router.include_router(github_webhooks_router)
 
 
 @router.post(
@@ -57,6 +59,7 @@ async def connect_github(
     command = ConnectProviderCommand(
         project_id=project_id,
         access_token=body.access_token,
+        installation_id=body.installation_id,
         now=datetime.now(UTC),
     )
     result = await module.execute(command)

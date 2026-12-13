@@ -1,0 +1,240 @@
+"""Accept an idempotent request for an approved infrastructure resource."""
+
+from dataclasses import dataclass
+from typing import ClassVar
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+from hub.application.interfaces.resources import (
+    ResourceOperationScheduler,
+    ResourceRepository,
+    ResourceRequestReplay,
+)
+from hub.application.resources.catalog import ApprovedResourceCatalog, VirtualMachineOption
+from hub.application.resources.idempotency import request_fingerprint
+from hub.application.shared.errors import HubApplicationError, resource_not_found
+from hub.domain.errors import (
+    LeaseViolation,
+    ResourceQuotaExceeded,
+    ResourceQuotaUnconfigured,
+    ResourceScopeMismatch,
+)
+from hub.domain.resources.idempotency import IdempotencyKey
+from hub.domain.resources.operation import OperationStatus, ResourceOperation
+from hub.domain.resources.resource import Resource, ResourceName
+from hub.domain.resources.specification import (
+    DatabaseSpecification,
+    ResourceSpecification,
+    VirtualMachineSpecification,
+)
+from identity.contracts import AuthenticatedPrincipal
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+RESOURCE_REQUEST_ROUTE = "/api/v1/resources"
+
+
+class AcceptedResourceRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    resource_id: UUID
+    operation_id: UUID
+    status: OperationStatus
+
+
+@dataclass(frozen=True)
+class ResourceRequestInput:
+    environment_id: UUID
+    display_name: str
+    template_id: str
+    version: str
+    target_id: str
+    size_id: str
+    ttl_seconds: int
+
+
+class RequestResourceCommand(BaseModel, Command[AcceptedResourceRequest]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="resources.request", resource="resource"
+    )
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    project_id: UUID
+    request: ResourceRequestInput
+    idempotency_key: str
+
+
+@command_handler(RequestResourceCommand)
+class RequestResourceHandler:
+    def __init__(
+        self,
+        repository: ResourceRepository,
+        scheduler: ResourceOperationScheduler,
+        catalog: ApprovedResourceCatalog,
+        installation_id: UUID | None,
+        principal: AuthenticatedPrincipal,
+    ) -> None:
+        self.repository = repository
+        self.scheduler = scheduler
+        self.catalog = catalog
+        self.installation_id = installation_id
+        self.principal = principal
+
+    async def execute(self, command: RequestResourceCommand) -> AcceptedResourceRequest:
+        actor_id = self.principal.user_id
+        idempotency_key = IdempotencyKey(command.idempotency_key)
+        request = command.request
+        request_hash = request_fingerprint(request)
+        replay = await self.repository.replay_request(
+            project_id=command.project_id,
+            actor_id=actor_id,
+            route=RESOURCE_REQUEST_ROUTE,
+            key=idempotency_key,
+        )
+        if replay is not None:
+            return self._accepted_replay(replay, request_hash)
+        option = self.catalog.require_option(
+            template_id=request.template_id,
+            version=request.version,
+            target_id=request.target_id,
+            size_id=request.size_id,
+        )
+        if self.installation_id is None:
+            raise HubApplicationError(
+                "installation_not_configured",
+                "Platform installation is not configured",
+                kind="unavailable",
+            )
+        target = self.catalog.require_target(request.target_id)
+        await self.repository.initialize_target_quota(target.id, target.capacity)
+        now = await self.repository.current_time()
+        if isinstance(option, VirtualMachineOption):
+            assert option.image_id is not None
+            assert option.image_owner_id is not None
+            assert option.network_profile_id is not None
+            specification: ResourceSpecification | VirtualMachineSpecification = (
+                VirtualMachineSpecification(
+                    request.template_id,
+                    request.version,
+                    request.target_id,
+                    request.size_id,
+                    option.size.cpu_millis,
+                    option.size.memory_bytes,
+                    option.size.storage_bytes,
+                    option.size.storage_enforcement,
+                    image_id=option.image_id,
+                    image_owner_id=option.image_owner_id,
+                    network_profile_id=option.network_profile_id,
+                )
+            )
+        else:
+            specification = DatabaseSpecification(
+                request.template_id,
+                request.version,
+                request.target_id,
+                request.size_id,
+                option.size.cpu_millis,
+                option.size.memory_bytes,
+                option.size.storage_bytes,
+                option.size.storage_enforcement,
+            )
+        try:
+            resource = Resource.request(
+                resource_id=uuid4(),
+                project_id=command.project_id,
+                environment_id=request.environment_id,
+                owner_id=actor_id,
+                installation_id=self.installation_id,
+                name=ResourceName(request.display_name),
+                specification=specification,
+                now=now,
+                ttl_seconds=request.ttl_seconds,
+                max_lifetime_seconds=option.max_lifetime_seconds,
+            )
+        except LeaseViolation as error:
+            raise HubApplicationError(
+                "resource_lifetime_exceeded",
+                "Resource lifetime exceeds the approved resource policy",
+                kind="invalid",
+            ) from error
+        admission = await self.repository.lock_admission(
+            project_id=command.project_id,
+            resource=resource,
+        )
+        replay = await self.repository.replay_request(
+            project_id=command.project_id,
+            actor_id=actor_id,
+            route=RESOURCE_REQUEST_ROUTE,
+            key=idempotency_key,
+        )
+        if replay is not None:
+            return self._accepted_replay(replay, request_hash)
+        try:
+            resource = admission.require_admissible(resource)
+        except ResourceScopeMismatch as error:
+            raise HubApplicationError(
+                "resource_scope_invalid",
+                "Resource request is outside the project scope",
+                kind="not_found",
+            ) from error
+        except ResourceQuotaExceeded as error:
+            raise HubApplicationError(
+                "quota_exceeded", "Resource request exceeds configured capacity", kind="conflict"
+            ) from error
+        except ResourceQuotaUnconfigured as error:
+            raise HubApplicationError(
+                "quota_unconfigured",
+                "Required resource quota is not configured",
+                kind="unavailable",
+            ) from error
+        except LeaseViolation as error:
+            raise HubApplicationError(
+                "resource_lifetime_exceeded",
+                "Resource lifetime exceeds the project environment policy",
+                kind="invalid",
+            ) from error
+        resource = resource.accepted_at(admission.accepted_at)
+        operation = ResourceOperation.provisioning_requested(
+            operation_id=uuid4(),
+            resource_id=resource.id,
+            generation=resource.generation,
+            now=admission.accepted_at,
+            timeout=target.provisioning_timeout,
+        )
+        await self.repository.add_resource(resource)
+        await self.repository.add_operation(operation, created_at=admission.accepted_at)
+        await self.repository.reserve_capacity(resource)
+        await self.repository.record_idempotent_request(
+            actor_id=actor_id,
+            resource=resource,
+            operation_id=operation.id,
+            route=RESOURCE_REQUEST_ROUTE,
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        await self.scheduler.schedule(operation.id, available_at=admission.accepted_at)
+        return AcceptedResourceRequest(
+            resource_id=resource.id,
+            operation_id=operation.id,
+            status=operation.status,
+        )
+
+    @staticmethod
+    def _accepted_replay(
+        replay: ResourceRequestReplay, request_hash: str
+    ) -> AcceptedResourceRequest:
+        if replay.request_hash != request_hash:
+            raise HubApplicationError(
+                "idempotency_conflict",
+                "Idempotency key was already used for a different request",
+                kind="conflict",
+            )
+        operation = replay.operation
+        if operation is None or operation.resource_id != replay.resource_id:
+            raise resource_not_found()
+        return AcceptedResourceRequest(
+            resource_id=replay.resource_id,
+            operation_id=operation.id,
+            status=operation.status,
+        )

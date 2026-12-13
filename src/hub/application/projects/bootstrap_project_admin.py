@@ -37,21 +37,19 @@ class BootstrapProjectAdminHandler:
         self.repository = repository
 
     async def execute(self, command: BootstrapProjectAdminCommand) -> ProjectAdminBootstrapped:
-        active, _current_role, admin_count = await self.repository.membership_state(
+        state = await self.repository.membership_state(
             user_id=command.user_id, project_id=command.project_id
         )
         try:
-            ProjectMembershipPolicy(admin_count).require_first_admin(active_user=active)
+            ProjectMembershipPolicy(state.active_admin_count).require_first_admin(
+                active_user=state.active_user
+            )
         except MembershipPolicyViolation as error:
             raise HubApplicationError(
                 "project_admin_bootstrap_rejected", error.message, kind="conflict"
             ) from error
         membership = ProjectMembership(command.user_id, command.project_id, ProjectRole("admin"))
-        await self.repository.save_membership(
-            membership=membership,
-            user_id=command.user_id,
-            project_id=command.project_id,
-        )
+        await self.repository.save_membership(membership)
         return ProjectAdminBootstrapped(
             project_id=membership.project_id,
             user_id=membership.user_id,

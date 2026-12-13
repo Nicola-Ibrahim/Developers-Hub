@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -45,7 +46,8 @@ class TriggerWorkflowHandler:
             raise HubApplicationError(
                 "workflow_input_invalid", "Workflow inputs are invalid", kind="invalid"
             )
-        access = await self.integrations.get_repository_provider_access(
+        access = await get_repository_provider_access(
+            self.integrations,
             project_id=command.project_id,
             repository_id=command.repository_id,
         )
@@ -53,7 +55,7 @@ class TriggerWorkflowHandler:
 
         async def invoke() -> WorkflowTriggered:
             await github.trigger_workflow(
-                access.access_token,
+                access.credential,
                 access.slug,
                 command.workflow_id,
                 command.branch,

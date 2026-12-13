@@ -9,16 +9,31 @@ default target_not_found := false
 list_actions := {
 	"delivery.workflows.list",
 	"delivery.workflow_runs.list",
+	"delivery.provider_deployments.list",
+	"delivery.pull_requests.list",
+	"delivery.branches.list",
+	"delivery.source_revisions.resolve",
+	"delivery.source_archives.get",
+	"delivery.builds.list",
 	"delivery.deployments.list",
 }
 
 target_read_actions := {
+	"delivery.pull_requests.get",
 	"delivery.workflow_runs.get",
 	"delivery.workflow_runs.logs.get",
+	"delivery.provider_deployments.get",
+	"delivery.builds.get",
 	"delivery.deployments.get",
 }
 
 write_actions := {
+	"delivery.builds.request",
+	"delivery.builds.cancel",
+	"delivery.builds.retry",
+	"delivery.deployments.delete",
+	"delivery.deployments.request",
+	"environments.previews.request",
 	"delivery.workflows.trigger",
 	"delivery.workflow_runs.retry",
 	"delivery.workflow_runs.cancel",

@@ -1,0 +1,259 @@
+"""Request a deployment of a successful build into its preview environment."""
+
+from typing import ClassVar
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from hub.application.interfaces.delivery import (
+    BuildRepository,
+    DeploymentRepository,
+    DeploymentTaskScheduler,
+)
+from hub.application.interfaces.environments import EnvironmentInstanceRepository
+from hub.application.interfaces.projects import ProjectRepository
+from hub.application.resources.catalog import ApprovedResourceCatalog
+from hub.application.shared.errors import HubApplicationError
+from hub.domain.delivery.deployment import Deployment, DeploymentStatus
+from hub.domain.delivery.specification import (
+    ApplicationHealthCheck,
+    ApplicationResources,
+    DatabaseDependency,
+    DeploymentSpecification,
+    RuntimeVariable,
+    SecretReference,
+)
+from hub.domain.environments.instance import (
+    EnvironmentDependency,
+    EnvironmentInstanceStatus,
+)
+from hub.domain.resources.target import TargetCapability
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class DeploymentAccepted(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    deployment_id: UUID
+    environment_id: UUID
+    build_id: UUID
+    status: DeploymentStatus
+    generation: int
+
+
+class DeploymentVariableInput(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
+    public_value: str = Field(max_length=4096, repr=False)
+
+    @model_validator(mode="after")
+    def reject_control_characters(self) -> "DeploymentVariableInput":
+        if any(ord(character) < 32 or ord(character) == 127 for character in self.public_value):
+            raise ValueError("Public environment values cannot contain control characters")
+        return self
+
+
+class RequestDeploymentCommand(BaseModel, Command[DeploymentAccepted]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.deployments.request", resource="repository"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+    build_id: UUID
+    environment_id: UUID
+    target_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")
+    service_name: str = Field(min_length=1, max_length=63)
+    port: int = Field(ge=1, le=65535)
+    health_check_path: str = Field(min_length=1, max_length=1024)
+    health_check_timeout_seconds: int = Field(default=5, ge=1, le=120)
+    cpu_millis: int = Field(gt=0)
+    memory_bytes: int = Field(gt=0)
+    environment: tuple[DeploymentVariableInput, ...] = ()
+
+    @model_validator(mode="after")
+    def require_unique_environment_names(self) -> "RequestDeploymentCommand":
+        if len({variable.name for variable in self.environment}) != len(self.environment):
+            raise ValueError("Deployment environment variable names must be unique")
+        return self
+
+
+@command_handler(RequestDeploymentCommand)
+class RequestDeploymentHandler:
+    def __init__(
+        self,
+        builds: BuildRepository,
+        deployments: DeploymentRepository,
+        environments: EnvironmentInstanceRepository,
+        projects: ProjectRepository,
+        scheduler: DeploymentTaskScheduler,
+        catalog: ApprovedResourceCatalog,
+    ) -> None:
+        self._builds = builds
+        self._deployments = deployments
+        self._environments = environments
+        self._projects = projects
+        self._scheduler = scheduler
+        self._catalog = catalog
+
+    async def execute(self, command: RequestDeploymentCommand) -> DeploymentAccepted:
+        project = await self._projects.get(command.project_id)
+        if project is None:
+            raise HubApplicationError(
+                "project_not_found", "Project was not found", kind="not_found"
+            )
+        build = await self._builds.get(
+            project_id=command.project_id,
+            repository_id=command.repository_id,
+            build_id=command.build_id,
+        )
+        if build is None:
+            raise HubApplicationError("build_not_found", "Build was not found", kind="not_found")
+        instance = await self._environments.get(
+            project_id=command.project_id,
+            instance_id=command.environment_id,
+        )
+        if instance is None:
+            raise HubApplicationError(
+                "environment_instance_not_found",
+                "Environment instance was not found",
+                kind="not_found",
+            )
+        definition = next(
+            (
+                environment
+                for environment in project.environments
+                if environment.id == instance.definition_id
+            ),
+            None,
+        )
+        if definition is None:
+            raise HubApplicationError(
+                "environment_definition_not_found",
+                "Environment definition was not found",
+                kind="not_found",
+            )
+        if (
+            instance.status
+            not in {
+                EnvironmentInstanceStatus.REQUESTED,
+                EnvironmentInstanceStatus.PREPARING,
+                EnvironmentInstanceStatus.READY,
+            }
+            or instance.source_repository_id != command.repository_id
+            or instance.source_revision != build.source_revision
+            or (instance.build_id is not None and instance.build_id != build.id)
+            or (instance.build_id is not None and not instance.build_ready)
+            or (instance.status is EnvironmentInstanceStatus.READY and instance.deployment_ids)
+        ):
+            raise HubApplicationError(
+                "environment_source_mismatch",
+                "Build does not match the requested environment source",
+                kind="conflict",
+            )
+        if instance.ready_resource_ids != frozenset(instance.resource_ids):
+            raise HubApplicationError(
+                "environment_dependencies_not_ready",
+                "Environment dependencies must be ready before deployment",
+                kind="conflict",
+            )
+        target = self._catalog.require_target(command.target_id)
+        target.require(TargetCapability.CONTAINER_DEPLOYMENT)
+        now = await self._deployments.current_time()
+        if now >= instance.expires_at:
+            raise HubApplicationError(
+                "environment_instance_expired",
+                "Expired environment instances cannot accept deployments",
+                kind="conflict",
+            )
+        lifetime_hours = max(1, int((instance.expires_at - now).total_seconds() // 3600))
+        runtime_variables = tuple(
+            RuntimeVariable(name=variable.name, public_value=variable.public_value)
+            for variable in command.environment
+        )
+        dependencies: tuple[DatabaseDependency, ...] = ()
+        if instance.database_version is not None:
+            if any(variable.name == "DATABASE_URL" for variable in command.environment):
+                raise HubApplicationError(
+                    "deployment_environment_conflict",
+                    "DATABASE_URL is reserved for the configured PostgreSQL dependency",
+                    kind="invalid",
+                )
+            resource_id = instance.resource_ids[0]
+            dependencies = (DatabaseDependency("postgres", instance.database_version),)
+            runtime_variables = (
+                *runtime_variables,
+                RuntimeVariable(
+                    name="DATABASE_URL",
+                    secret_reference=SecretReference(resource_id),
+                ),
+            )
+        specification = DeploymentSpecification(
+            service_name=command.service_name,
+            dockerfile=build.dockerfile_path,
+            build_context=build.build_context,
+            port=command.port,
+            health_check=ApplicationHealthCheck(
+                command.health_check_path,
+                timeout_seconds=command.health_check_timeout_seconds,
+            ),
+            resources=ApplicationResources(command.cpu_millis, command.memory_bytes),
+            dependencies=dependencies,
+            environment=runtime_variables,
+            preview_enabled=True,
+            preview_lifetime_hours=min(720, lifetime_hours),
+            target_id=target.id,
+        )
+        if (
+            specification.resources.cpu_millis > target.capacity.cpu_millis
+            or specification.resources.memory_bytes > target.capacity.memory_bytes
+        ):
+            raise HubApplicationError(
+                "deployment_capacity_exceeded",
+                "Requested workload exceeds the approved target capacity",
+                kind="invalid",
+            )
+        capacity = await self._deployments.lock_capacity(
+            target_id=target.id,
+            capacity=target.capacity,
+        )
+        capacity.require_available(specification.resources)
+        deployment = Deployment.request(
+            deployment_id=uuid4(),
+            environment_id=instance.id,
+            environment_project_id=instance.project_id,
+            build=build,
+            target=target,
+            specification=specification,
+            now=now,
+        )
+        updated_instance = instance.include_deployment(
+            EnvironmentDependency(
+                id=deployment.id,
+                project_id=deployment.project_id,
+                environment_id=deployment.environment_id,
+            ),
+            now=now,
+        )
+        if instance.status is EnvironmentInstanceStatus.REQUESTED:
+            updated_instance = updated_instance.start_preparation(
+                generation=instance.generation,
+                now=now,
+            )
+        await self._deployments.add(deployment)
+        if not await self._environments.save(updated_instance):
+            raise HubApplicationError(
+                "environment_changed",
+                "Environment state changed; retry the operation",
+                kind="conflict",
+            )
+        await self._scheduler.schedule(deployment.id, deployment.generation, available_at=now)
+        return DeploymentAccepted(
+            deployment_id=deployment.id,
+            environment_id=instance.id,
+            build_id=build.id,
+            status=deployment.status,
+            generation=deployment.generation,
+        )

@@ -27,9 +27,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     import sqlalchemy as sa
 
-    op.add_column(
-        "browser_sessions", sa.Column("selected_project_id", sa.Uuid(), nullable=True)
-    )
+    op.add_column("browser_sessions", sa.Column("selected_project_id", sa.Uuid(), nullable=True))
     op.create_foreign_key(
         op.f("fk_browser_sessions_selected_project_id_projects"),
         "browser_sessions",

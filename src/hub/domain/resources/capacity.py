@@ -5,7 +5,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from hub.domain.errors import DomainError, ResourceQuotaExceeded, ResourceScopeMismatch
+from hub.domain.errors import (
+    DomainError,
+    ResourceQuotaExceeded,
+    ResourceQuotaUnconfigured,
+    ResourceScopeMismatch,
+)
 
 if TYPE_CHECKING:
     from hub.domain.resources.resource import Resource
@@ -44,27 +49,68 @@ class Capacity:
 @dataclass(frozen=True, slots=True)
 class ResourceAdmission:
     project_id: UUID
-    environment_id: UUID
+    environment_id: UUID | None
     target_id: str
     project_usage: Capacity
-    project_limit: Capacity
+    project_exists: bool
+    project_configured: bool
+    environment_exists: bool
+    environment_maximum_lifetime_seconds: int | None
+    project_limit: Capacity | None
     target_usage: Capacity
-    target_limit: Capacity
+    target_limit: Capacity | None
     accepted_at: datetime
 
     def __post_init__(self) -> None:
-        if self.accepted_at.tzinfo is None or self.accepted_at.utcoffset() is None:
+        if (
+            not isinstance(self.project_id, UUID)
+            or (self.environment_id is not None and not isinstance(self.environment_id, UUID))
+            or not isinstance(self.target_id, str)
+            or not self.target_id
+            or not isinstance(self.project_usage, Capacity)
+            or not isinstance(self.target_usage, Capacity)
+            or (self.project_limit is not None and not isinstance(self.project_limit, Capacity))
+            or (self.target_limit is not None and not isinstance(self.target_limit, Capacity))
+            or not isinstance(self.project_exists, bool)
+            or not isinstance(self.project_configured, bool)
+            or not isinstance(self.environment_exists, bool)
+            or (
+                self.environment_maximum_lifetime_seconds is not None
+                and (
+                    isinstance(self.environment_maximum_lifetime_seconds, bool)
+                    or not isinstance(self.environment_maximum_lifetime_seconds, int)
+                    or self.environment_maximum_lifetime_seconds < 1
+                )
+            )
+        ):
+            raise DomainError("Resource admission facts are invalid.")
+        if (
+            not isinstance(self.accepted_at, datetime)
+            or self.accepted_at.tzinfo is None
+            or self.accepted_at.utcoffset() is None
+        ):
             raise DomainError("Resource admission time must be timezone-aware.")
 
-    def require_admissible(self, resource: "Resource") -> None:
+    def require_admissible(self, resource: "Resource") -> "Resource":
         if (
             resource.project_id != self.project_id
             or resource.environment_id != self.environment_id
+            or self.environment_id is None
             or resource.specification.target_id != self.target_id
+            or not self.project_exists
+            or not self.project_configured
+            or not self.environment_exists
+            or self.environment_maximum_lifetime_seconds is None
         ):
             raise ResourceScopeMismatch("Resource admission facts do not match the request.")
+        if self.project_limit is None or self.target_limit is None:
+            raise ResourceQuotaUnconfigured("A project or target quota is not configured.")
+        resource = resource.cap_maximum_lifetime_seconds(
+            min(resource.lease.max_lifetime_seconds, self.environment_maximum_lifetime_seconds)
+        )
         self.project_usage.require_available(self.project_limit, resource.specification.capacity)
         self.target_usage.require_available(self.target_limit, resource.specification.capacity)
+        return resource
 
 
 @dataclass(frozen=True, slots=True)

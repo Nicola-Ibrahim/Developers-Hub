@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
+import os
+import re
 import tarfile
+import tempfile
 import time
 from collections.abc import Callable
 from typing import Any, TypeVar
@@ -15,27 +19,31 @@ from docker.errors import ImageNotFound, NotFound  # type: ignore[import-untyped
 from docker.models.containers import Container  # type: ignore[import-untyped]
 from docker.models.images import Image  # type: ignore[import-untyped]
 from docker.models.volumes import Volume  # type: ignore[import-untyped]
+from docker.tls import TLSConfig  # type: ignore[import-untyped]
 from psycopg import sql
 
 from hub.application.interfaces.provisioning import (
-    DatabaseEndpoint,
+    DatabaseProvider,
+    DatabaseProvisioningJob,
     DeletionObservation,
-    LocalDatabaseProvider,
     ProviderFailure,
-    ProvisioningJob,
+    ResourceProviderEndpoint,
 )
+from hub.domain.resources.specification import DatabaseSpecification
 
 _T = TypeVar("_T")
 _MANAGED = "devops-hub.managed"
 _INSTALLATION = "devops-hub.installation"
 _RESOURCE = "devops-hub.resource"
 _GENERATION = "devops-hub.generation"
+_RESOURCE_NETWORK = "devops-hub.resource-network"
+_NETWORK_MIGRATION = "devops-hub.network-migration"
 _POSTGRES_PORT = "5432/tcp"
 _INIT_PASSWORD_FILE = "admin_password"
 _INIT_SQL_FILE = "00-init.sql"
 
 
-class DockerPostgresProvider(LocalDatabaseProvider):
+class DockerPostgresProvider(DatabaseProvider):
     """Provision one isolated PostgreSQL container per resource using Docker.
 
     All names and labels derive from control-plane IDs. The API accepts no image,
@@ -46,21 +54,116 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         self,
         docker_url: str,
         image: str,
+        postgres_version: str,
         advertised_host: str = "127.0.0.1",
+        tls_ca_pem: str | None = None,
+        tls_certificate_pem: str | None = None,
+        tls_private_key_pem: str | None = None,
+        bind_host: str = "127.0.0.1",
     ) -> None:
-        if not docker_url or not image or not advertised_host:
-            raise ValueError("Docker URL, approved image, and advertised host are required")
-        self._client = docker.DockerClient(base_url=docker_url, timeout=10)
+        if (
+            not docker_url
+            or not image
+            or not advertised_host
+            or re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3})?", postgres_version) is None
+        ):
+            raise ValueError(
+                "Docker URL, approved image, PostgreSQL version, and host are required"
+            )
+        self._tls_directory: tempfile.TemporaryDirectory[str] | None = None
+        tls_values = (tls_ca_pem, tls_certificate_pem, tls_private_key_pem)
+        if docker_url.startswith("https://"):
+            if any(value is None or not value.strip() for value in tls_values):
+                raise ValueError("Docker HTTPS requires complete mutual TLS material")
+            try:
+                bind_address = ipaddress.ip_address(bind_host)
+            except ValueError:
+                raise ValueError(
+                    "Remote Docker database bind host must be a private IP address"
+                ) from None
+            if (
+                not isinstance(bind_address, ipaddress.IPv4Address)
+                or bind_address.is_loopback
+                or bind_address.is_unspecified
+                or bind_address.is_link_local
+                or not bind_address.is_private
+            ):
+                raise ValueError("Remote Docker database bind host must be a private IP address")
+            try:
+                advertised_address = ipaddress.ip_address(advertised_host)
+            except ValueError:
+                raise ValueError(
+                    "Remote Docker database advertised host must be a private IP address"
+                ) from None
+            if (
+                not isinstance(advertised_address, ipaddress.IPv4Address)
+                or advertised_address.is_loopback
+                or advertised_address.is_unspecified
+                or advertised_address.is_link_local
+                or not advertised_address.is_private
+            ):
+                raise ValueError(
+                    "Remote Docker database advertised host must be a private IP address"
+                )
+            self._tls_directory = tempfile.TemporaryDirectory(prefix="devhub-docker-tls-")
+            try:
+                ca_path = self._write_tls_file("ca.pem", tls_ca_pem)
+                certificate_path = self._write_tls_file("client.pem", tls_certificate_pem)
+                private_key_path = self._write_tls_file("client-key.pem", tls_private_key_pem)
+                tls = TLSConfig(
+                    client_cert=(certificate_path, private_key_path),
+                    ca_cert=ca_path,
+                    verify=True,
+                )
+            except Exception:
+                self._tls_directory.cleanup()
+                self._tls_directory = None
+                raise
+        elif docker_url.startswith("unix://") and all(value is None for value in tls_values):
+            self._tls_directory = None
+            try:
+                bind_address = ipaddress.ip_address(bind_host)
+            except ValueError:
+                raise ValueError("Local Docker database bind host must be loopback") from None
+            if not bind_address.is_loopback:
+                raise ValueError("Local Docker database bind host must be loopback")
+            tls = False
+        else:
+            raise ValueError("Docker endpoint must use a Unix socket or verified HTTPS transport")
+        try:
+            self._client = docker.DockerClient(base_url=docker_url, timeout=10, tls=tls)
+        except Exception:
+            if self._tls_directory is not None:
+                self._tls_directory.cleanup()
+            raise
         self._approved_image = image
+        self._postgres_version = postgres_version
         self._advertised_host = advertised_host
+        self._bind_host = bind_host
 
-    async def provision(self, job: ProvisioningJob) -> DatabaseEndpoint:
+    def _write_tls_file(self, name: str, value: str | None) -> str:
+        if self._tls_directory is None or value is None:
+            raise ValueError("Docker TLS material is incomplete")
+        path = os.path.join(self._tls_directory.name, name)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(value)
+        return path
+
+    def close(self) -> None:
+        try:
+            self._client.close()
+        finally:
+            if self._tls_directory is not None:
+                self._tls_directory.cleanup()
+
+    async def provision(self, job: DatabaseProvisioningJob) -> ResourceProviderEndpoint:
         return await self._threaded(self._provision, job)
 
-    async def delete(self, job: ProvisioningJob) -> DeletionObservation:
+    async def delete(self, job: DatabaseProvisioningJob) -> DeletionObservation:
         return await self._threaded(self._delete, job)
 
-    async def inspect(self, job: ProvisioningJob) -> DatabaseEndpoint | None:
+    async def inspect(self, job: DatabaseProvisioningJob) -> ResourceProviderEndpoint | None:
         return await self._threaded(self._inspect, job)
 
     async def discover(self, installation_id: UUID) -> tuple[UUID, ...]:
@@ -93,7 +196,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             raise ProviderFailure("provider_unavailable", True) from None
 
     @staticmethod
-    def _labels(job: ProvisioningJob) -> dict[str, str]:
+    def _labels(job: DatabaseProvisioningJob) -> dict[str, str]:
         return {
             _MANAGED: "true",
             _INSTALLATION: str(job.installation_id),
@@ -102,8 +205,96 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         }
 
     @staticmethod
-    def _root_name(job: ProvisioningJob) -> str:
+    def _root_name(job: DatabaseProvisioningJob) -> str:
         return f"dh-{job.installation_id.hex[:8]}-{job.resource_id.hex}"
+
+    @classmethod
+    def _resource_network_name(cls, job: DatabaseProvisioningJob) -> str:
+        return f"{cls._root_name(job)}-network"
+
+    @classmethod
+    def _network_migration_name(cls, job: DatabaseProvisioningJob) -> str:
+        return f"{cls._root_name(job)}-network-migration"
+
+    def _network_migration_marker(
+        self, job: DatabaseProvisioningJob, *, allow_previous_generation: bool = False
+    ) -> Any | None:
+        name = self._network_migration_name(job)
+        try:
+            marker = self._client.volumes.get(name)
+        except NotFound:
+            return None
+        expected = {**self._labels(job), _NETWORK_MIGRATION: "true"}
+        labels = self._object_labels(marker)
+        generation_is_owned = labels.get(_GENERATION) == str(job.generation)
+        if allow_previous_generation:
+            try:
+                marker_generation = int(labels.get(_GENERATION, ""))
+            except ValueError:
+                marker_generation = 0
+            generation_is_owned = 1 <= marker_generation <= job.generation
+        if (
+            getattr(marker, "name", None) != name
+            or labels.get(_MANAGED) != "true"
+            or labels.get(_INSTALLATION) != str(job.installation_id)
+            or labels.get(_RESOURCE) != str(job.resource_id)
+            or labels.get(_NETWORK_MIGRATION) != "true"
+            or not generation_is_owned
+            or (not allow_previous_generation and labels != expected)
+        ):
+            raise ProviderFailure("ownership_conflict", False)
+        return marker
+
+    def _ensure_network_migration_marker(self, job: DatabaseProvisioningJob) -> Any:
+        marker = self._network_migration_marker(job)
+        if marker is not None:
+            return marker
+        name = self._network_migration_name(job)
+        labels = {**self._labels(job), _NETWORK_MIGRATION: "true"}
+        marker = self._client.volumes.create(name=name, labels=labels)
+        self._require_labels(marker, labels)
+        if getattr(marker, "name", None) != name or self._object_labels(marker) != labels:
+            raise ProviderFailure("ownership_conflict", False)
+        return marker
+
+    def _ensure_resource_network(self, job: DatabaseProvisioningJob) -> Any:
+        name = self._resource_network_name(job)
+        labels = {**self._labels(job), _RESOURCE_NETWORK: name}
+        try:
+            network = self._client.networks.get(name)
+        except NotFound:
+            network = self._client.networks.create(
+                name=name,
+                driver="bridge",
+                internal=True,
+                attachable=False,
+                labels=labels,
+            )
+        network.reload()
+        attributes = network.attrs or {}
+        if (
+            attributes.get("Name") != name
+            or attributes.get("Internal") is not True
+            or attributes.get("Labels") != labels
+        ):
+            raise ProviderFailure("ownership_conflict", False)
+        return network
+
+    def _require_resource_network(self, job: DatabaseProvisioningJob) -> Any:
+        name = self._resource_network_name(job)
+        try:
+            network = self._client.networks.get(name)
+        except NotFound:
+            raise ProviderFailure("provider_drift", False) from None
+        network.reload()
+        attributes = network.attrs or {}
+        if (
+            attributes.get("Name") != name
+            or attributes.get("Internal") is not True
+            or attributes.get("Labels") != {**self._labels(job), _RESOURCE_NETWORK: name}
+        ):
+            raise ProviderFailure("ownership_conflict", False)
+        return network
 
     @staticmethod
     def _object_labels(item: Any) -> dict[str, str]:
@@ -120,13 +311,23 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         if any(labels.get(key) != value for key, value in expected.items()):
             raise ProviderFailure("ownership_conflict", False)
 
-    @staticmethod
-    def _validate_job(job: ProvisioningJob) -> None:
-        if job.generation < 1 or job.cpu_millis < 1 or job.memory_bytes < 1:
+    def _validate_job(self, job: DatabaseProvisioningJob) -> None:
+        if not isinstance(job.specification, DatabaseSpecification):
+            raise ProviderFailure("resource_type_unsupported", False)
+        if job.specification.version != self._postgres_version:
+            raise ProviderFailure("database_version_unsupported", False)
+        if (
+            job.generation < 1
+            or job.specification.cpu_millis < 1
+            or job.specification.memory_bytes < 1
+        ):
             raise ProviderFailure("resource_limits_invalid", False)
-        if not job.credentials.user or not job.credentials.database or not job.credentials.password:
+        credentials = job.credentials
+        if credentials is None:
             raise ProviderFailure("credentials_invalid", False)
-        if not job.credentials.administrator_password:
+        if not credentials.user or not credentials.database or not credentials.password:
+            raise ProviderFailure("credentials_invalid", False)
+        if not credentials.administrator_password:
             raise ProviderFailure("credentials_invalid", False)
 
     def _resolve_image(self) -> Image:
@@ -183,13 +384,16 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         return statement.encode("utf-8")
 
     @staticmethod
-    def _configuration_archive(job: ProvisioningJob) -> bytes:
+    def _configuration_archive(job: DatabaseProvisioningJob) -> bytes:
+        credentials = job.credentials
+        if credentials is None:
+            raise ProviderFailure("credentials_invalid", False)
         contents = (
-            (_INIT_PASSWORD_FILE, job.credentials.administrator_password.encode("utf-8")),
+            (_INIT_PASSWORD_FILE, credentials.administrator_password.encode("utf-8")),
             (
                 _INIT_SQL_FILE,
                 DockerPostgresProvider._sql_init_script(
-                    job.credentials.user, job.credentials.database, job.credentials.password
+                    credentials.user, credentials.database, credentials.password
                 ),
             ),
         )
@@ -209,7 +413,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
     def _run_helper(
         self,
         *,
-        job: ProvisioningJob,
+        job: DatabaseProvisioningJob,
         image_id: str,
         config_volume: str,
         labels: dict[str, str],
@@ -249,7 +453,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
     def _verify_helper(
         self,
         helper: Container,
-        job: ProvisioningJob,
+        job: DatabaseProvisioningJob,
         image_id: str,
         config_volume: str,
         labels: dict[str, str],
@@ -284,14 +488,13 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         ):
             raise ProviderFailure("provider_drift", False)
 
-    @staticmethod
-    def _port(container: Container) -> int:
+    def _port(self, container: Container) -> int:
         ports = container.attrs.get("NetworkSettings", {}).get("Ports") or {}
         bindings = ports.get(_POSTGRES_PORT) or []
         if len(bindings) != 1:
             raise ProviderFailure("provider_drift", False)
         binding = bindings[0]
-        if binding.get("HostIp") != "127.0.0.1":
+        if binding.get("HostIp") != self._bind_host:
             raise ProviderFailure("provider_drift", False)
         try:
             port = int(binding.get("HostPort", ""))
@@ -304,11 +507,13 @@ class DockerPostgresProvider(LocalDatabaseProvider):
     def _verify_container(
         self,
         container: Container,
-        job: ProvisioningJob,
+        job: DatabaseProvisioningJob,
         labels: dict[str, str],
         image_id: str,
         data_volume: str,
         config_volume: str,
+        *,
+        allow_legacy_network: bool = False,
     ) -> int:
         self._require_labels(container, labels)
         container.reload()
@@ -316,10 +521,23 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         if attrs.get("Image") != image_id:
             raise ProviderFailure("provider_drift", False)
         host = attrs.get("HostConfig", {})
+        network_name = self._resource_network_name(job)
+        networks = attrs.get("NetworkSettings", {}).get("Networks") or {}
+        if host.get("NetworkMode") == "none":
+            if not allow_legacy_network or set(networks) not in (set(), {"none"}):
+                raise ProviderFailure("provider_drift", False)
+        else:
+            if host.get("NetworkMode") != network_name or network_name not in networks:
+                raise ProviderFailure("provider_drift", False)
+            self._require_resource_network(job)
+            for attached_network_name in networks:
+                if attached_network_name == network_name:
+                    continue
+                self._require_deployment_network(job, attached_network_name)
         config = attrs.get("Config", {})
-        if host.get("NanoCpus") != job.cpu_millis * 1_000_000:
+        if host.get("NanoCpus") != job.specification.cpu_millis * 1_000_000:
             raise ProviderFailure("provider_drift", False)
-        if host.get("Memory") != job.memory_bytes:
+        if host.get("Memory") != job.specification.memory_bytes:
             raise ProviderFailure("provider_drift", False)
         if (host.get("RestartPolicy") or {}).get("Name") != "unless-stopped":
             raise ProviderFailure("provider_drift", False)
@@ -328,7 +546,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         if (
             set(bindings) != {_POSTGRES_PORT}
             or len(postgres_bindings) != 1
-            or postgres_bindings[0].get("HostIp") != "127.0.0.1"
+            or postgres_bindings[0].get("HostIp") != self._bind_host
         ):
             raise ProviderFailure("provider_drift", False)
         env = set(config.get("Env") or [])
@@ -358,9 +576,26 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             raise ProviderFailure("provider_drift", False)
         return self._port(container)
 
+    def _require_deployment_network(self, job: DatabaseProvisioningJob, network_name: str) -> None:
+        try:
+            network = self._client.networks.get(network_name)
+        except NotFound:
+            raise ProviderFailure("provider_drift", False) from None
+        network.reload()
+        attributes = network.attrs or {}
+        labels = attributes.get("Labels") or {}
+        if (
+            attributes.get("Internal") is not True
+            or labels.get("devhub.managed") != "application-deployment"
+            or labels.get("devhub.network") != network_name
+            or labels.get("devhub.target") != job.target_id
+            or not re.fullmatch(r"devhub-deploy-[0-9a-f]{32}-[1-9][0-9]*", network_name)
+        ):
+            raise ProviderFailure("provider_drift", False)
+
     def _seed_and_start(
         self,
-        job: ProvisioningJob,
+        job: DatabaseProvisioningJob,
         image: Image,
         labels: dict[str, str],
         data_name: str,
@@ -380,22 +615,50 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         self._run_helper(
             job=job, image_id=image.id, config_volume=config_name, labels=labels, seed=True
         )
+        return self._start_container(job, image, labels, data_name, config_name)
+
+    def _start_existing_data(
+        self,
+        job: DatabaseProvisioningJob,
+        image: Image,
+        labels: dict[str, str],
+        data_name: str,
+        config_name: str,
+    ) -> Container:
+        self._required_volume(data_name, labels)
+        self._required_volume(config_name, labels)
+        if not self._data_directory_initialized(job, image.id, data_name, labels):
+            raise ProviderFailure("provider_drift", False)
+        self._run_helper(
+            job=job, image_id=image.id, config_volume=config_name, labels=labels, seed=False
+        )
+        return self._start_container(job, image, labels, data_name, config_name)
+
+    def _start_container(
+        self,
+        job: DatabaseProvisioningJob,
+        image: Image,
+        labels: dict[str, str],
+        data_name: str,
+        config_name: str,
+    ) -> Container:
         container = self._client.containers.run(
             image.id,
             name=self._root_name(job),
             detach=True,
             labels=labels,
+            network=self._resource_network_name(job),
             environment={
                 "POSTGRES_PASSWORD_FILE": "/docker-entrypoint-initdb.d/admin_password",
                 "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256",
             },
-            ports={_POSTGRES_PORT: ("127.0.0.1", None)},
+            ports={_POSTGRES_PORT: (self._bind_host, None)},
             volumes={
                 data_name: {"bind": "/var/lib/postgresql/data", "mode": "rw"},
                 config_name: {"bind": "/docker-entrypoint-initdb.d", "mode": "ro"},
             },
-            nano_cpus=job.cpu_millis * 1_000_000,
-            mem_limit=job.memory_bytes,
+            nano_cpus=job.specification.cpu_millis * 1_000_000,
+            mem_limit=job.specification.memory_bytes,
             restart_policy={"Name": "unless-stopped"},
             auto_remove=False,
         )
@@ -403,7 +666,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
 
     def _data_directory_initialized(
         self,
-        job: ProvisioningJob,
+        job: DatabaseProvisioningJob,
         image_id: str,
         data_volume: str,
         labels: dict[str, str],
@@ -476,24 +739,27 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             raise ProviderFailure("provider_drift", False)
 
     @staticmethod
-    def _ready(container: Container, job: ProvisioningJob) -> bool:
+    def _ready(container: Container, job: DatabaseProvisioningJob) -> bool:
+        credentials = job.credentials
+        if credentials is None:
+            raise ProviderFailure("credentials_invalid", False)
         result = container.exec_run(
             [
                 "psql",
                 "-h",
                 "127.0.0.1",
                 "-U",
-                job.credentials.user,
+                credentials.user,
                 "-d",
-                job.credentials.database,
+                credentials.database,
                 "-tAc",
                 "SELECT 1",
             ],
-            environment={"PGPASSWORD": job.credentials.password},
+            environment={"PGPASSWORD": credentials.password},
         )
         return result.exit_code == 0 and bytes(result.output).strip() == b"1"
 
-    def _wait_until_ready(self, container: Container, job: ProvisioningJob) -> None:
+    def _wait_until_ready(self, container: Container, job: DatabaseProvisioningJob) -> None:
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             container.reload()
@@ -512,8 +778,9 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             time.sleep(0.25)
         raise ProviderFailure("readiness_timeout", True)
 
-    def _provision(self, job: ProvisioningJob) -> DatabaseEndpoint:
+    def _provision(self, job: DatabaseProvisioningJob) -> ResourceProviderEndpoint:
         self._validate_job(job)
+        self._ensure_resource_network(job)
         labels = self._labels(job)
         root = self._root_name(job)
         data_name = f"{root}-data"
@@ -521,15 +788,31 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         image = self._resolve_image()
         container = self._container(root)
         if container is None:
-            container = self._seed_and_start(job, image, labels, data_name, config_name)
+            marker = self._network_migration_marker(job)
+            if marker is None:
+                container = self._seed_and_start(job, image, labels, data_name, config_name)
+            else:
+                container = self._start_existing_data(job, image, labels, data_name, config_name)
         else:
             self._required_volume(data_name, labels)
             self._required_volume(config_name, labels)
-            self._verify_container(container, job, labels, image.id, data_name, config_name)
+            self._verify_container(
+                container,
+                job,
+                labels,
+                image.id,
+                data_name,
+                config_name,
+                allow_legacy_network=True,
+            )
             container.reload()
             if container.status == "dead":
                 raise ProviderFailure("provider_drift", False)
-            if container.status == "paused":
+            if container.attrs.get("HostConfig", {}).get("NetworkMode") == "none":
+                self._ensure_network_migration_marker(job)
+                container.remove(force=True)
+                container = self._start_existing_data(job, image, labels, data_name, config_name)
+            elif container.status == "paused":
                 container.unpause()
             elif container.status != "running":
                 container.start()
@@ -539,14 +822,19 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         self._run_helper(
             job=job, image_id=image.id, config_volume=config_name, labels=labels, seed=False
         )
-        return DatabaseEndpoint(self._advertised_host, port)
+        marker = self._network_migration_marker(job)
+        if marker is not None:
+            self._remove_if_present(marker, force=True)
+        return ResourceProviderEndpoint(self._advertised_host, port, provider_id=root)
 
-    def _inspect(self, job: ProvisioningJob) -> DatabaseEndpoint | None:
+    def _inspect(self, job: DatabaseProvisioningJob) -> ResourceProviderEndpoint | None:
+        self._validate_job(job)
         labels = self._labels(job)
         root = self._root_name(job)
         container = self._container(root)
         if container is None:
             return None
+        self._require_resource_network(job)
         data_name = f"{root}-data"
         config_name = f"{root}-config"
         self._required_volume(data_name, labels)
@@ -562,9 +850,9 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             raise
         except Exception:
             raise ProviderFailure("provider_unavailable", True) from None
-        return DatabaseEndpoint(self._advertised_host, port)
+        return ResourceProviderEndpoint(self._advertised_host, port, provider_id=root)
 
-    def _delete(self, job: ProvisioningJob) -> DeletionObservation:
+    def _delete(self, job: DatabaseProvisioningJob) -> DeletionObservation:
         root = self._root_name(job)
         objects: list[tuple[str, Any]] = []
         for name in (root, f"{root}-init"):
@@ -577,6 +865,26 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             if item is not None:
                 self._require_delete_labels(item, job)
                 objects.append(("volume", item))
+        marker = self._network_migration_marker(job, allow_previous_generation=True)
+        if marker is not None:
+            objects.append(("volume", marker))
+        network_name = self._resource_network_name(job)
+        try:
+            network = self._client.networks.get(network_name)
+        except NotFound:
+            network = None
+        if network is not None:
+            self._require_delete_labels(network, job)
+            network.reload()
+            attributes = network.attrs or {}
+            if (
+                attributes.get("Name") != network_name
+                or attributes.get("Internal") is not True
+                or attributes.get("Labels")
+                != {**self._labels(job), _RESOURCE_NETWORK: network_name}
+            ):
+                raise ProviderFailure("ownership_conflict", False)
+            objects.append(("network", network))
 
         observed = bool(objects)
         # Verify every object's ownership before making any deletion, so a name
@@ -584,6 +892,12 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         for kind, item in objects:
             if kind == "container":
                 self._remove_if_present(item, force=True)
+        for kind, item in objects:
+            if kind == "network":
+                try:
+                    item.remove()
+                except NotFound:
+                    pass
         for kind, item in objects:
             if kind == "volume":
                 self._remove_if_present(item, force=True)
@@ -598,7 +912,7 @@ class DockerPostgresProvider(LocalDatabaseProvider):
             return
 
     @classmethod
-    def _require_delete_labels(cls, item: Any, job: ProvisioningJob) -> None:
+    def _require_delete_labels(cls, item: Any, job: DatabaseProvisioningJob) -> None:
         labels = cls._object_labels(item)
         if (
             labels.get(_MANAGED) != "true"
@@ -630,7 +944,8 @@ class DockerPostgresProvider(LocalDatabaseProvider):
         found: set[UUID] = set()
         containers = self._client.containers.list(all=True, filters={"label": label})
         volumes = self._client.volumes.list(filters={"label": label})
-        for item in (*containers, *volumes):
+        networks = self._client.networks.list(filters={"label": label})
+        for item in (*containers, *volumes, *networks):
             resource_id = self._discovered_resource(item, installation_id)
             if resource_id is not None:
                 found.add(resource_id)

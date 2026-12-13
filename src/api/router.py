@@ -7,6 +7,7 @@ from api.health.metrics import router as metrics_router
 from api.health.routes import router as health_router
 from api.hub.catalog.routes import router as catalog_router
 from api.hub.delivery.routes import router as delivery_router
+from api.hub.environments.routes import router as environments_router
 from api.hub.integrations.routes import router as integrations_router
 from api.hub.operations.routes import router as operations_router
 from api.hub.projects.routes import router as projects_router
@@ -38,6 +39,7 @@ hub_router = APIRouter(prefix="/api/v1")
 hub_router.include_router(projects_router)
 hub_router.include_router(integrations_router)
 hub_router.include_router(delivery_router)
+hub_router.include_router(environments_router)
 hub_router.include_router(catalog_router)
 hub_router.include_router(resources_router)
 hub_router.include_router(operations_router)

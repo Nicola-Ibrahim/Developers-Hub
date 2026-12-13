@@ -11,17 +11,17 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
+from api.hub.integrations.schemas import ConnectProviderRequest
 from api.hub.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
 from hub.application.resources.catalog import (
-    ApprovedPostgresCatalog,
+    ApprovedResourceCatalog,
     ListCatalogHandler,
     ListCatalogQuery,
 )
 from hub.contracts import HubFacade
-from identity.application.interfaces.users import UserProfile
-from identity.application.profile.get_profile import GetProfileQuery
+from identity.application.profile.get_profile import GetProfileQuery, GetProfileResult
 from identity.contracts import AuthenticatedPrincipal, IdentityFacade
 from identity.infra.security.opaque_secrets import token_digest
 from shared.application.interfaces.readiness import ReadinessProbe
@@ -64,6 +64,12 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
         assert "/api/v1/me/tokens" not in spec["paths"]
         assert "HTTPBearer" not in spec["components"].get("securitySchemes", {})
         assert spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"]
+        assert spec["paths"][
+            "/api/v1/projects/{project_id}/repositories/{repository_id}/builds/{build_id}/events"
+        ]["get"]["responses"]["200"]["content"]["text/event-stream"]
+        assert spec["paths"][
+            "/api/v1/projects/{project_id}/repositories/{repository_id}/managed-deployments/{deployment_id}/events"
+        ]["get"]["responses"]["200"]["content"]["text/event-stream"]
         assert (
             spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"][
                 "headers"
@@ -80,6 +86,17 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
             ]
         )
         assert client.get("/health/ready").status_code == 503
+
+
+def test_github_connector_accepts_exactly_one_token_or_installation_id():
+    assert ConnectProviderRequest(installation_id=123).installation_id == 123
+    assert ConnectProviderRequest(access_token="provider-token").access_token is not None
+    with pytest.raises(ValidationError):
+        ConnectProviderRequest()
+    with pytest.raises(ValidationError):
+        ConnectProviderRequest(access_token="provider-token", installation_id=123)
+    with pytest.raises(ValidationError):
+        ConnectProviderRequest(installation_id=True)
 
 
 def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatch):
@@ -331,7 +348,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
     class FakeIdentityQuery:
         async def query(self, query):
             assert isinstance(query, GetProfileQuery)
-            return Result.ok(UserProfile(user_id=user_id, username="alice", display_name=None))
+            return Result.ok(GetProfileResult(user_id=user_id, username="alice", display_name=None))
 
         async def authenticate(self, session_token, **kwargs):
             return Result.ok(AuthenticatedPrincipal(user_id, uuid4()))
@@ -339,7 +356,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
     class FakeHubFacade:
         async def query(self, query):
             assert isinstance(query, ListCatalogQuery)
-            return Result.ok(await ListCatalogHandler(ApprovedPostgresCatalog()).execute(query))
+            return Result.ok(await ListCatalogHandler(ApprovedResourceCatalog()).execute(query))
 
     class FakeCapabilities(Provider):
         @provide(scope=Scope.REQUEST)
@@ -377,7 +394,7 @@ def test_http_transport_works_with_fake_browser_application_ports():
         assert catalog.json()["project_id"] == str(project)
         option = catalog.json()["templates"][0]
         assert option["requestable"] is False
-        assert option["unavailable_reason"] == "provider_not_implemented"
+        assert option["unavailable_reason"] == "provider_not_enabled"
         assert option["size"]["storage_enforcement"] == "reservation_only"
         assert client.get("/health/ready").status_code == 200
         assert (

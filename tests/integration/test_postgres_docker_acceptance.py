@@ -37,7 +37,10 @@ from hub.infra.persistence.repositories.worker_queue import (
 from hub.infra.provisioning.adapters.docker_postgres import (
     DockerPostgresProvider,
 )
-from hub.infra.security.credentials import FernetResourceCredentialCipher
+from hub.infra.security.credentials import (
+    FernetResourceCredentialCipher,
+    SecureDatabaseCredentialGenerator,
+)
 from shared.db.settings import DatabaseSettings
 
 pytestmark = pytest.mark.postgres
@@ -77,14 +80,13 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
         )
     database = async_engine_for(postgres_engine)
     cipher = FernetResourceCredentialCipher(key, "acceptance")
-    provider = DockerPostgresProvider(socket, "postgres:16")
+    provider = DockerPostgresProvider(socket, "postgres:16", "16")
     daemon = docker.DockerClient(base_url=socket)
     queue = SqlAlchemyProvisioningQueue(
         async_sessionmaker(database, expire_on_commit=False),
         installation,
         cipher,
         "acceptance",
-        OperationRetryPolicy(),
     )
     job = None
     try:
@@ -143,7 +145,15 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
                 UUID(accepted["operation_id"]),
             )
             # Simulate a worker process stopping after the effect but before its completion write.
-            job = asyncio.run(queue.claim())
+            initial_worker = ResourceWorkerHandler(
+                queue,
+                {"local": provider},
+                PostgresResourceEffectGuard(database),
+                installation,
+                OperationRetryPolicy(),
+                SecureDatabaseCredentialGenerator(),
+            )
+            job = asyncio.run(initial_worker.claim_operation())
             assert job is not None and job.resource_id == resource_id
             endpoint = asyncio.run(provider.provision(job))
             with Session(postgres_engine) as session, session.begin():
@@ -155,10 +165,14 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
                 installation,
                 cipher,
                 "acceptance",
-                OperationRetryPolicy(),
             )
             restarted = ResourceWorkerHandler(
-                restarted_queue, provider, PostgresResourceEffectGuard(database)
+                restarted_queue,
+                {"local": provider},
+                PostgresResourceEffectGuard(database),
+                installation,
+                OperationRetryPolicy(),
+                SecureDatabaseCredentialGenerator(),
             )
             assert asyncio.run(restarted.tick())
             view = client.get(f"/api/v1/resources/{resource_id}", headers=headers).json()
@@ -178,7 +192,7 @@ def test_request_connect_restart_extend_delete(postgres_engine, cleanup_reason):
             assert asyncio.run(provider.provision(job)).host == endpoint.host
             # Docker may reassign an ephemeral host port on restart. Reconciliation
             # must persist its new observed endpoint before returning connection info.
-            asyncio.run(restarted_queue.reconcile((resource_id,)))
+            asyncio.run(restarted.reconcile())
             assert asyncio.run(restarted.tick())
             connection = client.post(f"/api/v1/resources/{resource_id}/connection", headers=headers)
             assert connection.status_code == 200

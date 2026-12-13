@@ -17,6 +17,7 @@ class ProviderIntegrationDetails(BaseModel):
     account: str
     connected_by: UUID
     connected_at: datetime
+    connected: bool
 
 
 class ListProviderIntegrationsResult(BaseModel):

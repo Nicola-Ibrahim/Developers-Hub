@@ -8,7 +8,11 @@ from fastapi import APIRouter
 
 from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
-from api.hub.catalog.schemas import CatalogResponse, PostgresOptionView
+from api.hub.catalog.schemas import (
+    CatalogResponse,
+    PostgresOptionView,
+    VirtualMachineOptionView,
+)
 from hub.application.resources.catalog import ListCatalogQuery
 from hub.contracts import HubFacade
 
@@ -32,6 +36,16 @@ async def catalog(
             project_id=catalog.project_id,
             templates=[
                 PostgresOptionView.model_validate(asdict(option)) for option in catalog.templates
+            ],
+            virtual_machines=[
+                VirtualMachineOptionView.model_validate(
+                    {
+                        key: value
+                        for key, value in asdict(option).items()
+                        if key not in {"image_id", "image_owner_id", "network_profile_id"}
+                    }
+                )
+                for option in catalog.virtual_machines
             ],
             message=catalog.message,
         ),

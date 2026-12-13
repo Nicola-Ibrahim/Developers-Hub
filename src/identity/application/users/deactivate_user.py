@@ -33,27 +33,27 @@ class DeactivateUserHandler:
         self,
         users: UserRepository,
         sessions: SessionRepository,
-        project_access: HubAccountDeactivation,
+        hub_account_deactivation: HubAccountDeactivation,
     ) -> None:
         self.users = users
         self.sessions = sessions
-        self.project_access = project_access
+        self.hub_account_deactivation = hub_account_deactivation
 
     async def execute(self, command: DeactivateUserCommand) -> DeactivateUserResult:
-        if not await self.project_access.allow_user_deactivation(command.user_id):
-            raise IdentityValidationError(
-                "A project must retain an active administrator; retry if membership changed"
-            )
         user = await self.users.get_for_update(command.user_id)
         if user is None:
             raise IdentityValidationError("User does not exist")
+        if not await self.hub_account_deactivation.allow_user_deactivation(command.user_id):
+            raise IdentityValidationError(
+                "A project must retain an active administrator; retry if membership changed"
+            )
         deactivated = user.deactivate()
         if deactivated == user:
             return DeactivateUserResult()
 
         now = datetime.now(UTC)
         await self.users.save(deactivated)
-        await self.project_access.demote_user_admin_memberships(user.id)
+        await self.hub_account_deactivation.demote_user_admin_memberships(user.id)
         await self.sessions.revoke_all(user.id, now)
         await self.users.invalidate_password_setups(user.id, now)
         return DeactivateUserResult()

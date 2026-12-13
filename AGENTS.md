@@ -1,42 +1,79 @@
 # Repository Instructions
 
-## Architecture
+## Stack
 
-- Preserve the modular monolith architecture and bounded context boundaries.
-- Follow existing DDD and Clean Architecture conventions.
-- Maintain explicit transaction ownership.
-- Keep domain logic independent of infrastructure and framework dependencies.
-- Avoid unnecessary abstractions and architectural complexity.
+- Python 3.12+, FastAPI, Pydantic, uv
+- PostgreSQL, SQLAlchemy 2, Alembic
+- Dishka, Mediator, OPA
+- Redis, Taskiq
+- Docker, Docker Compose v5.8.1, Doppler
+- pytest, Ruff, mypy
+- GitHub Actions, GHCR, Terraform
 
-## Development
+## Architecture Invariants
 
-- Inspect the relevant implementation before making changes.
-- Reuse existing components and established conventions.
-- Keep changes focused on the requested scope.
-- Do not introduce dependencies without justification.
-- Preserve security, type safety, and testability.
+- Enforce modular monolith, DDD, Clean Architecture and CQRS.
+- Preserve Identity and Hub bounded context boundaries.
+- Structure domain packages around aggregates, not object categories.
+- Keep domain logic independent of frameworks and infrastructure.
+- Use `API → Facade → Mediator → Handler → Domain/Repository`.
+- Use Facades as bounded context entry points.
+- Use Modules for Dishka dependency and handler registration.
+- Enforce authorization through OPA at the Facade boundary.
+- Separate command and query handlers.
+- Own transactions at the Facade/UoW boundary using ACTION-scoped sessions.
+- Keep handlers and repositories free of transaction ownership.
+- Enforce business invariants within domain models.
+- Use repositories for persistence and queries, not business logic.
+- Use transactional outbox and Taskiq for durable asynchronous operations.
+- Execute infrastructure provisioning through workers and provider adapters.
+- Prefer existing components over new abstractions.
 
-## Execution
+## Commands
 
-- Prefer direct execution by the primary agent.
-- Use subagents only for independent tasks where delegation provides a meaningful benefit.
-- Avoid duplicated investigation and nested delegation.
-- Activate skills only when relevant to the task.
-- Read only the documentation and source files necessary for the task.
+**Development**
 
-## Verification
+- Dependencies: `uv sync --frozen`
+- Authentication: `doppler login`
+- Configuration: `doppler setup --config dev`
+- Start: `doppler run -- docker compose up -d --wait --build`
+- Stop: `doppler run -- docker compose down`
+- Database shell: `scripts/db.sh psql`
+- Migrations: `scripts/db.sh upgrade --yes`
 
-- Run relevant tests and quality checks.
-- Review affected code for regressions and security issues.
-- Report changes, validation results, and remaining concerns concisely.
+**Quality**
 
-## Docker and Compose policy
+- Lint: `uv run ruff check src migrations tests`
+- Format check: `uv run ruff format --check src migrations tests`
+- Types: `uv run mypy src`
+- Unit tests: `uv run pytest -q tests/unit`
+- Run affected integration and acceptance tests when applicable.
 
-- Keep `compose.yaml` as the single authoritative stack for local and OCI use. Keep source build targets there so developers can use standard `docker compose up --build`; OCI consumers use the published image digests with `--no-build`.
-- Keep required application values explicit in Pydantic settings and read them from system environment. Optional integration settings may default to `None` so missing credentials leave integrations disabled. Doppler or GitHub Actions supplies runtime values; Compose forwards names only and does not define application defaults.
-- Keep the ignored local `.env` complete for Doppler upload and never commit it. The application does not load dotenv files. Do not add custom configuration readers, parsers, environment generators, secret mounts, or mounted secret directories.
-- Keep confidential values out of the committed Compose file and published OCI artifact. Never resolve Doppler values into an artifact during publish.
-- Route developer CLI Compose operations through `doppler run -- docker compose`. Require a Doppler login before interactive Docker or database operations, starting `doppler login` when needed and giving noninteractive users the login command.
-- Keep PostgreSQL initialization settings on the database service and forward `DATABASE_URL` to application services as a runtime value; never serialize a credential-bearing URL into OCI metadata.
-- Test the candidate OCI artifact from an independent directory, then promote that same artifact without re-resolving a separate final Compose configuration.
-- Pin and align the Compose version used in documentation, CI, and release validation.
+## Configuration & Delivery
+
+- Docker for shipping; Docker Compose for local orchestration.
+- Keep `compose.yaml` as the single source for local and OCI stacks.
+- Preserve local build targets; use immutable image digests and `--no-build` for OCI consumers.
+- Route developer Compose and database operations through authenticated Doppler workflows.
+- Use Pydantic settings and runtime environment variables exclusively.
+- Compose forwards application settings without defaults.
+- Optional integrations default to `None` and remain disabled without credentials.
+- Keep `.env` complete for Doppler upload, ignored and never loaded by the application.
+- No custom configuration loaders, environment generators or secret mounts.
+- PostgreSQL owns initialization settings; applications receive `DATABASE_URL` at runtime.
+- Never commit secrets or resolve confidential values into release artifacts.
+- Validate the candidate OCI artifact independently; promote the identical artifact.
+- Keep the Compose version aligned across documentation, CI and release validation.
+
+## Agent Workflow
+
+- Inspect relevant implementation before editing.
+- Reuse existing conventions and components.
+- Keep changes focused, typed, secure and testable.
+- Avoid redundant files, dependencies and abstractions.
+- Execute directly by default; delegate only independent tasks with clear benefits.
+- No nested delegation or duplicated investigation.
+- Activate only necessary skills; read only relevant documentation.
+- Run affected tests and quality checks.
+- Review regressions, security and architectural compliance.
+- Report changes, validation results and unresolved issues concisely.

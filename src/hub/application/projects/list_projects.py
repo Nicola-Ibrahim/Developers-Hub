@@ -13,6 +13,7 @@ class ProjectEnvironment(BaseModel):
 
     id: UUID
     name: str
+    maximum_lifetime_seconds: int
 
 
 class ProjectSummary(BaseModel):

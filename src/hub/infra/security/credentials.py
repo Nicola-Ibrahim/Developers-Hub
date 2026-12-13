@@ -2,11 +2,13 @@
 
 import json
 from dataclasses import asdict
-from uuid import UUID
+from secrets import token_urlsafe
+from uuid import UUID, uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from hub.application.interfaces.provisioning import (
+    DatabaseCredentialGenerator,
     DatabaseCredentials,
     ProviderFailure,
     ResourceCredentialCipher,
@@ -35,3 +37,13 @@ class FernetResourceCredentialCipher(ResourceCredentialCipher):
             return DatabaseCredentials(**data["credentials"])
         except (InvalidToken, ValueError, KeyError, TypeError) as error:
             raise ProviderFailure("credential_invalid", False) from error
+
+
+class SecureDatabaseCredentialGenerator(DatabaseCredentialGenerator):
+    def generate(self) -> DatabaseCredentials:
+        return DatabaseCredentials(
+            user=f"u_{uuid4().hex[:20]}",
+            database=f"db_{uuid4().hex[:20]}",
+            password=token_urlsafe(32),
+            administrator_password=token_urlsafe(32),
+        )

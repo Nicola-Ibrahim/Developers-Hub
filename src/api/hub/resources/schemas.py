@@ -1,14 +1,14 @@
-"""Database resource and lifecycle HTTP models."""
+"""Infrastructure resource and lifecycle HTTP models."""
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
 from api.core.schemas import Contract
 
-Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9._-]{0,63}$")]
 
 
 class DesiredState(StrEnum):
@@ -28,7 +28,7 @@ class ResourceStatus(StrEnum):
 
 class ResourceRequest(Contract):
     environment_id: UUID
-    version: Annotated[str, Field(pattern=r"^[0-9]{1,2}$")]
+    version: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")]
     display_name: Annotated[str, Field(min_length=1, max_length=100)]
     template_id: Identifier
     target_id: Identifier
@@ -41,17 +41,14 @@ class RenewRequest(Contract):
     expires_at: AwareDatetime
 
 
-class AcceptedWork(Contract):
+class AcceptedResourceOperation(Contract):
     work_id: UUID
-    work_type: str
-    status: str
+    work_type: Literal["resource_operation"]
+    status: Literal["pending", "running", "succeeded", "failed", "cancelled"]
     status_url: str
-    events_url: str | None = None
-    resource_id: UUID | None = None
-    operation_id: UUID | None = None
-    application_id: UUID | None = None
-    step_id: UUID | None = None
-    deployment_id: UUID | None = None
+    events_url: str
+    resource_id: UUID
+    operation_id: UUID
     replayed: bool = False
 
 
@@ -83,4 +80,11 @@ class ConnectionView(Contract):
     port: int
     database: str
     user: str
+    instructions: str
+
+
+class VirtualMachineEndpointView(Contract):
+    host: str
+    port: int
+    expires_at: AwareDatetime
     instructions: str

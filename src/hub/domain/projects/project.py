@@ -1,7 +1,7 @@
 """Project identity, ownership, configuration, and environments."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from hub.domain.errors import DomainError
@@ -15,7 +15,7 @@ class ProjectName:
     value: str
 
     def __post_init__(self) -> None:
-        if not _NAME.fullmatch(self.value):
+        if not isinstance(self.value, str) or not _NAME.fullmatch(self.value):
             raise DomainError("Project name is invalid.")
 
 
@@ -24,7 +24,7 @@ class TeamName:
     value: str
 
     def __post_init__(self) -> None:
-        if not _NAME.fullmatch(self.value):
+        if not isinstance(self.value, str) or not _NAME.fullmatch(self.value):
             raise DomainError("Team name is invalid.")
 
 
@@ -38,8 +38,24 @@ class Project:
     configured: bool
 
     def __post_init__(self) -> None:
+        if not isinstance(self.id, UUID) or not isinstance(self.name, ProjectName):
+            raise DomainError("Project identity and name are invalid.")
         if (self.owning_team_id is None) != (self.owning_team_name is None):
             raise DomainError("Project owner identity and name must be set together.")
+        if self.owning_team_id is not None and not isinstance(self.owning_team_id, UUID):
+            raise DomainError("Project owner identity must be a UUID.")
+        if self.owning_team_name is not None and not isinstance(self.owning_team_name, TeamName):
+            raise DomainError("Project owner name is invalid.")
+        if not isinstance(self.configured, bool):
+            raise DomainError("Project configuration state is invalid.")
+        if not isinstance(self.environments, tuple) or any(
+            not isinstance(item, Environment) for item in self.environments
+        ):
+            raise DomainError("Project environments must be an immutable tuple of environments.")
+        if len({item.name for item in self.environments}) != len(self.environments):
+            raise DomainError("Project environments must be unique.")
+        if not self.configured and (self.environments or self.owning_team_id is not None):
+            raise DomainError("An unconfigured project cannot own team or environment settings.")
         if self.configured:
             if self.owning_team_id is None or self.owning_team_name is None:
                 raise DomainError("A configured project must have an owning team.")
@@ -94,11 +110,32 @@ class Project:
             and self.configured == other.configured
         )
 
+    def matches_registration(
+        self,
+        *,
+        name: ProjectName,
+        owning_team_name: TeamName,
+        environment_names: tuple[EnvironmentName, ...],
+    ) -> bool:
+        if not isinstance(name, ProjectName) or not isinstance(owning_team_name, TeamName):
+            raise DomainError("Project registration values are invalid.")
+        names = self.validate_environment_names(environment_names)
+        return (
+            self.configured
+            and self.name == name
+            and self.owning_team_name == owning_team_name
+            and {environment.name for environment in self.environments} == set(names)
+        )
+
     def configure(self, desired: "Project") -> "Project":
+        if not isinstance(desired, Project) or not desired.configured:
+            raise DomainError("Project configuration must be complete.")
         if self.id != desired.id:
             raise DomainError("Project identity cannot be changed during configuration.")
-        if self.configured and not self.has_same_configuration(desired):
-            raise DomainError("Project is already configured with different settings.")
+        if self.configured:
+            if not self.has_same_configuration(desired):
+                raise DomainError("Project is already configured with different settings.")
+            return self
         return desired
 
     def rename(self, name: ProjectName) -> "Project":
@@ -109,4 +146,22 @@ class Project:
             self.owning_team_name,
             self.environments,
             self.configured,
+        )
+
+    def set_environment_maximum_lifetime(
+        self, *, environment_id: UUID, maximum_lifetime_seconds: int
+    ) -> "Project":
+        if not isinstance(environment_id, UUID):
+            raise DomainError("Environment identity is invalid.")
+        environment = next((item for item in self.environments if item.id == environment_id), None)
+        if environment is None:
+            raise DomainError("Environment is not part of this project.")
+        updated = environment.set_maximum_lifetime(maximum_lifetime_seconds)
+        if updated == environment:
+            return self
+        return replace(
+            self,
+            environments=tuple(
+                updated if item.id == environment_id else item for item in self.environments
+            ),
         )

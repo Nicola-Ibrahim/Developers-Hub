@@ -1,0 +1,653 @@
+"""Exercise the complete preview use-case chain with deterministic provider fakes.
+
+This verifies application orchestration and domain transitions. Live GitHub, Docker,
+registry, and cloud behavior is covered separately and requires operator infrastructure.
+"""
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from hub.application.delivery.process_build import BuildWorkerHandler
+from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.environments.delete_instance import (
+    DeleteEnvironmentInstanceCommand,
+    DeleteEnvironmentInstanceHandler,
+)
+from hub.application.environments.process_preview_deployment import (
+    ProcessPreviewDeploymentHandler,
+)
+from hub.application.environments.request_preview import (
+    PreviewDeploymentInput,
+    RequestPreviewEnvironmentCommand,
+    RequestPreviewEnvironmentHandler,
+)
+from hub.application.interfaces.delivery import (
+    BuildCapacity,
+    BuildClaim,
+    BuildClaimCandidate,
+    BuildExecutionOutput,
+    BuildTransitionCandidate,
+    DeploymentCapacity,
+    DeploymentClaim,
+    DeploymentClaimCandidate,
+    DeploymentRuntimeEnvironment,
+    DeploymentTransitionCandidate,
+    GitHubPullRequest,
+    GitHubSourceArchive,
+    PublishedImage,
+)
+from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.resources.catalog import ApprovedResourceCatalog, PostgresOption
+from hub.application.resources.request_resource import AcceptedResourceRequest
+from hub.domain.delivery.build import Build, BuildRetryPolicy
+from hub.domain.delivery.deployment import (
+    ApplicationEndpoint,
+    DeploymentRetryPolicy,
+    DeploymentStatus,
+)
+from hub.domain.environments.instance import EnvironmentInstance, EnvironmentInstanceStatus
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.projects.environment import EnvironmentName
+from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.resources.capacity import Capacity
+from hub.domain.resources.resource import Resource, ResourceEndpoint, ResourceName, ResourceStatus
+from hub.domain.resources.specification import DatabaseSpecification
+from hub.domain.resources.target import (
+    InfrastructureProvider,
+    InfrastructureTarget,
+    TargetCapability,
+)
+from identity.contracts import AuthenticatedPrincipal
+
+NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
+COMMIT = "a" * 40
+IMAGE_DIGEST = "sha256:" + "b" * 64
+
+
+class PreviewScenario:
+    """Stateful persistence fakes shared by the real application handlers."""
+
+    def __init__(self) -> None:
+        self.project_id, self.repository_id, self.user_id = uuid4(), uuid4(), uuid4()
+        self.session_id = uuid4()
+        self.definition_id = uuid4()
+        self.resource_id = uuid4()
+        self.installation_id = uuid4()
+        self.build_target = InfrastructureTarget(
+            "builder",
+            "Isolated builder",
+            InfrastructureProvider.DOCKER,
+            frozenset({TargetCapability.IMAGE_BUILD}),
+            True,
+            "BACKEND_BUILD_DOCKER_URL",
+            Capacity(5, 8000, 8_000_000_000, 20_000_000_000),
+        )
+        self.runtime_target = InfrastructureTarget(
+            "shared",
+            "Database and workload target",
+            InfrastructureProvider.DOCKER,
+            frozenset({TargetCapability.CONTAINER_DEPLOYMENT, TargetCapability.POSTGRES_DATABASE}),
+            True,
+            "BACKEND_DEPLOYMENT_DOCKER_URL",
+            Capacity(10, 16000, 16_000_000_000, 20_000_000_000),
+        )
+        self.database_target = self.runtime_target
+        self.catalog = ApprovedResourceCatalog(
+            options=(
+                PostgresOption(
+                    version="16",
+                    target_id=self.database_target.id,
+                    requestable=True,
+                    unavailable_reason=None,
+                ),
+            ),
+            targets=(self.build_target, self.runtime_target),
+        )
+        self.project = Project.register(
+            project_id=self.project_id,
+            name=ProjectName("preview-project"),
+            owning_team_id=uuid4(),
+            owning_team_name=TeamName("developers"),
+            environment_names=(EnvironmentName("preview"),),
+            environment_ids=(self.definition_id,),
+        )
+        self.now = NOW
+        self.clock_ticks = 0
+        self.environment: EnvironmentInstance | None = None
+        self.build = None
+        self.deployment = None
+        self.resource: Resource | None = None
+        self.resource_operation = None
+        self.build_scheduled: list[tuple] = []
+        self.deployment_scheduled: list[tuple] = []
+        self.preview_request_locks: list[tuple] = []
+
+    def observed_at(self) -> datetime:
+        self.clock_ticks += 1
+        return self.now + timedelta(seconds=self.clock_ticks)
+
+    async def get(self, project_id, **identifiers):
+        if not identifiers:
+            return self.project if project_id == self.project_id else None
+        if "instance_id" in identifiers:
+            environment = self.environment
+            if environment is None or (project_id, identifiers["instance_id"]) != (
+                environment.project_id,
+                environment.id,
+            ):
+                return None
+            return environment
+        if "repository_id" in identifiers:
+            build = self.build
+            requested_build = (
+                project_id,
+                identifiers["repository_id"],
+                identifiers["build_id"],
+            )
+            if build is None or requested_build != (
+                build.project_id,
+                build.repository_id,
+                build.id,
+            ):
+                return None
+            return build
+        deployment = self.deployment
+        if deployment is None or (project_id, identifiers["deployment_id"]) != (
+            deployment.project_id,
+            deployment.id,
+        ):
+            return None
+        return deployment
+
+    async def get_repository_state(self, *, project_id, repository_id):
+        assert (project_id, repository_id) == (self.project_id, self.repository_id)
+        return Repository(
+            id=repository_id,
+            project_id=project_id,
+            integration_id=self.installation_id,
+            provider=Provider.GITHUB,
+            provider_repository_id="123",
+            slug=RepositorySlug("developers/preview-project"),
+            web_url="https://github.com/developers/preview-project",
+            default_branch="main",
+        )
+
+    async def get_provider_integration(self, *, project_id, connector_id):
+        return ProviderIntegration(
+            connector_id, project_id, Provider.GITHUB, "developers", self.user_id
+        )
+
+    async def get_provider_credential(self, *, project_id, connector_id):
+        return ProviderCredential(access_token="fixture-provider-token")
+
+    async def get_pull_request(self, _credential, _slug, number):
+        assert number == 12
+        return GitHubPullRequest(
+            number=12,
+            title="Add preview",
+            state="open",
+            head_branch="feature/preview",
+            head_commit_sha=COMMIT,
+            web_url="https://github.example.test/developers/preview-project/pull/12",
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+    async def current_time(self):
+        return self.observed_at()
+
+    async def lock_request(self, *, project_id, instance_id):
+        self.preview_request_locks.append((project_id, instance_id))
+
+    async def lock_build_capacity(self, *, target_id, capacity):
+        assert target_id == self.build_target.id
+        return BuildCapacity(active_builds=0, maximum_builds=capacity.resources)
+
+    async def add(self, aggregate):
+        if isinstance(aggregate, Build):
+            self.build = aggregate
+        elif isinstance(aggregate, EnvironmentInstance):
+            self.environment = aggregate
+        else:
+            self.deployment = aggregate
+
+    async def save(self, aggregate):
+        if isinstance(aggregate, Build):
+            if self.build is None or aggregate.id != self.build.id:
+                return False
+            self.build = aggregate
+        elif isinstance(aggregate, EnvironmentInstance):
+            return await self.save_environment(aggregate)
+        else:
+            return await self.save_deployment(aggregate)
+        return True
+
+    async def schedule_build(self, build_id, generation, *, available_at):
+        self.build_scheduled.append((build_id, generation, available_at))
+
+    async def schedule(self, object_id, generation, *, available_at):
+        if self.build is not None and object_id == self.build.id:
+            return await self.schedule_build(object_id, generation, available_at=available_at)
+        return await self.schedule_deployment(object_id, generation, available_at=available_at)
+
+    async def save_environment(self, environment):
+        if self.environment is None or environment.id != self.environment.id:
+            return False
+        self.environment = environment
+        return True
+
+    async def request_database(self, command):
+        request = command.request
+        option = self.catalog.require_option(
+            template_id=request.template_id,
+            version=request.version,
+            target_id=request.target_id,
+            size_id=request.size_id,
+        )
+        self.resource = Resource.request(
+            resource_id=self.resource_id,
+            project_id=command.project_id,
+            environment_id=request.environment_id,
+            owner_id=self.user_id,
+            installation_id=self.installation_id,
+            name=ResourceName(request.display_name),
+            specification=DatabaseSpecification(
+                template_id=option.template_id,
+                version=option.version,
+                target_id=option.target_id,
+                size_id=option.size.id,
+                cpu_millis=option.size.cpu_millis,
+                memory_bytes=option.size.memory_bytes,
+                storage_bytes=option.size.storage_bytes,
+            ),
+            now=self.now,
+            ttl_seconds=request.ttl_seconds,
+            max_lifetime_seconds=option.max_lifetime_seconds,
+        )
+        # Model a successful provider operation using the real Resource lifecycle.
+        self.resource = self.resource.start_provisioning().confirm_provisioning(
+            ResourceEndpoint("db.internal.example.test", 5432)
+        )
+        return AcceptedResourceRequest(
+            resource_id=self.resource_id,
+            operation_id=uuid4(),
+            status="succeeded",
+        )
+
+    async def execute(self, command):
+        return await self.request_database(command)
+
+    async def claim_candidate(self, *, build_id, generation):
+        if self.build is None or self.build.id != build_id or self.build.generation != generation:
+            return None
+        return BuildClaimCandidate(self.build, self.observed_at(), self.environment)
+
+    async def persist_claim(self, *, expected, build, environment):
+        self.build = build
+        if environment is not None:
+            self.environment = environment
+        return BuildClaim(build, build.claim_token)
+
+    async def transition_candidate(self, claim):
+        if self.build is None or self.build.claim_token != claim.claim_token:
+            return None
+        return BuildTransitionCandidate(self.build, self.observed_at(), self.environment)
+
+    async def persist_transition(self, *, build, environment=None, **_kwargs):
+        self.build = build
+        if environment is not None:
+            self.environment = environment
+        return True
+
+    async def lock_capacity(self, *, target_id, capacity):
+        assert target_id == self.runtime_target.id
+        return DeploymentCapacity(0, 0, 0, capacity)
+
+    async def schedule_deployment(self, deployment_id, generation, *, available_at):
+        self.deployment_scheduled.append((deployment_id, generation, available_at))
+
+    async def save_deployment(self, deployment):
+        if self.deployment is None or deployment.id != self.deployment.id:
+            return False
+        self.deployment = deployment
+        return True
+
+    async def claim_deployment_candidate(self, *, deployment_id, generation):
+        deployment = self.deployment
+        if deployment is None or (deployment.id, deployment.generation) != (
+            deployment_id,
+            generation,
+        ):
+            return None
+        return DeploymentClaimCandidate(deployment, self.observed_at())
+
+    async def persist_deployment_claim(self, *, deployment, **_kwargs):
+        self.deployment = deployment
+        return DeploymentClaim(deployment, deployment.claim_token)
+
+    async def deployment_transition_candidate(self, claim):
+        deployment = self.deployment
+        if deployment is None or deployment.claim_token != claim.claim_token:
+            return None
+        return DeploymentTransitionCandidate(deployment, self.observed_at(), self.environment)
+
+    async def persist_deployment_transition(self, *, deployment, environment=None, **_kwargs):
+        self.deployment = deployment
+        if environment is not None:
+            self.environment = environment
+        return True
+
+    async def recoverable_deployments(self, limit=100):
+        return ()
+
+    async def get_resource_for_update(self, *, resource_id):
+        assert self.resource is not None and resource_id == self.resource.id
+        return self.resource
+
+    async def load_deletion_operation(self, *, resource_id, resource_generation):
+        if self.resource_operation is None:
+            return None
+        assert (resource_id, resource_generation) == (
+            self.resource_operation.resource_id,
+            self.resource_operation.resource_generation,
+        )
+        return self.resource_operation
+
+    async def save_deletion(self, resource, operation):
+        self.resource, self.resource_operation = resource, operation
+
+
+class SourceProviderFake:
+    async def source_archive(self, build):
+        return GitHubSourceArchive(build.source_revision, b"verified source archive")
+
+
+class ImageBuilderFake:
+    async def build_and_publish(self, build, _archive, _cancellation):
+        return BuildExecutionOutput(
+            PublishedImage(
+                "registry.example.test",
+                f"projects/{build.project_id.hex}/repositories/{build.repository_id.hex}",
+                IMAGE_DIGEST,
+            ),
+            "build completed",
+        )
+
+
+class DeploymentProviderFake:
+    def __init__(self) -> None:
+        self.deleted = False
+
+    async def deploy(self, _deployment, runtime_environment):
+        assert dict(runtime_environment.variables)["DATABASE_URL"].startswith("postgresql://")
+        return ApplicationEndpoint("https://preview.example.test", "opaque-route")
+
+    async def healthy(self, _deployment):
+        return True
+
+    async def retire_superseded(self, _deployment):
+        return True
+
+    async def delete(self, _deployment):
+        self.deleted = True
+        return True
+
+    async def logs(self, _deployment):
+        return "application healthy"
+
+
+class RuntimeEnvironmentFake:
+    async def resolve(self, *, deployment, environment):
+        assert environment is not None
+        assert environment.ready_resource_ids == frozenset(environment.resource_ids)
+        return DeploymentRuntimeEnvironment(
+            (("LOG_LEVEL", "info"), ("DATABASE_URL", "postgresql://user:secret@db.internal/app"))
+        )
+
+
+class ResourceDeletionRepositoryFake:
+    def __init__(self, scenario):
+        self.scenario = scenario
+
+    async def get_for_update(self, *, resource_id):
+        return await self.scenario.get_resource_for_update(resource_id=resource_id)
+
+    async def load_deletion_operation(self, **kwargs):
+        return await self.scenario.load_deletion_operation(**kwargs)
+
+    async def save_deletion(self, resource, operation):
+        await self.scenario.save_deletion(resource, operation)
+
+
+class ResourceOperationSchedulerFake:
+    def __init__(self) -> None:
+        self.scheduled = []
+
+    async def schedule(self, operation_id, *, available_at):
+        self.scheduled.append((operation_id, available_at))
+
+
+class DeploymentQueueFake:
+    def __init__(self, scenario):
+        self.scenario = scenario
+
+    async def claim_candidate(self, **kwargs):
+        return await self.scenario.claim_deployment_candidate(**kwargs)
+
+    async def persist_claim(self, **kwargs):
+        return await self.scenario.persist_deployment_claim(**kwargs)
+
+    async def transition_candidate(self, claim):
+        return await self.scenario.deployment_transition_candidate(claim)
+
+    async def persist_transition(self, **kwargs):
+        return await self.scenario.persist_deployment_transition(**kwargs)
+
+    async def recoverable_deployments(self, limit=100):
+        return await self.scenario.recoverable_deployments(limit)
+
+
+class AllowDeploymentEffectFake:
+    @asynccontextmanager
+    async def __call__(self, _deployment_id):
+        yield True
+
+
+def test_pull_request_preview_build_database_deploy_health_and_cleanup():
+    scenario = PreviewScenario()
+    principal = AuthenticatedPrincipal(scenario.user_id, scenario.session_id)
+    request_preview = RequestPreviewEnvironmentHandler(
+        integrations=scenario,
+        github=scenario,
+        projects=scenario,
+        environments=scenario,
+        builds=scenario,
+        build_scheduler=scenario,
+        database_requests=scenario,
+        catalog=scenario.catalog,
+        principal=principal,
+    )
+    command = RequestPreviewEnvironmentCommand(
+        project_id=scenario.project_id,
+        repository_id=scenario.repository_id,
+        environment_definition_id=scenario.definition_id,
+        pull_request_number=12,
+        request_id=uuid4(),
+        build_target_id=scenario.build_target.id,
+        database_version="16",
+        deployment=PreviewDeploymentInput(
+            target_id=scenario.runtime_target.id,
+            service_name="preview-app",
+            port=8000,
+            health_check_path="/health",
+            cpu_millis=500,
+            memory_bytes=536870912,
+            environment=(),
+        ),
+    )
+
+    external_call = asyncio.run(request_preview.prepare_external(command))
+    source = asyncio.run(external_call.invoke())
+    accepted = asyncio.run(request_preview.persist_external(command, source))
+    assert accepted.source_commit_sha == COMMIT
+    assert scenario.build_scheduled
+    assert scenario.environment is not None
+    assert scenario.resource is not None
+    assert scenario.resource.project_id == scenario.environment.project_id
+    assert scenario.resource.environment_id == scenario.environment.definition_id
+    assert scenario.resource.status is ResourceStatus.READY
+
+    environment = scenario.environment.confirm_resource_ready(
+        generation=scenario.environment.generation,
+        resource_id=scenario.resource_id,
+        project_id=scenario.project_id,
+        environment_id=scenario.environment.id,
+        now=scenario.observed_at(),
+    )
+    assert environment.ready_resource_ids == frozenset({scenario.resource_id})
+    scenario.environment = environment
+
+    build_worker = BuildWorkerHandler(
+        scenario,
+        SourceProviderFake(),
+        ImageBuilderFake(),
+        BuildRetryPolicy(),
+    )
+    assert asyncio.run(
+        build_worker.process(build_id=accepted.build_id, generation=accepted.build_generation)
+    )
+    assert scenario.build.artifact.digest == IMAGE_DIGEST
+    assert scenario.environment.build_ready
+    assert scenario.environment.preview_deployment_is_ready
+
+    process_preview = ProcessPreviewDeploymentHandler(
+        builds=scenario,
+        deployments=scenario,
+        environments=scenario,
+        scheduler=scenario,
+        target=scenario.runtime_target,
+    )
+    scheduled = asyncio.run(
+        process_preview.process(
+            project_id=scenario.project_id,
+            environment_id=accepted.environment_id,
+            build_id=accepted.build_id,
+        )
+    )
+    assert scheduled is not None
+    assert len(scenario.deployment_scheduled) == 1
+    scheduled_id, scheduled_generation, _available_at = scenario.deployment_scheduled[0]
+    assert (scheduled_id, scheduled_generation) == (scheduled.deployment_id, 1)
+
+    provider = DeploymentProviderFake()
+    deployment_worker = DeploymentWorkerHandler(
+        DeploymentQueueFake(scenario),
+        provider,
+        DeploymentRetryPolicy(),
+        AllowDeploymentEffectFake(),
+        RuntimeEnvironmentFake(),
+    )
+    assert asyncio.run(
+        deployment_worker.process(
+            deployment_id=scheduled.deployment_id,
+            generation=scheduled.generation,
+        )
+    )
+    assert scenario.deployment.status is DeploymentStatus.READY
+    assert scenario.environment.status is EnvironmentInstanceStatus.READY
+    assert scenario.deployment.public_endpoint.url == "https://preview.example.test"
+
+    resource_operation_scheduler = ResourceOperationSchedulerFake()
+    cleanup = DeleteEnvironmentInstanceHandler(
+        environments=scenario,
+        builds=scenario,
+        resources=ResourceDeletionRepositoryFake(scenario),
+        deployments=scenario,
+        resource_scheduler=resource_operation_scheduler,
+        deployment_scheduler=scenario,
+    )
+    cleanup_result = asyncio.run(
+        cleanup.execute(
+            DeleteEnvironmentInstanceCommand(
+                project_id=scenario.project_id,
+                instance_id=accepted.environment_id,
+            )
+        )
+    )
+    assert cleanup_result.status is EnvironmentInstanceStatus.DELETING
+    assert scenario.resource.status is ResourceStatus.DELETING
+    assert scenario.deployment.status is DeploymentStatus.DELETING
+    assert len(resource_operation_scheduler.scheduled) == 1
+    assert resource_operation_scheduler.scheduled[0][0] == scenario.resource_operation.id
+
+    scenario.resource = scenario.resource.confirm_deletion(
+        now=scenario.observed_at(),
+        provider_absent=True,
+        outstanding_provider_operations=False,
+    )
+    scenario.environment = scenario.environment.confirm_resource_cleanup(
+        generation=scenario.environment.generation,
+        resource_id=scenario.resource.id,
+        project_id=scenario.project_id,
+        environment_id=scenario.environment.id,
+        absent=True,
+        now=scenario.observed_at(),
+    )
+    assert scenario.environment.status is EnvironmentInstanceStatus.DELETING
+
+    assert asyncio.run(
+        deployment_worker.process(
+            deployment_id=scheduled.deployment_id,
+            generation=scenario.deployment.generation,
+        )
+    )
+    assert provider.deleted
+    assert scenario.deployment.status is DeploymentStatus.DELETED
+    assert scenario.environment.status is EnvironmentInstanceStatus.DELETED
+
+
+def test_build_only_preview_reaches_ready_after_immutable_source_build():
+    scenario = PreviewScenario()
+    request_preview = RequestPreviewEnvironmentHandler(
+        integrations=scenario,
+        github=scenario,
+        projects=scenario,
+        environments=scenario,
+        builds=scenario,
+        build_scheduler=scenario,
+        database_requests=scenario,
+        catalog=scenario.catalog,
+        principal=AuthenticatedPrincipal(scenario.user_id, scenario.session_id),
+    )
+    command = RequestPreviewEnvironmentCommand(
+        project_id=scenario.project_id,
+        repository_id=scenario.repository_id,
+        environment_definition_id=scenario.definition_id,
+        pull_request_number=12,
+        request_id=uuid4(),
+        build_target_id=scenario.build_target.id,
+    )
+    external_call = asyncio.run(request_preview.prepare_external(command))
+    source = asyncio.run(external_call.invoke())
+    accepted = asyncio.run(request_preview.persist_external(command, source))
+
+    assert scenario.environment is not None
+    assert scenario.environment.deployment_specification is None
+    worker = BuildWorkerHandler(
+        scenario,
+        SourceProviderFake(),
+        ImageBuilderFake(),
+        BuildRetryPolicy(),
+    )
+    assert asyncio.run(
+        worker.process(build_id=accepted.build_id, generation=accepted.build_generation)
+    )
+
+    assert scenario.build.status.value == "succeeded"
+    assert scenario.build.artifact.digest == IMAGE_DIGEST
+    assert scenario.environment.status is EnvironmentInstanceStatus.READY
+    assert not scenario.environment.preview_deployment_is_ready
+    assert scenario.deployment_scheduled == []

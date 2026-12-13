@@ -31,6 +31,8 @@ flowchart TD
 
 Resource persistence writes resource state, reservations, operations, idempotency records, and required outbox messages through the same session and transaction.
 
+Account deactivation uses the same ACTION session across Identity and Hub. Identity first locks the user row. Hub then locks the user's project scope in stable project-ID order and returns active-administrator facts. Membership mutations use the same account-then-project lock order, so a concurrent membership grant either commits before deactivation validates the project scope or observes the account as inactive. Hub loads that user's administrator memberships, changes each `ProjectMembership` to the developer role, and persists the domain values. Session revocation and password-setup invalidation share this transaction. If any project would lose its last active administrator, the action is rejected before identity state changes.
+
 ## Transaction completion
 
 ```mermaid

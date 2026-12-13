@@ -12,6 +12,7 @@ from hub.application.interfaces.resources import (
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import ResourceNotReady
+from hub.domain.resources.specification import DatabaseSpecification
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -51,6 +52,12 @@ class GetDatabaseConnectionHandler:
         resource = await self.repository.get_for_update(
             resource_id=query.resource_id, shared_lock=True
         )
+        if not isinstance(resource.specification, DatabaseSpecification):
+            raise HubApplicationError(
+                "resource_type_unsupported",
+                "Database connection details are available only for database resources",
+                kind="conflict",
+            )
         now = await self.repository.current_time()
         try:
             resource.require_connection(now)
@@ -59,16 +66,22 @@ class GetDatabaseConnectionHandler:
                 "resource_not_ready", "Resource access is not available", kind="conflict"
             ) from error
         secret = await self.repository.connection(resource_id=query.resource_id)
+        if secret is None:
+            raise HubApplicationError(
+                "resource_not_ready", "Resource access is not available", kind="conflict"
+            )
         credentials = self.cipher.decrypt(secret.resource_id, secret.ciphertext, secret.key_id)
-        hostpart = f"[{secret.host}]" if ":" in secret.host else secret.host
+        endpoint = resource.endpoint
+        assert endpoint is not None
+        hostpart = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
         return DatabaseConnection(
             connection_string=(
                 f"postgresql://{quote(credentials.user, safe='')}:"
-                f"{quote(credentials.password, safe='')}@{hostpart}:{secret.port}/"
+                f"{quote(credentials.password, safe='')}@{hostpart}:{endpoint.port}/"
                 f"{quote(credentials.database, safe='')}"
             ),
-            host=secret.host,
-            port=secret.port,
+            host=endpoint.host,
+            port=endpoint.port,
             database=credentials.database,
             user=credentials.user,
             instructions=(

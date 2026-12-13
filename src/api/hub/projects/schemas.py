@@ -11,6 +11,7 @@ from api.core.schemas import Contract
 class EnvironmentView(Contract):
     id: UUID
     name: str
+    maximum_lifetime_seconds: int
 
 
 class ProjectView(Contract):
@@ -24,6 +25,16 @@ class ProjectView(Contract):
 
 class ProjectUpdateBody(Contract):
     name: str = Field(min_length=1, max_length=100)
+
+
+class EnvironmentPolicyBody(Contract):
+    maximum_lifetime_seconds: int = Field(strict=True, ge=1, le=2_592_000)
+
+
+class EnvironmentPolicyView(Contract):
+    project_id: UUID
+    environment_id: UUID
+    maximum_lifetime_seconds: int
 
 
 class MembershipBody(BaseModel):
