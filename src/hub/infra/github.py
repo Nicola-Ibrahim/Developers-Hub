@@ -11,32 +11,46 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Literal, cast
 from urllib.parse import quote, urljoin, urlsplit
+from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from nacl.public import PublicKey, SealedBox
 
 from hub.application.interfaces.delivery import (
     GitHubBranch,
     GitHubCommit,
     GitHubDeployment,
+    GitHubDeploymentReference,
+    GitHubExternalDeploymentReference,
     GitHubPullRequest,
+    GitHubPullRequestReviewStatus,
     GitHubSourceArchive,
     GitHubWorkflow,
     GitHubWorkflowRun,
 )
 from hub.application.interfaces.integrations import (
+    MAX_SOURCE_ARCHIVE_BYTES,
+    MAX_SOURCE_IMPORT_CONTENT_BYTES,
+    GitHubDeploymentEnvironment,
     GitHubProvider,
     GitHubRepository,
     ProviderCredential,
+    SourceArchiveContent,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.source_revision import SourceRevision
 
 _REPOSITORY_PATH = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
-_MAX_ARCHIVE_BYTES = 50_000_000
+_DEVELOPERS_HUB_BUILD_TITLE = re.compile(
+    r"Developers-Hub build ([0-9a-fA-F-]{36}) ([0-9a-fA-F-]{36})\Z"
+)
 _MAX_ARCHIVE_FILES = 20_000
+_DEVELOPERS_HUB_DEPLOYMENT_TITLE = re.compile(
+    r"Developers-Hub deploy ([0-9a-fA-F-]{36}) ([0-9a-fA-F-]{36})\Z"
+)
 _MAX_ARCHIVE_FILE_BYTES = 100_000_000
 _MAX_ARCHIVE_EXPANDED_BYTES = 500_000_000
 _MAX_GITHUB_LIST_PAGES = 100
@@ -84,6 +98,10 @@ class GitHubProviderAdapter(GitHubProvider):
         return login
 
     async def installation_account(self, installation_id: int) -> str:
+        login, _ = await self._installation_account_details(installation_id)
+        return login
+
+    async def _installation_account_details(self, installation_id: int) -> tuple[str, str]:
         if (
             isinstance(installation_id, bool)
             or not isinstance(installation_id, int)
@@ -113,9 +131,30 @@ class GitHubProviderAdapter(GitHubProvider):
         if not isinstance(account, dict):
             raise self._invalid_response()
         login = account.get("login")
-        if not isinstance(login, str) or not login:
+        account_type = account.get("type")
+        if not isinstance(login, str) or not login or account_type not in {"User", "Organization"}:
             raise self._invalid_response()
-        return login
+        return login, account_type
+
+    async def _repository_creation_path(self, credential: ProviderCredential, account: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", account):
+            raise HubApplicationError(
+                "connector_account_invalid", "GitHub account is invalid", kind="invalid"
+            )
+        if credential.installation_id is None:
+            return "/user/repos"
+        installation_account, account_type = await self._installation_account_details(
+            credential.installation_id
+        )
+        if installation_account.casefold() != account.casefold():
+            raise HubApplicationError(
+                "connector_account_mismatch",
+                "GitHub installation does not match the connected account",
+                kind="conflict",
+            )
+        if account_type == "Organization":
+            return f"/orgs/{quote(installation_account, safe='')}/repos"
+        return "/user/repos"
 
     async def list_repositories(
         self, credential: ProviderCredential
@@ -158,6 +197,7 @@ class GitHubProviderAdapter(GitHubProvider):
                     url = item.get("html_url")
                     branch = item.get("default_branch")
                     private = item.get("private")
+                    description = item.get("description")
                     if (
                         isinstance(owner, str)
                         and isinstance(repo_id, int)
@@ -166,14 +206,16 @@ class GitHubProviderAdapter(GitHubProvider):
                         and isinstance(url, str)
                         and isinstance(branch, str)
                         and isinstance(private, bool)
+                        and (description is None or isinstance(description, str))
                     ):
                         found.append(
                             GitHubRepository(
                                 provider_repository_id=str(repo_id),
                                 slug=owner.casefold(),
                                 web_url=url,
-                                default_branch=branch,
+                                default_branch=branch or "main",
                                 private=private,
+                                description=description,
                             )
                         )
                     else:
@@ -183,6 +225,636 @@ class GitHubProviderAdapter(GitHubProvider):
             else:
                 raise self._list_too_large()
         return tuple(found)
+
+    async def create_private_repository(
+        self,
+        credential: ProviderCredential,
+        account: str,
+        name: str,
+        description: str | None,
+    ) -> GitHubRepository:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name):
+            raise HubApplicationError(
+                "repository_name_invalid", "Repository name is invalid", kind="invalid"
+            )
+        data = await self._request(
+            credential,
+            "POST",
+            await self._repository_creation_path(credential, account),
+            json={"name": name, "private": True, "description": description or ""},
+            expected={201},
+        )
+        if not isinstance(data, dict):
+            raise self._invalid_response()
+        repository_id = data.get("id")
+        slug = data.get("full_name")
+        web_url = data.get("html_url")
+        default_branch = data.get("default_branch")
+        private = data.get("private")
+        if (
+            isinstance(repository_id, bool)
+            or not isinstance(repository_id, int)
+            or repository_id < 1
+            or not isinstance(slug, str)
+            or not _REPOSITORY_PATH.fullmatch(slug)
+            or not isinstance(web_url, str)
+            or not isinstance(default_branch, str)
+            or not default_branch
+            or private is not True
+        ):
+            raise self._invalid_response()
+        return GitHubRepository(
+            provider_repository_id=str(repository_id),
+            slug=slug.casefold(),
+            web_url=web_url,
+            default_branch=default_branch,
+            private=True,
+            description=description,
+        )
+
+    async def import_private_repository(
+        self,
+        credential: ProviderCredential,
+        *,
+        account: str,
+        name: str,
+        description: str | None,
+        import_id: UUID,
+        archive_sha256: str,
+        files: tuple[SourceArchiveContent, ...],
+    ) -> GitHubRepository:
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", account)
+            or not re.fullmatch(r"[0-9a-f]{64}", archive_sha256)
+            or not isinstance(import_id, UUID)
+            or not files
+            or len(files) > 2_000
+        ):
+            raise HubApplicationError(
+                "source_import_invalid", "Source import request is invalid", kind="invalid"
+            )
+        expected_slug = f"{account}/{name}".casefold()
+        marker = f"[developers-hub-import:{import_id}:{archive_sha256}]"
+        marker_path = ".developers-hub/source-import.json"
+        if any(file.path == marker_path for file in files):
+            raise HubApplicationError(
+                "source_import_path_reserved",
+                "The source archive contains a reserved import metadata path",
+                kind="invalid",
+            )
+        content_bytes = sum(len(file.content) for file in files)
+        if content_bytes > MAX_SOURCE_IMPORT_CONTENT_BYTES:
+            raise self._archive_too_large()
+        if len({file.path for file in files}) != len(files):
+            raise HubApplicationError(
+                "source_import_invalid", "Source import file paths are duplicated", kind="invalid"
+            )
+
+        existing = next(
+            (
+                repository
+                for repository in await self.list_repositories(credential)
+                if repository.slug.casefold() == expected_slug
+            ),
+            None,
+        )
+        if existing is None:
+            repository_description = "\n\n".join(
+                value for value in (description or "", marker) if value
+            )
+            try:
+                created = await self._request(
+                    credential,
+                    "POST",
+                    await self._repository_creation_path(credential, account),
+                    json={
+                        "name": name,
+                        "private": True,
+                        "description": repository_description,
+                        "auto_init": False,
+                    },
+                    expected={201},
+                )
+            except HubApplicationError as error:
+                if error.code not in {"provider_unavailable", "provider_request_invalid"}:
+                    raise
+                existing = next(
+                    (
+                        repository
+                        for repository in await self.list_repositories(credential)
+                        if repository.slug.casefold() == expected_slug
+                    ),
+                    None,
+                )
+                if (
+                    existing is None
+                    or not existing.private
+                    or marker not in (existing.description or "")
+                ):
+                    raise
+            else:
+                created_repository = self._created_repository(created)
+                if created_repository.slug.casefold() != expected_slug:
+                    raise HubApplicationError(
+                        "provider_repository_mismatch",
+                        "GitHub created a repository outside the connected account",
+                        kind="conflict",
+                    )
+                existing = created_repository
+        if existing is None or not existing.private:
+            raise HubApplicationError(
+                "repository_name_conflict",
+                "A private repository with this name is unavailable for source import",
+                kind="conflict",
+            )
+        if existing.slug.casefold() != expected_slug:
+            raise HubApplicationError(
+                "provider_repository_mismatch",
+                "GitHub repository does not match the connected account",
+                kind="conflict",
+            )
+
+        if await self._import_marker_matches(
+            credential, expected_slug, existing, marker_path, import_id, archive_sha256
+        ):
+            return existing
+        if marker not in (existing.description or ""):
+            raise HubApplicationError(
+                "repository_name_conflict",
+                "A repository with this name already exists and is not this import",
+                kind="conflict",
+            )
+        if await self._branch_exists(credential, expected_slug, existing.default_branch):
+            raise HubApplicationError(
+                "repository_name_conflict",
+                "The target repository has commits unrelated to this source import",
+                kind="conflict",
+            )
+
+        tree_entries: list[dict[str, object]] = []
+        for source_file in files:
+            blob = await self._request(
+                credential,
+                "POST",
+                f"/repos/{expected_slug}/git/blobs",
+                json={
+                    "content": base64.b64encode(source_file.content).decode("ascii"),
+                    "encoding": "base64",
+                },
+                expected={201},
+            )
+            blob_sha = self._required_string(self._object(blob).get("sha"))
+            if not re.fullmatch(r"[0-9a-f]{40,64}", blob_sha):
+                raise self._invalid_response()
+            tree_entries.append(
+                {
+                    "path": source_file.path,
+                    "mode": "100755" if source_file.executable else "100644",
+                    "type": "blob",
+                    "sha": blob_sha,
+                }
+            )
+        marker_content = json.dumps(
+            {"import_id": str(import_id), "archive_sha256": archive_sha256},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        marker_blob = await self._request(
+            credential,
+            "POST",
+            f"/repos/{expected_slug}/git/blobs",
+            json={"content": marker_content, "encoding": "utf-8"},
+            expected={201},
+        )
+        marker_sha = self._required_string(self._object(marker_blob).get("sha"))
+        if not re.fullmatch(r"[0-9a-f]{40,64}", marker_sha):
+            raise self._invalid_response()
+        tree_entries.append(
+            {"path": marker_path, "mode": "100644", "type": "blob", "sha": marker_sha}
+        )
+        tree = await self._request(
+            credential,
+            "POST",
+            f"/repos/{expected_slug}/git/trees",
+            json={"tree": tree_entries},
+            expected={201},
+        )
+        tree_sha = self._required_string(self._object(tree).get("sha"))
+        commit = await self._request(
+            credential,
+            "POST",
+            f"/repos/{expected_slug}/git/commits",
+            json={
+                "message": f"Import source archive {archive_sha256[:12]}",
+                "tree": tree_sha,
+                "parents": [],
+            },
+            expected={201},
+        )
+        commit_sha = self._required_string(self._object(commit).get("sha"))
+        try:
+            await self._request(
+                credential,
+                "POST",
+                f"/repos/{expected_slug}/git/refs",
+                json={"ref": f"refs/heads/{existing.default_branch}", "sha": commit_sha},
+                expected={201},
+            )
+        except HubApplicationError as error:
+            if error.code not in {"provider_unavailable", "provider_request_invalid"}:
+                raise
+            if not await self._import_marker_matches(
+                credential, expected_slug, existing, marker_path, import_id, archive_sha256
+            ):
+                raise
+        try:
+            await self._request(
+                credential,
+                "PATCH",
+                f"/repos/{expected_slug}",
+                json={"description": description or ""},
+            )
+        except HubApplicationError:
+            # The imported commit is complete and recoverable through its marker file.
+            # A restricted token may not be allowed to clean up repository metadata.
+            pass
+        return existing
+
+    async def create_configuration_pull_request(
+        self,
+        credential: ProviderCredential,
+        *,
+        repository: str,
+        default_branch: str,
+        branch: str,
+        title: str,
+        body: str,
+        files: tuple[SourceArchiveContent, ...],
+    ) -> GitHubPullRequest:
+        """Publish generated files on a new branch without replacing customer files."""
+        if (
+            not _REPOSITORY_PATH.fullmatch(repository)
+            or ".." in repository
+            or not default_branch
+            or len(default_branch) > 255
+            or not re.fullmatch(r"developers-hub/config-[0-9a-f]{16,64}", branch)
+            or not title.strip()
+            or len(title) > 256
+            or len(body) > 5_000
+            or not files
+            or len({item.path for item in files}) != len(files)
+        ):
+            raise HubApplicationError(
+                "configuration_pull_request_invalid",
+                "Generated repository configuration is invalid",
+                kind="invalid",
+            )
+        for item in files:
+            if (
+                not item.path
+                or item.path.startswith("/")
+                or "\\" in item.path
+                or any(part in {"", ".", ".."} for part in item.path.split("/"))
+                or any(ord(char) < 32 or ord(char) == 127 for char in item.path)
+                or not isinstance(item.content, bytes)
+                or not item.content
+            ):
+                raise HubApplicationError(
+                    "configuration_pull_request_invalid",
+                    "Generated repository configuration is invalid",
+                    kind="invalid",
+                )
+
+        owner = repository.split("/", 1)[0]
+        base_ref = self._object(
+            await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/git/ref/heads/{quote(default_branch, safe='/')}",
+            )
+        )
+        base_object = base_ref.get("object")
+        base_sha = base_object.get("sha") if isinstance(base_object, dict) else None
+        if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", base_sha):
+            raise self._invalid_response()
+        base_commit = self._object(
+            await self._request(credential, "GET", f"/repos/{repository}/git/commits/{base_sha}")
+        )
+        base_tree = base_commit.get("tree")
+        base_tree_sha = base_tree.get("sha") if isinstance(base_tree, dict) else None
+        if not isinstance(base_tree_sha, str) or not re.fullmatch(
+            r"[0-9a-f]{40,64}", base_tree_sha
+        ):
+            raise self._invalid_response()
+
+        existing_pr = await self._configuration_pull_request(credential, repository, owner, branch)
+        base_tree_data = self._object(
+            await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/git/trees/{base_tree_sha}",
+                params={"recursive": "1"},
+            )
+        )
+        entries = base_tree_data.get("tree")
+        if base_tree_data.get("truncated") is True or not isinstance(entries, list):
+            raise self._invalid_response()
+        existing_paths = {
+            cast(str, row.get("path"))
+            for row in entries
+            if isinstance(row, dict) and isinstance(row.get("path"), str)
+        }
+        try:
+            branch_ref = self._object(
+                await self._request(
+                    credential,
+                    "GET",
+                    f"/repos/{repository}/git/ref/heads/{quote(branch, safe='/')}",
+                )
+            )
+        except HubApplicationError as error:
+            if error.code != "provider_resource_not_found":
+                raise
+            branch_ref = {}
+        branch_object = branch_ref.get("object")
+        branch_sha = branch_object.get("sha") if isinstance(branch_object, dict) else None
+        if branch_sha is not None:
+            if not isinstance(branch_sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", branch_sha):
+                raise self._invalid_response()
+            if not await self._configuration_branch_matches(
+                credential, repository, base_sha, branch_sha, files, existing_paths
+            ):
+                raise HubApplicationError(
+                    "configuration_branch_conflict",
+                    "The generated configuration branch already exists with different content",
+                    kind="conflict",
+                )
+            if existing_pr is not None and existing_pr.head_commit_sha != branch_sha:
+                raise HubApplicationError(
+                    "configuration_branch_conflict",
+                    "The open configuration pull request no longer matches its branch",
+                    kind="conflict",
+                )
+            if existing_pr is not None:
+                return existing_pr
+        else:
+            if existing_pr is not None:
+                raise self._invalid_response()
+            tree_entries: list[dict[str, object]] = []
+            for item in files:
+                blob = self._object(
+                    await self._request(
+                        credential,
+                        "POST",
+                        f"/repos/{repository}/git/blobs",
+                        json={
+                            "content": base64.b64encode(item.content).decode("ascii"),
+                            "encoding": "base64",
+                        },
+                        expected={201},
+                    )
+                )
+                blob_sha = self._required_string(blob.get("sha"))
+                if not re.fullmatch(r"[0-9a-f]{40,64}", blob_sha):
+                    raise self._invalid_response()
+                tree_entries.append(
+                    {"path": item.path, "mode": "100644", "type": "blob", "sha": blob_sha}
+                )
+            tree = self._object(
+                await self._request(
+                    credential,
+                    "POST",
+                    f"/repos/{repository}/git/trees",
+                    json={"base_tree": base_tree_sha, "tree": tree_entries},
+                    expected={201},
+                )
+            )
+            tree_sha = self._required_string(tree.get("sha"))
+            commit = self._object(
+                await self._request(
+                    credential,
+                    "POST",
+                    f"/repos/{repository}/git/commits",
+                    json={"message": title, "tree": tree_sha, "parents": [base_sha]},
+                    expected={201},
+                )
+            )
+            branch_sha = self._required_string(commit.get("sha"))
+            if not re.fullmatch(r"[0-9a-f]{40,64}", branch_sha):
+                raise self._invalid_response()
+            await self._request(
+                credential,
+                "POST",
+                f"/repos/{repository}/git/refs",
+                json={"ref": f"refs/heads/{branch}", "sha": branch_sha},
+                expected={201},
+            )
+
+        try:
+            data = await self._request(
+                credential,
+                "POST",
+                f"/repos/{repository}/pulls",
+                json={"title": title, "body": body, "head": branch, "base": default_branch},
+                expected={201},
+            )
+        except HubApplicationError as error:
+            if error.code not in {"provider_unavailable", "provider_request_invalid"}:
+                raise
+            recovered = await self._configuration_pull_request(
+                credential, repository, owner, branch
+            )
+            if recovered is None:
+                raise
+            return recovered
+        return self._pull_request(self._object(data))
+
+    async def _configuration_pull_request(
+        self, credential: ProviderCredential, repository: str, owner: str, branch: str
+    ) -> GitHubPullRequest | None:
+        data = await self._request(
+            credential,
+            "GET",
+            f"/repos/{repository}/pulls",
+            params={"head": f"{owner}:{branch}", "state": "all", "per_page": 100},
+        )
+        if not isinstance(data, list):
+            raise self._invalid_response()
+        rows: list[GitHubPullRequest] = []
+        for item in data:
+            if not isinstance(item, dict):
+                raise self._invalid_response()
+            rows.append(self._pull_request(item))
+        matches = [item for item in rows if item.head_branch == branch]
+        if len(matches) > 1:
+            raise self._invalid_response()
+        if not matches:
+            return None
+        if matches[0].state != "open":
+            raise HubApplicationError(
+                "configuration_pull_request_closed",
+                "The existing configuration pull request is closed",
+                kind="conflict",
+            )
+        return matches[0]
+
+    async def _configuration_branch_matches(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        base_sha: str,
+        branch_sha: str,
+        files: tuple[SourceArchiveContent, ...],
+        existing_paths: set[str],
+    ) -> bool:
+        commit = self._object(
+            await self._request(credential, "GET", f"/repos/{repository}/git/commits/{branch_sha}")
+        )
+        parents = commit.get("parents")
+        if (
+            not isinstance(parents, list)
+            or len(parents) != 1
+            or not isinstance(parents[0], dict)
+            or parents[0].get("sha") != base_sha
+        ):
+            return False
+        tree = commit.get("tree")
+        tree_sha = tree.get("sha") if isinstance(tree, dict) else None
+        if not isinstance(tree_sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", tree_sha):
+            raise self._invalid_response()
+        data = self._object(
+            await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/git/trees/{tree_sha}",
+                params={"recursive": "1"},
+            )
+        )
+        entries = data.get("tree")
+        if data.get("truncated") is True or not isinstance(entries, list):
+            raise self._invalid_response()
+        comparison = self._object(
+            await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/compare/{base_sha}...{branch_sha}",
+            )
+        )
+        changed_files = comparison.get("files")
+        if comparison.get("total_commits") != 1 or not isinstance(changed_files, list):
+            return False
+        expected_statuses = {
+            item.path: ("modified" if item.path in existing_paths else "added") for item in files
+        }
+        actual_statuses: dict[str, str] = {}
+        for changed in changed_files:
+            if not isinstance(changed, dict):
+                raise self._invalid_response()
+            name, status = changed.get("filename"), changed.get("status")
+            if not isinstance(name, str) or status not in {"added", "modified"}:
+                return False
+            actual_statuses[name] = status
+        if actual_statuses != expected_statuses or len(changed_files) != len(expected_statuses):
+            return False
+        by_path = {
+            row.get("path"): row
+            for row in entries
+            if isinstance(row, dict) and isinstance(row.get("path"), str)
+        }
+        for source_file in files:
+            entry = by_path.get(source_file.path)
+            blob_sha = entry.get("sha") if isinstance(entry, dict) else None
+            if not isinstance(blob_sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", blob_sha):
+                return False
+            blob = self._object(
+                await self._request(credential, "GET", f"/repos/{repository}/git/blobs/{blob_sha}")
+            )
+            content, encoding = blob.get("content"), blob.get("encoding")
+            if not isinstance(content, str) or encoding != "base64":
+                raise self._invalid_response()
+            try:
+                actual = base64.b64decode(content, validate=False)
+            except ValueError as error:
+                raise self._invalid_response() from error
+            if actual != source_file.content:
+                return False
+        return True
+
+    @classmethod
+    def _created_repository(cls, data: dict[str, object] | list[object]) -> GitHubRepository:
+        row = cls._object(data)
+        repository_id = row.get("id")
+        slug = row.get("full_name")
+        description = row.get("description")
+        branch = row.get("default_branch")
+        private = row.get("private")
+        if (
+            isinstance(repository_id, bool)
+            or not isinstance(repository_id, int)
+            or repository_id < 1
+            or not isinstance(slug, str)
+            or not _REPOSITORY_PATH.fullmatch(slug)
+            or not isinstance(private, bool)
+            or not private
+            or (description is not None and not isinstance(description, str))
+            or (branch is not None and not isinstance(branch, str))
+        ):
+            raise cls._invalid_response()
+        return GitHubRepository(
+            provider_repository_id=str(repository_id),
+            slug=slug.casefold(),
+            web_url=cls._https(row.get("html_url")),
+            default_branch=branch or "main",
+            private=True,
+            description=description,
+        )
+
+    async def _branch_exists(
+        self, credential: ProviderCredential, repository: str, branch: str
+    ) -> bool:
+        encoded_branch = quote(branch, safe="")
+        try:
+            await self._request(credential, "GET", f"/repos/{repository}/branches/{encoded_branch}")
+        except HubApplicationError as error:
+            if error.code == "provider_resource_not_found":
+                return False
+            raise
+        return True
+
+    async def _import_marker_matches(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        info: GitHubRepository,
+        marker_path: str,
+        import_id: UUID,
+        archive_sha256: str,
+    ) -> bool:
+        try:
+            data = await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/contents/{marker_path}",
+                params={"ref": info.default_branch},
+            )
+        except HubApplicationError as error:
+            if error.code == "provider_resource_not_found":
+                return False
+            raise
+        row = self._object(data)
+        content = row.get("content")
+        encoding = row.get("encoding")
+        if not isinstance(content, str) or encoding != "base64":
+            raise self._invalid_response()
+        try:
+            marker = json.loads(base64.b64decode(content, validate=False))
+        except (ValueError, json.JSONDecodeError) as error:
+            raise self._invalid_response() from error
+        return isinstance(marker, dict) and marker == {
+            "import_id": str(import_id),
+            "archive_sha256": archive_sha256,
+        }
 
     async def list_pull_requests(
         self, credential: ProviderCredential, repository: str, state: str = "open"
@@ -259,6 +931,76 @@ class GitHubProviderAdapter(GitHubProvider):
             )
         data = await self._request(credential, "GET", f"/repos/{repository}/pulls/{number}")
         return self._pull_request(self._object(data))
+
+    async def get_pull_request_review_status(
+        self, credential: ProviderCredential, repository: str, number: int
+    ) -> GitHubPullRequestReviewStatus:
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise HubApplicationError(
+                "pull_request_invalid", "Pull request number is invalid", kind="invalid"
+            )
+        row = self._object(
+            await self._request(credential, "GET", f"/repos/{repository}/pulls/{number}")
+        )
+        pull_request = self._pull_request(row)
+        base = row.get("base")
+        base_branch = base.get("ref") if isinstance(base, dict) else None
+        merged = row.get("merged")
+        if not isinstance(base_branch, str) or not base_branch or not isinstance(merged, bool):
+            raise self._invalid_response()
+        if merged and pull_request.state != "closed":
+            raise self._invalid_response()
+
+        latest_reviews: dict[str, tuple[datetime, int, str, str | None]] = {}
+        sequence = 0
+        for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
+            data = await self._request(
+                credential,
+                "GET",
+                f"/repos/{repository}/pulls/{number}/reviews",
+                params={"per_page": 100, "page": page},
+            )
+            if not isinstance(data, list):
+                raise self._invalid_response()
+            for review in data:
+                if not isinstance(review, dict):
+                    raise self._invalid_response()
+                reviewer = review.get("user")
+                login = reviewer.get("login") if isinstance(reviewer, dict) else None
+                state = review.get("state")
+                submitted_at = review.get("submitted_at")
+                commit_id = review.get("commit_id")
+                if not isinstance(state, str) or (
+                    commit_id is not None and not isinstance(commit_id, str)
+                ):
+                    raise self._invalid_response()
+                sequence += 1
+                if not isinstance(login, str) or not login or submitted_at is None:
+                    continue
+                submitted = self._datetime(submitted_at)
+                login = login.casefold()
+                previous = latest_reviews.get(login)
+                if previous is None or (submitted, sequence) > (previous[0], previous[1]):
+                    latest_reviews[login] = (submitted, sequence, state, commit_id)
+            if len(data) < 100:
+                break
+        else:
+            raise self._list_too_large()
+        approved_count = sum(
+            state == "APPROVED" and commit_id == pull_request.head_commit_sha
+            for _, _, state, commit_id in latest_reviews.values()
+        )
+        return GitHubPullRequestReviewStatus(
+            number=pull_request.number,
+            state=pull_request.state,
+            merged=merged,
+            base_branch=base_branch,
+            head_branch=pull_request.head_branch,
+            head_commit_sha=pull_request.head_commit_sha,
+            approved_review_count=approved_count,
+            web_url=pull_request.web_url,
+            updated_at=pull_request.updated_at,
+        )
 
     async def resolve_commit(
         self, credential: ProviderCredential, repository: str, ref: str
@@ -348,13 +1090,13 @@ class GitHubProviderAdapter(GitHubProvider):
                         content_length = response.headers.get("content-length")
                         if content_length is not None:
                             try:
-                                if int(content_length) > _MAX_ARCHIVE_BYTES:
+                                if int(content_length) > MAX_SOURCE_ARCHIVE_BYTES:
                                     raise self._archive_too_large()
                             except ValueError as error:
                                 raise self._invalid_response() from error
                         async for chunk in response.aiter_bytes():
                             size += len(chunk)
-                            if size > _MAX_ARCHIVE_BYTES:
+                            if size > MAX_SOURCE_ARCHIVE_BYTES:
                                 raise self._archive_too_large()
                             chunks.append(chunk)
                         break
@@ -370,7 +1112,7 @@ class GitHubProviderAdapter(GitHubProvider):
 
     @classmethod
     def _validate_source_archive(cls, content: bytes) -> None:
-        if not content or len(content) > _MAX_ARCHIVE_BYTES:
+        if not content or len(content) > MAX_SOURCE_ARCHIVE_BYTES:
             raise cls._invalid_response()
         try:
             with ZipFile(BytesIO(content)) as archive:
@@ -609,6 +1351,224 @@ class GitHubProviderAdapter(GitHubProvider):
             expected={202},
         )
 
+    async def configure_deployment_environment(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        environment: GitHubDeploymentEnvironment,
+    ) -> None:
+        if not isinstance(environment, GitHubDeploymentEnvironment):
+            raise HubApplicationError(
+                "deployment_environment_invalid",
+                "GitHub deployment environment configuration is invalid",
+                kind="invalid",
+            )
+        owner, repository_name = self._repository_path(repository)
+        base = f"/repos/{quote(owner, safe='')}/{quote(repository_name, safe='')}"
+        environment_path = f"{base}/environments/{quote(environment.name, safe='')}"
+        try:
+            existing = self._object(await self._request(credential, "GET", environment_path))
+        except HubApplicationError as error:
+            if error.code != "provider_resource_not_found":
+                raise
+            existing = None
+
+        reviewer_rows = self._environment_reviewers(existing)
+        existing_user_ids: set[int] = {
+            reviewer_id
+            for row in reviewer_rows
+            if row.get("type") == "User"
+            if isinstance((reviewer_id := row.get("id")), int) and not isinstance(reviewer_id, bool)
+        }
+        reviewer_ids = existing_user_ids | set(environment.required_reviewer_ids)
+        prevent_self_review = self._environment_prevent_self_review(existing)
+        if len(reviewer_ids) + sum(row.get("type") == "Team" for row in reviewer_rows) > 6:
+            raise HubApplicationError(
+                "deployment_environment_reviewers_conflict",
+                "GitHub environment already has too many required reviewers",
+                kind="conflict",
+            )
+        if (
+            existing is None
+            or reviewer_ids != existing_user_ids
+            or (environment.name == "production" and not prevent_self_review)
+        ):
+            payload: dict[str, object] = {
+                "wait_timer": self._environment_wait_timer(existing),
+                "prevent_self_review": environment.name == "production" or prevent_self_review,
+                "reviewers": [
+                    *reviewer_rows,
+                    *(
+                        {"type": "User", "id": reviewer_id}
+                        for reviewer_id in sorted(reviewer_ids - existing_user_ids)
+                    ),
+                ],
+            }
+            if existing is not None and isinstance(existing.get("deployment_branch_policy"), dict):
+                payload["deployment_branch_policy"] = existing["deployment_branch_policy"]
+            await self._request(
+                credential,
+                "PUT",
+                environment_path,
+                json=payload,
+                expected={200},
+            )
+
+        public_key_response = self._object(
+            await self._request(
+                credential,
+                "GET",
+                f"{environment_path}/secrets/public-key",
+            )
+        )
+        try:
+            key_id = public_key_response["key_id"]
+            public_key = public_key_response["key"]
+            if not isinstance(key_id, str) or not key_id or not isinstance(public_key, str):
+                raise ValueError
+            public_key_bytes = base64.b64decode(public_key, validate=True)
+            sealed_box = SealedBox(PublicKey(public_key_bytes))
+        except (KeyError, TypeError, ValueError) as error:
+            raise self._invalid_response() from error
+
+        for secret in environment.secrets:
+            encrypted_value = base64.b64encode(
+                sealed_box.encrypt(secret.value.encode("utf-8"))
+            ).decode("ascii")
+            await self._request(
+                credential,
+                "PUT",
+                f"{environment_path}/secrets/{quote(secret.name, safe='')}",
+                json={"encrypted_value": encrypted_value, "key_id": key_id},
+                expected={201, 204},
+            )
+
+    async def delete_deployment_environment_secret(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        environment: str,
+        secret_name: str,
+    ) -> None:
+        if (
+            not isinstance(environment, str)
+            or environment not in {"development", "production"}
+            or not isinstance(secret_name, str)
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,99}", secret_name)
+        ):
+            raise HubApplicationError(
+                "deployment_secret_invalid",
+                "GitHub deployment secret identity is invalid",
+                kind="invalid",
+            )
+        owner, repository_name = self._repository_path(repository)
+        path = (
+            f"/repos/{quote(owner, safe='')}/{quote(repository_name, safe='')}"
+            f"/environments/{quote(environment, safe='')}/secrets/{quote(secret_name, safe='')}"
+        )
+        await self._request(credential, "DELETE", path, expected={204, 404})
+
+    @staticmethod
+    def _repository_path(repository: str) -> tuple[str, str]:
+        if not isinstance(repository, str):
+            raise HubApplicationError(
+                "provider_repository_invalid",
+                "GitHub repository identity is invalid",
+                kind="invalid",
+            )
+        parts = repository.split("/")
+        if len(parts) != 2 or any(
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", part) for part in parts
+        ):
+            raise HubApplicationError(
+                "provider_repository_invalid",
+                "GitHub repository identity is invalid",
+                kind="invalid",
+            )
+        return parts[0], parts[1]
+
+    @staticmethod
+    def _environment_reviewers(existing: dict[str, object] | None) -> list[dict[str, object]]:
+        if existing is None:
+            return []
+        protection_rules = existing.get("protection_rules", [])
+        if not isinstance(protection_rules, list):
+            raise GitHubProviderAdapter._invalid_response()
+        reviewer_rule = next(
+            (
+                rule
+                for rule in protection_rules
+                if isinstance(rule, dict) and rule.get("type") == "required_reviewers"
+            ),
+            None,
+        )
+        reviewers = None if reviewer_rule is None else reviewer_rule.get("reviewers")
+        if reviewers is None:
+            return []
+        if not isinstance(reviewers, list):
+            raise GitHubProviderAdapter._invalid_response()
+        normalized: list[dict[str, object]] = []
+        for reviewer in reviewers:
+            if not isinstance(reviewer, dict) or not isinstance(reviewer.get("reviewer"), dict):
+                raise GitHubProviderAdapter._invalid_response()
+            reviewer_type = reviewer.get("type")
+            reviewer_id = reviewer["reviewer"].get("id")
+            if (
+                reviewer_type not in {"User", "Team"}
+                or isinstance(reviewer_id, bool)
+                or not isinstance(reviewer_id, int)
+                or reviewer_id < 1
+            ):
+                raise GitHubProviderAdapter._invalid_response()
+            normalized.append({"type": reviewer_type, "id": reviewer_id})
+        return normalized
+
+    @staticmethod
+    def _environment_prevent_self_review(existing: dict[str, object] | None) -> bool:
+        if existing is None:
+            return False
+        protection_rules = existing.get("protection_rules", [])
+        if not isinstance(protection_rules, list):
+            raise GitHubProviderAdapter._invalid_response()
+        reviewer_rule = next(
+            (
+                rule
+                for rule in protection_rules
+                if isinstance(rule, dict) and rule.get("type") == "required_reviewers"
+            ),
+            None,
+        )
+        if reviewer_rule is None:
+            return False
+        prevent = reviewer_rule.get("prevent_self_review")
+        if not isinstance(prevent, bool):
+            raise GitHubProviderAdapter._invalid_response()
+        return prevent
+
+    @staticmethod
+    def _environment_wait_timer(existing: dict[str, object] | None) -> int:
+        if existing is None:
+            return 0
+        protection_rules = existing.get("protection_rules", [])
+        if not isinstance(protection_rules, list):
+            raise GitHubProviderAdapter._invalid_response()
+        wait_rule = next(
+            (
+                rule
+                for rule in protection_rules
+                if isinstance(rule, dict) and rule.get("type") == "wait_timer"
+            ),
+            None,
+        )
+        wait_timer = 0 if wait_rule is None else wait_rule.get("wait_timer", 0)
+        if (
+            isinstance(wait_timer, bool)
+            or not isinstance(wait_timer, int)
+            or not 0 <= wait_timer <= 43_200
+        ):
+            raise GitHubProviderAdapter._invalid_response()
+        return wait_timer
+
     async def list_deployments(
         self, credential: ProviderCredential, repository: str
     ) -> tuple[GitHubDeployment, ...]:
@@ -669,10 +1629,32 @@ class GitHubProviderAdapter(GitHubProvider):
 
     @classmethod
     def _workflow_run(cls, row: dict[str, object]) -> GitHubWorkflowRun:
+        display_title = cls._optional_string(row.get("display_title"))
+        operation_id = None
+        build_id = None
+        deployment_id = None
+        if display_title is not None:
+            match = _DEVELOPERS_HUB_BUILD_TITLE.fullmatch(display_title)
+            if match is not None:
+                try:
+                    operation_id, build_id = (UUID(value) for value in match.groups())
+                except ValueError:
+                    pass
+            else:
+                match = _DEVELOPERS_HUB_DEPLOYMENT_TITLE.fullmatch(display_title)
+                if match is not None:
+                    try:
+                        operation_id, deployment_id = (UUID(value) for value in match.groups())
+                    except ValueError:
+                        pass
         return GitHubWorkflowRun(
             id=cls._identifier(row.get("id")),
             workflow_id=cls._identifier(row.get("workflow_id")),
             workflow_name=cls._string(row.get("name")),
+            display_title=display_title,
+            operation_id=operation_id,
+            build_id=build_id,
+            deployment_id=deployment_id,
             status=cls._string(row.get("status")),
             conclusion=cls._optional_string(row.get("conclusion")),
             event=cls._string(row.get("event")),
@@ -686,6 +1668,55 @@ class GitHubProviderAdapter(GitHubProvider):
     @classmethod
     def _deployment(cls, row: dict[str, object], latest: dict[str, object]) -> GitHubDeployment:
         created_at = cls._datetime(row.get("created_at"))
+        developers_hub = None
+        customer_deployment = None
+        payload = row.get("payload")
+        if isinstance(payload, dict) and "developers_hub" in payload:
+            raw_reference = payload["developers_hub"]
+            if not isinstance(raw_reference, dict):
+                raise cls._invalid_response()
+            try:
+                if "deployment_id" in raw_reference:
+                    customer_deployment = GitHubExternalDeploymentReference(
+                        operation_id=UUID(cls._required_string(raw_reference.get("operation_id"))),
+                        deployment_id=UUID(
+                            cls._required_string(raw_reference.get("deployment_id"))
+                        ),
+                        build_id=UUID(cls._required_string(raw_reference.get("build_id"))),
+                        workflow_run_id=cls._optional_string(raw_reference.get("workflow_run_id")),
+                        environment_id=UUID(
+                            cls._required_string(raw_reference.get("environment_id"))
+                        ),
+                        image_digest=cls._required_string(raw_reference.get("image_digest")),
+                        endpoint_url=cls._required_string(raw_reference.get("endpoint_url")),
+                        source_commit_sha=cls._required_string(
+                            raw_reference.get("source_commit_sha")
+                        ),
+                        configuration_digest=cls._required_string(
+                            raw_reference.get("configuration_digest")
+                        ),
+                        configuration_commit_sha=cls._required_string(
+                            raw_reference.get("configuration_commit_sha")
+                        ),
+                    )
+                else:
+                    developers_hub = GitHubDeploymentReference(
+                        operation_id=UUID(cls._required_string(raw_reference.get("operation_id"))),
+                        build_id=UUID(cls._required_string(raw_reference.get("build_id"))),
+                        workflow_run_id=cls._optional_string(raw_reference.get("workflow_run_id")),
+                        source_commit_sha=cls._required_string(
+                            raw_reference.get("source_commit_sha")
+                        ),
+                        configuration_digest=cls._required_string(
+                            raw_reference.get("configuration_digest")
+                        ),
+                        configuration_commit_sha=cls._optional_string(
+                            raw_reference.get("configuration_commit_sha")
+                        ),
+                        image_digest=cls._optional_string(raw_reference.get("image_digest")),
+                    )
+            except ValueError as error:
+                raise cls._invalid_response() from error
         return GitHubDeployment(
             id=cls._identifier(row.get("id")),
             environment=cls._required_string(row.get("environment")),
@@ -697,6 +1728,8 @@ class GitHubProviderAdapter(GitHubProvider):
             updated_at=cls._datetime(latest.get("created_at"))
             if latest.get("created_at")
             else created_at,
+            developers_hub=developers_hub,
+            customer_deployment=customer_deployment,
         )
 
     @staticmethod

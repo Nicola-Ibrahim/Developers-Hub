@@ -70,6 +70,7 @@ jobs:
           prefix="ghcr.io/${OWNER,,}/developers-hub"
           {
             echo "api=$prefix-api"
+            echo "infrastructure=$prefix-infrastructure"
             echo "opa=$prefix-opa"
             echo "stack=$prefix-stack"
             echo "candidate=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -85,6 +86,19 @@ jobs:
           tags: ${{ steps.names.outputs.api }}:${{ steps.names.outputs.candidate }}
           cache-from: type=gha,scope=release-api
           cache-to: type=gha,mode=max,scope=release-api
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Build multi-architecture customer infrastructure image
+        id: infrastructure
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infrastructure/Dockerfile
+          target: infrastructure-runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.infrastructure }}:${{ steps.names.outputs.candidate }}
+          cache-from: type=gha,scope=release-infrastructure
+          cache-to: type=gha,mode=max,scope=release-infrastructure
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Build multi-architecture OPA image
         id: opa
@@ -105,10 +119,11 @@ jobs:
       - name: Scan both architectures for vulnerabilities and secrets
         env:
           API: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
+          INFRASTRUCTURE: ${{ steps.names.outputs.infrastructure }}@${{ steps.infrastructure.outputs.digest }}
           OPA: ${{ steps.names.outputs.opa }}@${{ steps.opa.outputs.digest }}
         run: |
           set -euo pipefail
-          for image in "$API" "$OPA"; do
+          for image in "$API" "$INFRASTRUCTURE" "$OPA"; do
             for platform in linux/amd64 linux/arm64; do
               trivy image --image-src remote --platform "$platform" \
                 --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
@@ -130,6 +145,7 @@ jobs:
       - name: Publish candidate Compose OCI artifact
         env:
           API_IMAGE: ${{ steps.names.outputs.api }}:${{ steps.names.outputs.candidate }}
+          INFRASTRUCTURE_IMAGE: ${{ steps.names.outputs.infrastructure }}:${{ steps.names.outputs.candidate }}
           OPA_IMAGE: ${{ steps.names.outputs.opa }}:${{ steps.names.outputs.candidate }}
           STACK: ${{ steps.names.outputs.stack }}
           CANDIDATE: ${{ steps.names.outputs.candidate }}
@@ -146,6 +162,8 @@ jobs:
           jq -e '
             ([.services[].image] | all(test("@sha256:[a-f0-9]{64}$"))) and
             .services.api.build.dockerfile == "Dockerfile" and
+            (.services.infrastructure-worker.image | test("@sha256:[a-f0-9]{64}$")) and
+            .services.infrastructure-worker.build.target == "infrastructure-runtime" and
             .services.opa.build.target == "opa" and
             ([.services[].environment // {} | to_entries[] | select(.key | IN(
               "DATABASE_URL", "POSTGRES_PASSWORD", "BACKEND_TOKEN_PEPPER",
@@ -215,10 +233,12 @@ jobs:
       - name: Promote verified image digests to the release version
         env:
           API: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
+          INFRASTRUCTURE: ${{ steps.names.outputs.infrastructure }}@${{ steps.infrastructure.outputs.digest }}
           OPA: ${{ steps.names.outputs.opa }}@${{ steps.opa.outputs.digest }}
         run: |
           set -euo pipefail
           docker buildx imagetools create --tag "${API%@*}:$GITHUB_REF_NAME" "$API"
+          docker buildx imagetools create --tag "${INFRASTRUCTURE%@*}:$GITHUB_REF_NAME" "$INFRASTRUCTURE"
           docker buildx imagetools create --tag "${OPA%@*}:$GITHUB_REF_NAME" "$OPA"
       - name: Promote the exact tested Compose OCI artifact
         env:

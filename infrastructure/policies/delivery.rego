@@ -33,6 +33,7 @@ write_actions := {
 	"delivery.builds.retry",
 	"delivery.deployments.delete",
 	"delivery.deployments.request",
+	"delivery.deployments.promote",
 	"environments.previews.request",
 	"delivery.workflows.trigger",
 	"delivery.workflow_runs.retry",

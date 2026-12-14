@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from conftest import add_test_organization
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
@@ -117,14 +118,26 @@ class _UnusedResourceScheduler:
 def test_environment_cleanup_cancels_running_build_in_the_action_session(postgres_engine):
     user_id, project_id, definition_id, connector_id, repository_id = (uuid4() for _ in range(5))
     with Session(postgres_engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"cleanup-owner-{user_id}"),
-                ProjectRow(id=project_id, name=f"cleanup-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=f"cleanup-project-{project_id}",
+                ),
             ]
         )
         session.flush()
-        session.add(ProjectEnvironmentRow(id=definition_id, project_id=project_id, name="preview"))
+        session.add(
+            ProjectEnvironmentRow(
+                id=definition_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                name="preview",
+            )
+        )
         session.add(
             ProviderIntegrationRow(
                 id=connector_id,
@@ -230,14 +243,26 @@ def test_environment_and_deployment_repositories_preserve_scoped_lifecycles(post
     user_id, project_id, definition_id, connector_id, repository_id = (uuid4() for _ in range(5))
     provider_repository_id = str(uuid4().int)
     with Session(postgres_engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"deployment-owner-{user_id}"),
-                ProjectRow(id=project_id, name=f"deployment-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=f"deployment-project-{project_id}",
+                ),
             ]
         )
         session.flush()
-        session.add(ProjectEnvironmentRow(id=definition_id, project_id=project_id, name="preview"))
+        session.add(
+            ProjectEnvironmentRow(
+                id=definition_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                name="preview",
+            )
+        )
         session.add(
             ProviderIntegrationRow(
                 id=connector_id,
@@ -265,7 +290,12 @@ def test_environment_and_deployment_repositories_preserve_scoped_lifecycles(post
         session.flush()
         session.add_all(
             [
-                ProjectMembershipRow(user_id=user_id, project_id=project_id, role="developer"),
+                ProjectMembershipRow(
+                    user_id=user_id,
+                    project_id=project_id,
+                    organization_id=organization_id,
+                    role="developer",
+                ),
                 RepositoryAccessRow(
                     project_id=project_id,
                     repository_id=repository_id,

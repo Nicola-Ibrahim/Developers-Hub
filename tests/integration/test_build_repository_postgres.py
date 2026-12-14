@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from conftest import add_test_organization
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -42,10 +43,15 @@ pytestmark = pytest.mark.postgres
 def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgres_engine):
     user_id, project_id, connector_id, repository_id = (uuid4() for _ in range(4))
     with Session(postgres_engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"build-owner-{user_id}"),
-                ProjectRow(id=project_id, name=f"build-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=f"build-project-{project_id}",
+                ),
             ]
         )
         session.flush()
@@ -273,10 +279,15 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
 def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgres_engine):
     user_id, project_id, connector_id, repository_id = (uuid4() for _ in range(4))
     with Session(postgres_engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"connector-owner-{user_id}"),
-                ProjectRow(id=project_id, name=f"connector-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=f"connector-project-{project_id}",
+                ),
             ]
         )
         session.flush()
@@ -291,7 +302,12 @@ def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgr
                     credential_key_id="test",
                     connected_by=user_id,
                 ),
-                ProjectMembershipRow(user_id=user_id, project_id=project_id, role="developer"),
+                ProjectMembershipRow(
+                    user_id=user_id,
+                    project_id=project_id,
+                    organization_id=organization_id,
+                    role="developer",
+                ),
                 RepositoryRow(
                     id=repository_id,
                     project_id=project_id,
@@ -349,14 +365,26 @@ def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgr
 def test_project_membership_deletion_cascades_repository_access(postgres_engine):
     user_id, project_id, connector_id, repository_id = (uuid4() for _ in range(4))
     with Session(postgres_engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"membership-cascade-{user_id}"),
-                ProjectRow(id=project_id, name=f"membership-project-{project_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=f"membership-project-{project_id}",
+                ),
             ]
         )
         session.flush()
-        session.add(ProjectMembershipRow(user_id=user_id, project_id=project_id, role="developer"))
+        session.add(
+            ProjectMembershipRow(
+                user_id=user_id,
+                project_id=project_id,
+                organization_id=organization_id,
+                role="developer",
+            )
+        )
         session.add(
             ProviderIntegrationRow(
                 id=connector_id,

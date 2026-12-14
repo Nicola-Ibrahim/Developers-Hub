@@ -13,17 +13,18 @@ class ProjectEnvironment(BaseModel):
 
     id: UUID
     name: str
-    maximum_lifetime_seconds: int
+    lifetime: str = "ephemeral"
+    maximum_lifetime_seconds: int | None
+    customer_server_id: UUID | None = None
+    domain: str | None = None
 
 
 class ProjectSummary(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     project_id: UUID
+    organization_id: UUID
     name: str
-    owning_team_id: UUID | None
-    owning_team_name: str | None
-    configured: bool
     environments: tuple[ProjectEnvironment, ...]
 
 

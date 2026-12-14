@@ -9,7 +9,7 @@ from hub.application.interfaces.delivery import BuildRepository, BuildTaskSchedu
 from hub.application.interfaces.environments import EnvironmentInstanceRepository
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.delivery.build import BuildRetryPolicy, BuildStatus
+from hub.domain.delivery.build import BuildExecutionStrategy, BuildRetryPolicy, BuildStatus
 from hub.domain.errors import TransitionViolation
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
@@ -57,12 +57,13 @@ class RetryBuildHandler:
         )
         if build is None:
             raise HubApplicationError("build_not_found", "Build was not found", kind="not_found")
-        target = self._catalog.require_target(build.target_id)
-        capacity = await self._repository.lock_build_capacity(
-            target_id=target.id,
-            capacity=target.capacity,
-        )
-        capacity.require_available()
+        if build.execution_strategy is BuildExecutionStrategy.HUB_MANAGED:
+            target = self._catalog.require_target(build.target_id)
+            capacity = await self._repository.lock_build_capacity(
+                target_id=target.id,
+                capacity=target.capacity,
+            )
+            capacity.require_available()
         now = await self._repository.current_time()
         try:
             retried = build.retry(now=now, max_attempts=self._retry_policy.max_attempts)

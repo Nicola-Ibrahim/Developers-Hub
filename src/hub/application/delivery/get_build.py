@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.delivery import BuildRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.delivery.build import Build, BuildStatus
+from hub.domain.delivery.build import Build, BuildExecutionStrategy, BuildStatus
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -20,6 +20,9 @@ class BuildResult(BaseModel):
     repository_id: UUID
     source_commit_sha: str
     status: BuildStatus
+    execution_strategy: BuildExecutionStrategy
+    external_workflow_run_id: str | None
+    external_cancellation_pending: bool
     generation: int
     attempts: int
     created_at: datetime
@@ -27,6 +30,8 @@ class BuildResult(BaseModel):
     completed_at: datetime | None
     failure_code: str | None
     artifact_digest: str | None
+    service_id: UUID | None
+    service_configuration_revision: int | None
 
     @classmethod
     def from_build(cls, build: Build) -> "BuildResult":
@@ -36,6 +41,14 @@ class BuildResult(BaseModel):
             repository_id=build.repository_id,
             source_commit_sha=build.source_revision.commit_sha,
             status=build.status,
+            execution_strategy=build.execution_strategy,
+            external_workflow_run_id=build.external_workflow_run_id,
+            external_cancellation_pending=(
+                build.status is BuildStatus.CANCELLED
+                and build.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                and build.started_at is not None
+                and build.external_cancel_confirmed_at is None
+            ),
             generation=build.generation,
             attempts=build.attempts,
             created_at=build.created_at,
@@ -43,6 +56,8 @@ class BuildResult(BaseModel):
             completed_at=build.completed_at,
             failure_code=build.failure_code,
             artifact_digest=build.artifact.digest if build.artifact is not None else None,
+            service_id=build.service_id,
+            service_configuration_revision=build.service_configuration_revision,
         )
 
 

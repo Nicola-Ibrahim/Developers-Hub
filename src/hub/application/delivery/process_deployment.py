@@ -64,6 +64,7 @@ class DeploymentWorkerHandler:
 
     async def _process_claim(self, claim: DeploymentClaim, claim_lost: asyncio.Event) -> bool:
         deployment = claim.deployment
+        assert deployment.environment_id is not None
         runtime_environment: DeploymentRuntimeEnvironment | None = None
         if self._provider is None:
             if deployment.status is DeploymentStatus.DELETING:
@@ -77,6 +78,7 @@ class DeploymentWorkerHandler:
                 if candidate is None:
                     return True
                 deployment = candidate.deployment
+                assert deployment.environment_id is not None
                 if deployment.status is DeploymentStatus.DEPLOYING:
                     runtime_environment = await self._runtime_environment.resolve(
                         deployment=deployment,
@@ -108,6 +110,7 @@ class DeploymentWorkerHandler:
             if candidate is None:
                 return True
             deployment = candidate.deployment
+            assert deployment.environment_id is not None
             if deployment.status is DeploymentStatus.VERIFYING:
                 healthy = await self._provider.healthy(deployment)
                 if claim_lost.is_set():

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from conftest import add_test_organization
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
@@ -25,7 +26,7 @@ from hub.infra.persistence.models.environments import (
     EnvironmentInstanceResourceRow,
     EnvironmentInstanceRow,
 )
-from hub.infra.persistence.models.project import ProjectEnvironmentRow, ProjectRow, TeamRow
+from hub.infra.persistence.models.project import ProjectEnvironmentRow, ProjectRow
 from hub.infra.persistence.models.resources import (
     Operation,
     ProviderOrphanRow,
@@ -51,6 +52,7 @@ from identity.infra.persistence.models.user import UserRow
 from shared.outbox.model import OutboxMessage
 
 pytestmark = pytest.mark.postgres
+
 KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
 
 
@@ -126,26 +128,32 @@ def seed_resource(
     deadline_expired=False,
     environment_instance=False,
 ):
-    user_id, project_id, team_id = uuid4(), uuid4(), uuid4()
+    user_id, project_id = uuid4(), uuid4()
+    organization_id = uuid4()
     installation_id, resource_id, environment_id = uuid4(), uuid4(), uuid4()
     operation_id, now = uuid4(), datetime.now(UTC)
     created_at = now + timedelta(seconds=expires_in - 10) if expires_in <= 0 else now
     with Session(engine) as session, session.begin():
+        add_test_organization(session, user_id, organization_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"worker-user-{user_id}"),
                 ProjectRow(
                     id=project_id,
+                    organization_id=organization_id,
                     name=f"worker-project-{project_id}",
-                    owning_team_id=team_id,
-                    owning_team_name="platform",
-                    configured=True,
                 ),
-                TeamRow(id=team_id, name=f"worker-team-{team_id}"),
             ]
         )
         session.flush()
-        session.add(ProjectEnvironmentRow(id=environment_id, project_id=project_id, name="test"))
+        session.add(
+            ProjectEnvironmentRow(
+                id=environment_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                name="test",
+            )
+        )
         session.flush()
         resource = Resource(
             id=resource_id,

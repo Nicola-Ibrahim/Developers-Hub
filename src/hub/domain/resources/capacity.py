@@ -53,7 +53,6 @@ class ResourceAdmission:
     target_id: str
     project_usage: Capacity
     project_exists: bool
-    project_configured: bool
     environment_exists: bool
     environment_maximum_lifetime_seconds: int | None
     project_limit: Capacity | None
@@ -72,7 +71,6 @@ class ResourceAdmission:
             or (self.project_limit is not None and not isinstance(self.project_limit, Capacity))
             or (self.target_limit is not None and not isinstance(self.target_limit, Capacity))
             or not isinstance(self.project_exists, bool)
-            or not isinstance(self.project_configured, bool)
             or not isinstance(self.environment_exists, bool)
             or (
                 self.environment_maximum_lifetime_seconds is not None
@@ -98,7 +96,6 @@ class ResourceAdmission:
             or self.environment_id is None
             or resource.specification.target_id != self.target_id
             or not self.project_exists
-            or not self.project_configured
             or not self.environment_exists
             or self.environment_maximum_lifetime_seconds is None
         ):

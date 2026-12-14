@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -17,7 +18,9 @@ from hub.domain.delivery.build import Build, BuildCapacity
 from hub.domain.delivery.deployment import ApplicationEndpoint, Deployment, DeploymentCapacity
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.environments.instance import EnvironmentInstance
+from hub.domain.onboarding.project_onboarding import ProjectOnboarding
 from hub.domain.resources.capacity import Capacity
+from hub.domain.services.active_release import ActiveServiceRelease
 
 if TYPE_CHECKING:
     from hub.application.delivery.get_managed_deployment import ManagedDeploymentResult
@@ -45,6 +48,20 @@ class GitHubPullRequest(BaseModel):
     head_commit_sha: str = Field(pattern=r"^[0-9a-f]{40,64}$")
     web_url: str = Field(pattern=r"^https://")
     created_at: datetime
+    updated_at: datetime
+
+
+class GitHubPullRequestReviewStatus(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    number: int = Field(gt=0)
+    state: Literal["open", "closed"]
+    merged: bool
+    base_branch: str = Field(min_length=1, max_length=255)
+    head_branch: str = Field(min_length=1, max_length=255)
+    head_commit_sha: str = Field(pattern=r"^[0-9a-f]{40,64}$")
+    approved_review_count: int = Field(ge=0)
+    web_url: str = Field(pattern=r"^https://")
     updated_at: datetime
 
 
@@ -77,6 +94,10 @@ class GitHubWorkflowRun(BaseModel):
     id: str
     workflow_id: str
     workflow_name: str
+    display_title: str | None = None
+    operation_id: UUID | None = None
+    build_id: UUID | None = None
+    deployment_id: UUID | None = None
     status: str
     conclusion: str | None
     event: str
@@ -85,6 +106,35 @@ class GitHubWorkflowRun(BaseModel):
     web_url: str
     created_at: datetime
     updated_at: datetime
+
+
+class GitHubDeploymentReference(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    operation_id: UUID
+    build_id: UUID
+    workflow_run_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    source_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    configuration_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    configuration_commit_sha: str | None = Field(
+        default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    )
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class GitHubExternalDeploymentReference(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    operation_id: UUID
+    deployment_id: UUID
+    build_id: UUID
+    workflow_run_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    environment_id: UUID
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    endpoint_url: str = Field(pattern=r"^https://")
+    source_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    configuration_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    configuration_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
 class GitHubDeployment(BaseModel):
@@ -98,6 +148,8 @@ class GitHubDeployment(BaseModel):
     web_url: str | None
     created_at: datetime
     updated_at: datetime
+    developers_hub: GitHubDeploymentReference | None = None
+    customer_deployment: GitHubExternalDeploymentReference | None = None
 
 
 class BuildRepository(ABC):
@@ -269,6 +321,40 @@ class BuildExecutionQueue(ABC):
     @abstractmethod
     async def recoverable_builds(self, limit: int = 100) -> tuple[tuple[UUID, int], ...]: ...
 
+    @abstractmethod
+    async def external_candidate(
+        self, *, build_id: UUID, generation: int
+    ) -> BuildTransitionCandidate | None: ...
+
+    @abstractmethod
+    async def persist_external_transition(
+        self,
+        *,
+        expected: BuildTransitionCandidate,
+        build: Build,
+        next_observation_at: datetime | None,
+    ) -> bool: ...
+
+    @abstractmethod
+    async def recoverable_external_builds(
+        self, limit: int = 100
+    ) -> tuple[tuple[UUID, int], ...]: ...
+
+    @abstractmethod
+    async def external_cancellation_candidate(
+        self, *, build_id: UUID, generation: int
+    ) -> BuildTransitionCandidate | None: ...
+
+    @abstractmethod
+    async def persist_external_cancellation(
+        self, *, expected: BuildTransitionCandidate, build: Build
+    ) -> bool: ...
+
+    @abstractmethod
+    async def recoverable_external_cancellations(
+        self, limit: int = 100
+    ) -> tuple[tuple[UUID, int], ...]: ...
+
 
 class BuildLogReader(ABC):
     @abstractmethod
@@ -282,9 +368,145 @@ class BuildSourceProvider(ABC):
     async def source_archive(self, build: Build) -> GitHubSourceArchive: ...
 
 
+class ExternalBuildObservation(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    run_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    status: Literal["not_found", "queued", "in_progress", "awaiting_result", "succeeded", "failed"]
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    image_repository: str | None = Field(default=None, min_length=1, max_length=512)
+    observed_at: datetime
+
+    @classmethod
+    def from_provider(
+        cls,
+        *,
+        run_id: str | None,
+        status: Literal[
+            "not_found", "queued", "in_progress", "awaiting_result", "succeeded", "failed"
+        ],
+        image_digest: str | None,
+        observed_at: datetime,
+        image_repository: str | None = None,
+    ) -> ExternalBuildObservation:
+        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            raise ValueError("An external build observation requires an aware timestamp")
+        if status == "succeeded" and (
+            run_id is None or image_digest is None or image_repository is None
+        ):
+            raise ValueError(
+                "A successful external build requires a run, image repository, and immutable digest"
+            )
+        if status == "failed" and run_id is None:
+            raise ValueError("A failed external build requires a confirmed workflow run")
+        if status == "not_found" and run_id is not None:
+            raise ValueError("A missing external build cannot report a workflow run")
+        if status in {"queued", "in_progress", "awaiting_result"} and run_id is None:
+            raise ValueError("An active external build requires a confirmed workflow run")
+        if status != "succeeded" and (image_digest or image_repository):
+            raise ValueError("A nonterminal external build cannot report an image digest")
+        return cls(
+            run_id=run_id,
+            status=status,
+            image_digest=image_digest,
+            image_repository=image_repository,
+            observed_at=observed_at,
+        )
+
+
+class CustomerWorkflowBuildProvider(ABC):
+    """Dispatch and observe customer-owned build workflows outside transactions."""
+
+    @abstractmethod
+    async def dispatch(self, build: Build) -> None: ...
+
+    @abstractmethod
+    async def observe(self, build: Build) -> ExternalBuildObservation: ...
+
+    @abstractmethod
+    async def cancel(self, build: Build) -> bool:
+        """Cancel an active provider run; return true only after a terminal observation."""
+        ...
+
+
+class ExternalDeploymentObservation(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    run_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    status: Literal["not_found", "queued", "in_progress", "awaiting_result", "succeeded", "failed"]
+    endpoint: ApplicationEndpoint | None = None
+    observed_at: datetime
+
+    @classmethod
+    def from_provider(
+        cls,
+        *,
+        run_id: str | None,
+        status: Literal[
+            "not_found", "queued", "in_progress", "awaiting_result", "succeeded", "failed"
+        ],
+        endpoint: ApplicationEndpoint | None,
+        observed_at: datetime,
+    ) -> ExternalDeploymentObservation:
+        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            raise ValueError("An external deployment observation requires an aware timestamp")
+        if (
+            status
+            in {
+                "queued",
+                "in_progress",
+                "awaiting_result",
+                "succeeded",
+                "failed",
+            }
+            and run_id is None
+        ):
+            raise ValueError("An observed external deployment requires its workflow run")
+        if status == "succeeded" and endpoint is None:
+            raise ValueError("A successful deployment requires a verified endpoint")
+        if status != "succeeded" and endpoint is not None:
+            raise ValueError("Only a successful deployment can report an endpoint")
+        if status == "not_found" and run_id is not None:
+            raise ValueError("A missing external deployment cannot report a workflow run")
+        return cls(run_id=run_id, status=status, endpoint=endpoint, observed_at=observed_at)
+
+
+class CustomerWorkflowDeploymentProvider(ABC):
+    """Dispatch and observe customer-owned deployment workflows outside transactions."""
+
+    @abstractmethod
+    async def dispatch(self, deployment: Deployment) -> None: ...
+
+    @abstractmethod
+    async def observe(self, deployment: Deployment) -> ExternalDeploymentObservation: ...
+
+
+class ExternalBuildProviderFailure(Exception):
+    """Safe provider failure data for customer-owned build execution."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        retryable: bool,
+        side_effect_may_have_started: bool = False,
+    ) -> None:
+        if not isinstance(code, str) or re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code) is None:
+            raise ValueError("External build failure code is invalid")
+        self.code = code
+        self.retryable = retryable
+        self.side_effect_may_have_started = side_effect_may_have_started
+        super().__init__(code)
+
+
 class BuildTaskScheduler(ABC):
     @abstractmethod
     async def schedule(
+        self, build_id: UUID, generation: int, *, available_at: datetime
+    ) -> None: ...
+
+    @abstractmethod
+    async def schedule_external_cancellation(
         self, build_id: UUID, generation: int, *, available_at: datetime
     ) -> None: ...
 
@@ -351,6 +573,8 @@ class DeploymentTransitionCandidate:
     deployment: Deployment
     observed_at: datetime
     environment: EnvironmentInstance | None = None
+    service_id: UUID | None = None
+    onboarding: ProjectOnboarding | None = None
 
 
 class DeploymentExecutionQueue(ABC):
@@ -385,6 +609,27 @@ class DeploymentExecutionQueue(ABC):
 
     @abstractmethod
     async def recoverable_deployments(self, limit: int = 100) -> tuple[tuple[UUID, int], ...]: ...
+
+    @abstractmethod
+    async def external_candidate(
+        self, *, deployment_id: UUID, generation: int
+    ) -> DeploymentTransitionCandidate | None: ...
+
+    @abstractmethod
+    async def persist_external_transition(
+        self,
+        *,
+        expected: DeploymentTransitionCandidate,
+        deployment: Deployment,
+        next_observation_at: datetime | None,
+        active_release: ActiveServiceRelease | None = None,
+        onboarding: ProjectOnboarding | None = None,
+    ) -> bool: ...
+
+    @abstractmethod
+    async def recoverable_external_deployments(
+        self, limit: int = 100
+    ) -> tuple[tuple[UUID, int], ...]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +714,24 @@ class DeploymentProviderFailure(Exception):
     def __init__(self, code: str, *, retryable: bool) -> None:
         self.code = code
         self.retryable = retryable
+        super().__init__(code)
+
+
+class ExternalDeploymentProviderFailure(Exception):
+    """Safe provider failure data for customer-owned deployment execution."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        retryable: bool,
+        side_effect_may_have_started: bool = False,
+    ) -> None:
+        if not isinstance(code, str) or re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code) is None:
+            raise ValueError("External deployment failure code is invalid")
+        self.code = code
+        self.retryable = retryable
+        self.side_effect_may_have_started = side_effect_may_have_started
         super().__init__(code)
 
 

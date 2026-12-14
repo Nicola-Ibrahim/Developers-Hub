@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -12,14 +12,19 @@ from hub.domain.errors import (
     ResourceScopeMismatch,
     TransitionViolation,
 )
-from hub.domain.projects.environment import Environment, EnvironmentName
+from hub.domain.projects.environment import (
+    Environment,
+    EnvironmentDomain,
+    EnvironmentLifetime,
+    EnvironmentName,
+)
 from hub.domain.projects.membership import (
     ProjectMembership,
     ProjectMembershipPolicy,
     ProjectMembershipState,
     ProjectRole,
 )
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.lease import ResourceLease
@@ -49,11 +54,51 @@ def test_project_rejects_mutable_environment_collection() -> None:
     with pytest.raises(DomainError, match="immutable tuple"):
         Project(
             id=project_id,
+            organization_id=UUID(int=99),
             name=ProjectName("demo"),
-            owning_team_id=uuid4(),
-            owning_team_name=TeamName("platform"),
             environments=[environment],  # type: ignore[arg-type]
-            configured=True,
+        )
+
+
+def test_persistent_project_environment_owns_its_customer_server_and_domain():
+    project_id = uuid4()
+    environment = Environment(
+        uuid4(),
+        project_id,
+        EnvironmentName("development"),
+        None,
+        EnvironmentLifetime.PERSISTENT,
+    )
+    server_id = uuid4()
+    hosted = environment.assign_customer_server(
+        server_id=server_id,
+        domain=EnvironmentDomain("Development.Example.com"),
+    )
+
+    assert hosted.customer_server_id == server_id
+    assert hosted.domain == EnvironmentDomain("development.example.com")
+    with pytest.raises(DomainError, match="Unassign the customer server"):
+        hosted.set_lifetime(EnvironmentLifetime.EPHEMERAL)
+    with pytest.raises(DomainError, match="public DNS"):
+        EnvironmentDomain("localhost")
+
+
+def test_project_rejects_one_customer_server_assigned_to_multiple_environments():
+    project_id = uuid4()
+    server_id = uuid4()
+    development = Environment(
+        uuid4(), project_id, EnvironmentName("development"), None, EnvironmentLifetime.PERSISTENT
+    ).assign_customer_server(server_id=server_id, domain=EnvironmentDomain("dev.example.com"))
+    production = Environment(
+        uuid4(), project_id, EnvironmentName("production"), None, EnvironmentLifetime.PERSISTENT
+    ).assign_customer_server(server_id=server_id, domain=EnvironmentDomain("prod.example.com"))
+
+    with pytest.raises(DomainError, match="only one persistent project environment"):
+        Project(
+            id=project_id,
+            organization_id=uuid4(),
+            name=ProjectName("demo"),
+            environments=(development, production),
         )
 
 
@@ -231,13 +276,11 @@ def test_project_factory_builds_valid_unique_environments() -> None:
     project_id = uuid4()
     project = Project.register(
         project_id=project_id,
+        organization_id=UUID(int=99),
         name=ProjectName("developers-hub"),
-        owning_team_id=uuid4(),
-        owning_team_name=TeamName("platform"),
         environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
         environment_ids=(uuid4(), uuid4()),
     )
-    assert project.configured
     assert {environment.name.value for environment in project.environments} == {"dev", "prod"}
     assert all(environment.project_id == project_id for environment in project.environments)
     assert all(
@@ -248,47 +291,32 @@ def test_project_factory_builds_valid_unique_environments() -> None:
     with pytest.raises(DomainError, match="unique"):
         Project.register(
             project_id=project_id,
+            organization_id=UUID(int=99),
             name=ProjectName("developers-hub"),
-            owning_team_id=uuid4(),
-            owning_team_name=TeamName("platform"),
             environment_names=(EnvironmentName("dev"), EnvironmentName("dev")),
             environment_ids=(uuid4(), uuid4()),
         )
 
 
-def test_project_configuration_requires_a_complete_same_identity_aggregate() -> None:
-    project_id = uuid4()
-    unconfigured = Project(
-        id=project_id,
-        name=ProjectName("demo"),
-        owning_team_id=None,
-        owning_team_name=None,
-        environments=(),
-        configured=False,
-    )
-    with pytest.raises(DomainError, match="configuration must be complete"):
-        unconfigured.configure(unconfigured)
-
-    desired = Project.register(
+def test_project_add_environment_preserves_persistent_lifetime_and_identity() -> None:
+    project_id, organization_id, environment_id = uuid4(), uuid4(), uuid4()
+    project = Project.create(
         project_id=project_id,
+        organization_id=organization_id,
         name=ProjectName("demo"),
-        owning_team_id=uuid4(),
-        owning_team_name=TeamName("platform"),
-        environment_names=(EnvironmentName("dev"),),
-        environment_ids=(uuid4(),),
+    ).add_environment(
+        Environment(
+            environment_id,
+            project_id,
+            EnvironmentName("production"),
+            None,
+            EnvironmentLifetime.PERSISTENT,
+        )
     )
-    assert unconfigured.configure(desired) is desired
-
-    other_identity = Project.register(
-        project_id=uuid4(),
-        name=desired.name,
-        owning_team_id=uuid4(),
-        owning_team_name=TeamName("platform"),
-        environment_names=(EnvironmentName("dev"),),
-        environment_ids=(uuid4(),),
-    )
-    with pytest.raises(DomainError, match="identity cannot be changed"):
-        unconfigured.configure(other_identity)
+    environment = project.environments[0]
+    assert environment.id == environment_id
+    assert environment.lifetime is EnvironmentLifetime.PERSISTENT
+    assert environment.maximum_lifetime_seconds is None
 
 
 def test_environment_lifetime_policy_is_validated_and_preserves_identity() -> None:
@@ -307,6 +335,17 @@ def test_environment_lifetime_policy_is_validated_and_preserves_identity() -> No
         environment.set_maximum_lifetime(2_592_001)
     with pytest.raises(DomainError, match="timezone-aware"):
         environment.maximum_expiry(datetime(2026, 1, 1))
+
+
+def test_persistent_environment_has_no_automatic_expiry_or_preview_lifetime() -> None:
+    environment = Environment(
+        uuid4(), uuid4(), EnvironmentName("production"), None, EnvironmentLifetime.PERSISTENT
+    )
+
+    with pytest.raises(DomainError, match="do not expire automatically"):
+        environment.maximum_expiry(datetime(2026, 1, 1, tzinfo=UTC))
+    with pytest.raises(DomainError, match="do not have an expiration policy"):
+        environment.set_maximum_lifetime(3600)
 
 
 def _resource(now: datetime) -> Resource:
@@ -485,7 +524,6 @@ def test_locked_resource_admission_checks_project_and_target_capacity() -> None:
         target_id="local",
         project_usage=Capacity(1, 250, 512, 1024),
         project_exists=True,
-        project_configured=True,
         environment_exists=True,
         environment_maximum_lifetime_seconds=7200,
         project_limit=Capacity(3, 2000, 2048, 4096),
@@ -524,6 +562,8 @@ def test_locked_resource_admission_checks_project_and_target_capacity() -> None:
                 max_lifetime_seconds=10_000,
             )
         )
+    with pytest.raises(ResourceScopeMismatch):
+        replace(admission, project_exists=False).require_admissible(requested)
     with pytest.raises(ResourceScopeMismatch):
         replace(admission, environment_exists=False).require_admissible(requested)
     with pytest.raises(ResourceQuotaUnconfigured):

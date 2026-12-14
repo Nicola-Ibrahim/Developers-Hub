@@ -78,6 +78,22 @@ class SQLAlchemyEnvironmentInstanceRepository(
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
+    async def has_instances_for_definition(self, *, project_id: UUID, definition_id: UUID) -> bool:
+        try:
+            return bool(
+                await self._session.scalar(
+                    select(EnvironmentInstanceRow.id)
+                    .where(
+                        EnvironmentInstanceRow.project_id == project_id,
+                        EnvironmentInstanceRow.definition_id == definition_id,
+                        EnvironmentInstanceRow.status != EnvironmentInstanceStatus.DELETED.value,
+                    )
+                    .limit(1)
+                )
+            )
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
     async def get_result(
         self, *, project_id: UUID, instance_id: UUID
     ) -> EnvironmentInstanceResult | None:

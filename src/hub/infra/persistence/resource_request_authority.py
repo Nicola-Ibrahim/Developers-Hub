@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from hub.infra.persistence.models.organizations import OrganizationMembershipRow, OrganizationRow
 from hub.infra.persistence.models.project import (
     ProjectMembershipRow,
     ProjectRow,
@@ -46,9 +47,19 @@ async def project_roles_for_operation(
         return {}
     rows = await session.execute(
         select(ProjectMembershipRow.project_id, ProjectMembershipRow.role)
+        .join(ProjectRow, ProjectRow.id == ProjectMembershipRow.project_id)
+        .join(
+            OrganizationMembershipRow,
+            (OrganizationMembershipRow.organization_id == ProjectRow.organization_id)
+            & (OrganizationMembershipRow.user_id == ProjectMembershipRow.user_id),
+        )
         .where(
             ProjectMembershipRow.user_id == user_id,
             ProjectMembershipRow.project_id.in_(projects),
+            OrganizationMembershipRow.active.is_(True),
+            OrganizationMembershipRow.organization_id.in_(
+                select(OrganizationRow.id).where(OrganizationRow.active.is_(True))
+            ),
         )
         .order_by(ProjectMembershipRow.project_id)
         .with_for_update(read=True)

@@ -7,6 +7,7 @@ from hub.domain.delivery.artifact import OciImageArtifact
 from hub.domain.delivery.deployment import (
     ApplicationEndpoint,
     Deployment,
+    DeploymentExecutionStrategy,
     DeploymentStatus,
 )
 from hub.domain.delivery.source_revision import SourceRevision
@@ -39,7 +40,7 @@ def _boolean(value: object, field: str) -> bool:
     return value
 
 
-def _specification_from_data(data: dict[str, object]) -> DeploymentSpecification:
+def specification_from_data(data: dict[str, object]) -> DeploymentSpecification:
     health = data["health_check"]
     resources = data["resources"]
     dependencies = data["dependencies"]
@@ -104,7 +105,7 @@ def _specification_from_data(data: dict[str, object]) -> DeploymentSpecification
     )
 
 
-def _specification_to_data(specification: DeploymentSpecification) -> dict[str, object]:
+def specification_to_data(specification: DeploymentSpecification) -> dict[str, object]:
     environment = []
     for variable in specification.environment:
         value: dict[str, object] = {"name": variable.name}
@@ -146,6 +147,7 @@ def deployment_from_row(row: DeploymentRow) -> Deployment:
         id=row.id,
         project_id=row.project_id,
         environment_id=row.environment_id,
+        project_environment_id=row.project_environment_id,
         repository_id=row.repository_id,
         build_id=row.build_id,
         artifact=OciImageArtifact(
@@ -162,7 +164,7 @@ def deployment_from_row(row: DeploymentRow) -> Deployment:
             created_at=datetime.fromisoformat(str(artifact["created_at"])),
         ),
         target_id=row.target_id,
-        specification=_specification_from_data(row.specification),
+        specification=specification_from_data(row.specification),
         status=DeploymentStatus(row.status),
         generation=row.generation,
         version=row.version,
@@ -183,6 +185,9 @@ def deployment_from_row(row: DeploymentRow) -> Deployment:
             else None
         ),
         failure_code=row.failure_code,
+        execution_strategy=DeploymentExecutionStrategy(row.execution_strategy),
+        external_workflow_run_id=row.external_workflow_run_id,
+        next_observation_at=row.next_observation_at,
     )
 
 
@@ -192,6 +197,7 @@ def deployment_row_from_state(deployment: Deployment) -> DeploymentRow:
         id=deployment.id,
         project_id=deployment.project_id,
         environment_id=deployment.environment_id,
+        project_environment_id=deployment.project_environment_id,
         repository_id=deployment.repository_id,
         build_id=deployment.build_id,
         target_id=deployment.target_id,
@@ -205,7 +211,7 @@ def deployment_row_from_state(deployment: Deployment) -> DeploymentRow:
             "digest": artifact.digest,
             "created_at": artifact.created_at.isoformat(),
         },
-        specification=_specification_to_data(deployment.specification),
+        specification=specification_to_data(deployment.specification),
         status=deployment.status.value,
         generation=deployment.generation,
         version=deployment.version,
@@ -223,4 +229,7 @@ def deployment_row_from_state(deployment: Deployment) -> DeploymentRow:
         endpoint_url=deployment.endpoint.url if deployment.endpoint else None,
         routing_reference=deployment.endpoint.routing_reference if deployment.endpoint else None,
         failure_code=deployment.failure_code,
+        execution_strategy=deployment.execution_strategy.value,
+        external_workflow_run_id=deployment.external_workflow_run_id,
+        next_observation_at=deployment.next_observation_at,
     )

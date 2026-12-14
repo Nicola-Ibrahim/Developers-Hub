@@ -84,9 +84,13 @@ class BuildRepositoryFake(BuildRepository):
 class SchedulerFake:
     def __init__(self) -> None:
         self.scheduled = []
+        self.cancellations = []
 
     async def schedule(self, build_id, generation, *, available_at):
         self.scheduled.append((build_id, generation, available_at))
+
+    async def schedule_external_cancellation(self, build_id, generation, *, available_at):
+        self.cancellations.append((build_id, generation, available_at))
 
 
 class EnvironmentRepositoryFake:
@@ -113,7 +117,7 @@ def test_cancel_build_cancels_only_queued_work():
     build = accepted_build()
     repository = BuildRepositoryFake(build)
     result = asyncio.run(
-        CancelBuildHandler(repository, EnvironmentRepositoryFake()).execute(
+        CancelBuildHandler(repository, EnvironmentRepositoryFake(), SchedulerFake()).execute(
             CancelBuildCommand(**command(build))
         )
     )
@@ -134,7 +138,7 @@ def test_cancel_build_revokes_running_provider_claim():
     repository = BuildRepositoryFake(build)
 
     result = asyncio.run(
-        CancelBuildHandler(repository, EnvironmentRepositoryFake()).execute(
+        CancelBuildHandler(repository, EnvironmentRepositoryFake(), SchedulerFake()).execute(
             CancelBuildCommand(**command(build))
         )
     )
@@ -169,7 +173,9 @@ def test_cancel_build_fails_its_active_preview_environment():
     environments = EnvironmentRepositoryFake(environment)
 
     asyncio.run(
-        CancelBuildHandler(repository, environments).execute(CancelBuildCommand(**command(build)))
+        CancelBuildHandler(repository, environments, SchedulerFake()).execute(
+            CancelBuildCommand(**command(build))
+        )
     )
 
     assert environments.environment.status is EnvironmentInstanceStatus.FAILED

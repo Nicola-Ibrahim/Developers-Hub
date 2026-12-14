@@ -33,6 +33,7 @@ from hub.domain.delivery.specification import (
     SecretReference,
 )
 from hub.domain.environments.instance import EnvironmentDependency, EnvironmentInstance
+from hub.domain.projects.environment import EnvironmentLifetime
 from hub.domain.resources.target import TargetCapability
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
@@ -168,6 +169,10 @@ class RequestPreviewEnvironmentHandler:
                 "Only an open pull request can create a preview environment",
                 kind="conflict",
             )
+        await self._projects.lock_environment_definition(
+            project_id=command.project_id,
+            environment_id=command.environment_definition_id,
+        )
         project = await self._projects.get(command.project_id)
         if project is None:
             raise HubApplicationError(
@@ -183,6 +188,13 @@ class RequestPreviewEnvironmentHandler:
                 "Environment definition was not found",
                 kind="not_found",
             )
+        if definition.lifetime is not EnvironmentLifetime.EPHEMERAL:
+            raise HubApplicationError(
+                "persistent_environment_preview_unsupported",
+                "Persistent environments cannot be used for expiring pull request previews",
+                kind="conflict",
+            )
+        assert definition.maximum_lifetime_seconds is not None
         source_revision = SourceRevision(provider_result.head_commit_sha)
         instance_id = self._environment_id(command)
         build_id = uuid5(instance_id, "immutable-source-build")

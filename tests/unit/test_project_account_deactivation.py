@@ -22,7 +22,14 @@ def test_project_deactivation_policy_requires_another_active_admin() -> None:
         async def save_membership(self, _membership):
             raise AssertionError("a denied deactivation must not persist membership changes")
 
-    deactivation = ProjectAccountDeactivation(Memberships())
+    class Organizations:
+        async def owner_membership_facts(self, _user_id):
+            return ()
+
+        async def demote_owner_memberships(self, _user_id):
+            raise AssertionError("no organization owner is being demoted")
+
+    deactivation = ProjectAccountDeactivation(Memberships(), Organizations())
     assert not asyncio.run(deactivation.allow_user_deactivation(user_id))
 
 
@@ -44,7 +51,15 @@ def test_project_deactivation_policy_allows_and_demotes_with_multiple_admins() -
             self.saved_memberships.append(membership)
 
     memberships = Memberships()
-    deactivation = ProjectAccountDeactivation(memberships)
+
+    class Organizations:
+        async def owner_membership_facts(self, _user_id):
+            return ()
+
+        async def demote_owner_memberships(self, _user_id):
+            return None
+
+    deactivation = ProjectAccountDeactivation(memberships, Organizations())
 
     assert asyncio.run(deactivation.allow_user_deactivation(user_id))
     asyncio.run(deactivation.demote_user_admin_memberships(user_id))

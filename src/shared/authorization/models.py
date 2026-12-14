@@ -18,6 +18,9 @@ class AuthorizationRequest:
     target_exists: bool | None = None
     repository_role: str | None = None
     requested_project_id: UUID | None = None
+    organization_id: UUID | None = None
+    organization_role: str | None = None
+    invited_user_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

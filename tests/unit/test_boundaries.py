@@ -153,6 +153,8 @@ def violation(module, target):
         return module_context is not None and module_parts[1:2] in (["application"], ["domain"])
     if module_context:
         layer_parts = module_parts[1:2]
+        if module_context == "hub" and target.startswith("identity.contracts"):
+            return False  # Identity's published authentication and account contract.
         if (
             module.startswith(module_context + ".infra.provisioning.workers.")
             and other == "backend"
@@ -505,6 +507,31 @@ def test_initial_migration_is_explicit_snapshot():
         "91f26a8c4d30_rename_connector_credential_ciphertext.py",
         "f2a9c071d843_require_deleted_resources_without_failure.py",
         "e4b85c2a9170_scope_repository_access_memberships.py",
+        "3ad7f41c9e20_organization_tenancy.py",
+        "72f1c84bd609_add_project_services.py",
+        "8d9f3c1a6b27_pin_service_configuration_to_builds.py",
+        "91d7c2a4e6f8_environment_lifetime_modes.py",
+        "3c7a91f4b2d8_customer_vps_targets.py",
+        "4d8e2f6a1b93_durable_server_verifications.py",
+        "5a1c8b3e7d20_durable_server_configurations.py",
+        "6b3f2a9d8c10_persist_project_onboarding.py",
+        "7c4e1b9a2d60_persist_configuration_pull_requests.py",
+        "9af2c17d3e50_accept_merged_configuration.py",
+        "a6b0d1e4c832_persist_blueprint_host_fingerprints.py",
+        "b17e3c9a6d42_organization_admission_limits.py",
+        "c2d3e4f5a6b7_external_build_execution.py",
+        "d3e4f5a6b7c8_confirm_external_build_cancellation.py",
+        "e57a9c31d4b8_bind_persistent_environments_to_customer_servers.py",
+        "f38c1a7d9e20_record_configured_customer_delivery.py",
+        "0b6f2d9a41c8_support_persistent_deployments.py",
+        "1f0a8c6d3e29_track_active_service_releases.py",
+        "2c9e8a4d1f70_disconnect_customer_delivery.py",
+        "af7c3019e2b4_add_customer_terraform_stacks.py",
+        "b2d8e6a14c39_add_dedicated_deployment_credentials.py",
+        "6ce4b5a2d109_bind_resources_to_project_environments.py",
+        "91f0ca6d2e83_scope_idempotency_to_project_resource.py",
+        "ab92f16c4d30_remove_legacy_project_teams.py",
+        "c48d2a7f1e63_record_hosting_completion.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]
@@ -529,6 +556,33 @@ def test_initial_migration_is_explicit_snapshot():
     build_claims = migration_paths["47b13d0e9a2c_fence_build_worker_claims.py"]
     assert 'down_revision: str | Sequence[str] | None = "d402e7a5f16c"' in build_claims
     assert "claim_token = gen_random_uuid()" in build_claims
+    organization_limits = migration_paths["b17e3c9a6d42_organization_admission_limits.py"]
+    assert 'down_revision: str | Sequence[str] | None = "a6b0d1e4c832"' in organization_limits
+    assert 'sa.Column("max_projects", sa.Integer(), nullable=True)' in organization_limits
+    assert 'sa.Column("max_members", sa.Integer(), nullable=True)' in organization_limits
+    active_releases = migration_paths["1f0a8c6d3e29_track_active_service_releases.py"]
+    assert 'down_revision: str | Sequence[str] | None = "0b6f2d9a41c8"' in active_releases
+    assert '"active_service_releases"' in active_releases
+    assert "d.ready_at DESC" in active_releases
+    delivery_disconnect = migration_paths["2c9e8a4d1f70_disconnect_customer_delivery.py"]
+    assert 'down_revision: str | Sequence[str] | None = "1f0a8c6d3e29"' in delivery_disconnect
+    assert "delivery_disconnecting" in delivery_disconnect
+    assert "delivery_configuring" in delivery_disconnect
+    resource_environment_scope = migration_paths[
+        "6ce4b5a2d109_bind_resources_to_project_environments.py"
+    ]
+    assert 'down_revision: str | Sequence[str] | None = "b2d8e6a14c39"' in (
+        resource_environment_scope
+    )
+    assert '"fk_resource_project_environment"' in resource_environment_scope
+    assert "environment.project_id <> resource.project_id" in resource_environment_scope
+    idempotency_scope = migration_paths["91f0ca6d2e83_scope_idempotency_to_project_resource.py"]
+    assert 'down_revision: str | Sequence[str] | None = "6ce4b5a2d109"' in idempotency_scope
+    assert '"fk_idempotency_project_resource"' in idempotency_scope
+    assert '"fk_idempotency_resource_operation"' in idempotency_scope
+    legacy_project_cleanup = migration_paths["ab92f16c4d30_remove_legacy_project_teams.py"]
+    assert 'down_revision: str | Sequence[str] | None = "91f0ca6d2e83"' in legacy_project_cleanup
+    assert 'op.drop_table("teams")' in legacy_project_cleanup
 
     outbox = migration_paths["47e65e985b56_add_transactional_outbox.py"]
     assert re.search(r"revision: str = ['\"]47e65e985b56['\"]", outbox)

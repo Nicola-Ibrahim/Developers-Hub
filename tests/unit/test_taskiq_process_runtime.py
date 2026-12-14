@@ -4,15 +4,19 @@ import asyncio
 import os
 import subprocess
 import sys
+import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from dishka import Scope
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine
 from taskiq_redis import ListRedisScheduleSource, RedisStreamBroker
 
 from hub.application.delivery.process_build import BuildWorkerHandler
+from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
 from hub.application.delivery.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
@@ -21,6 +25,10 @@ from hub.application.interfaces.delivery import (
 )
 from hub.application.interfaces.provisioning import ProvisioningQueue
 from hub.application.resources.provisioning import ResourceWorkerHandler
+from hub.domain.infrastructure.terraform_stack import TerraformRunStage
+from hub.infra.infrastructure import tasks as _infrastructure_tasks  # noqa: F401
+from hub.infra.infrastructure.taskiq_broker import broker as infrastructure_broker
+from hub.infra.persistence.outbox import enqueue_build_execution, enqueue_terraform_run
 from shared.db.settings import DatabaseSettings
 from shared.outbox import OutboxRelay
 from shared.taskiq.broker import broker
@@ -110,7 +118,15 @@ def _run_isolated_script(script: str, *arguments: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("entrypoint", ("taskiq_worker", "taskiq_scheduler"))
+@pytest.mark.parametrize(
+    "entrypoint",
+    (
+        "taskiq_worker",
+        "taskiq_scheduler",
+        "taskiq_infrastructure_worker",
+        "taskiq_infrastructure_scheduler",
+    ),
+)
 def test_taskiq_entrypoints_do_not_import_api_or_fastapi_composition(entrypoint: str) -> None:
     script = """
 import importlib,sys
@@ -174,6 +190,10 @@ def test_worker_composition_starts_closes_and_can_restart_without_external_conne
         async with container(scope=Scope.REQUEST) as request_container:
             assert isinstance(await request_container.get(BuildWorkerHandler), BuildWorkerHandler)
             assert isinstance(
+                await request_container.get(CustomerWorkflowBuildWorker),
+                CustomerWorkflowBuildWorker,
+            )
+            assert isinstance(
                 await request_container.get(DeploymentWorkerHandler), DeploymentWorkerHandler
             )
             assert await request_container.get(ResourceWorkerHandler | None) is None
@@ -183,6 +203,36 @@ def test_worker_composition_starts_closes_and_can_restart_without_external_conne
     asyncio.run(cycle())
     # A fresh worker process gets a fresh container and engine after restart.
     asyncio.run(cycle())
+
+
+def test_infrastructure_worker_starts_without_general_worker_or_customer_credentials() -> None:
+    from hub.infra.infrastructure.configuration_worker import CustomerVpsConfigurationProcessor
+    from hub.infra.infrastructure.verification_worker import CustomerVpsVerificationProcessor
+    from worker.infrastructure_composition import (
+        close_worker as close_infrastructure_worker,
+    )
+    from worker.infrastructure_composition import (
+        make_infrastructure_worker_container,
+    )
+    from worker.infrastructure_composition import (
+        start_worker as start_infrastructure_worker,
+    )
+
+    async def cycle() -> None:
+        container = make_infrastructure_worker_container()
+        await start_infrastructure_worker(container)
+        assert await container.get(CustomerVpsVerificationProcessor | None) is None
+        assert await container.get(CustomerVpsConfigurationProcessor | None) is None
+        await close_infrastructure_worker(container)
+
+    asyncio.run(cycle())
+
+
+def test_isolated_infrastructure_taskiq_entrypoints_are_in_the_runtime_wheel() -> None:
+    pyproject = tomllib.loads((BACKEND / "pyproject.toml").read_text())
+    included = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["only-include"]
+    assert "src/taskiq_infrastructure_worker.py" in included
+    assert "src/taskiq_infrastructure_scheduler.py" in included
 
 
 def test_outbox_publisher_dispatches_through_taskiq_kicker_with_stable_id() -> None:
@@ -215,15 +265,103 @@ def test_outbox_publisher_dispatches_through_taskiq_kicker_with_stable_id() -> N
     assert calls == [(str(message_id), {"operation_id": "operation-1"})]
 
 
+@pytest.mark.parametrize(
+    ("strategy", "expected_topic"),
+    [
+        ("hub_managed", "developers_hub.delivery.process_build"),
+        ("customer_github_actions", "developers_hub.delivery.process_customer_build"),
+    ],
+)
+def test_build_outbox_routes_by_persisted_execution_strategy(strategy, expected_topic):
+    class Session:
+        statement = None
+
+        async def scalar(self, _query):
+            return strategy
+
+        async def execute(self, statement):
+            self.statement = statement
+
+    session = Session()
+    build_id = uuid4()
+
+    asyncio.run(enqueue_build_execution(session, build_id, 1, datetime.now(UTC)))
+
+    assert session.statement is not None
+    parameters = session.statement.compile(dialect=postgresql.dialect()).params
+    assert parameters["topic"] == expected_topic
+
+
+def test_terraform_outbox_recovery_uses_a_new_dispatch_generation() -> None:
+    run_id = uuid4()
+
+    class Session:
+        statement = None
+
+        async def execute(self, statement):
+            self.statement = statement
+
+    async def enqueue(generation: int) -> dict[str, object]:
+        session = Session()
+        await enqueue_terraform_run(
+            session,
+            run_id,
+            stage=TerraformRunStage.PLAN,
+            dispatch_generation=generation,
+            available_at=datetime.now(UTC),
+        )
+        assert session.statement is not None
+        return session.statement.compile(dialect=postgresql.dialect()).params
+
+    first = asyncio.run(enqueue(0))
+    recovered = asyncio.run(enqueue(1))
+
+    assert first["topic"] == recovered["topic"]
+    assert first["payload"] == recovered["payload"]
+    assert first["id"] != recovered["id"]
+
+
 def test_shared_stream_broker_and_scheduler_register_subdomain_tasks() -> None:
     assert isinstance(broker, RedisStreamBroker)
     assert isinstance(scheduler.sources[0], ListRedisScheduleSource)
     assert broker.find_task("shared.outbox.publish_due") is not None
     assert broker.find_task("devops_platform.resources.process_operation") is not None
     assert broker.find_task("devops_platform.resources.process_operation") is not None
+    assert (
+        infrastructure_broker.find_task("developers_hub.infrastructure.configure_server")
+        is not None
+    )
+    assert (
+        infrastructure_broker.find_task(
+            "developers_hub.infrastructure.recover_server_configurations"
+        )
+        is not None
+    )
+    assert infrastructure_broker.find_task("developers_hub.infrastructure.terraform_plan")
+    assert infrastructure_broker.find_task("developers_hub.infrastructure.terraform_apply")
+    assert (
+        infrastructure_broker.find_task("developers_hub.infrastructure.recover_terraform_runs")
+        is not None
+    )
     assert broker.find_task("developers_hub.delivery.process_build") is not None
     assert broker.find_task("developers_hub.delivery.recover_builds") is not None
+    assert broker.find_task("developers_hub.delivery.process_customer_build") is not None
+    assert broker.find_task("developers_hub.delivery.recover_customer_builds") is not None
+    assert broker.find_task("developers_hub.delivery.cancel_customer_build") is not None
+    assert (
+        broker.find_task("developers_hub.delivery.recover_customer_build_cancellations") is not None
+    )
     assert broker.find_task("developers_hub.delivery.process_deployment") is not None
     assert broker.find_task("developers_hub.delivery.recover_deployments") is not None
     assert broker.find_task("developers_hub.environments.deploy_preview") is not None
     assert broker.find_task("developers_hub.environments.recover_preview_deployments") is not None
+
+
+def test_customer_vps_verification_uses_its_own_stream_and_registered_task() -> None:
+    from hub.infra.infrastructure.taskiq_broker import broker as infrastructure_broker
+    from hub.infra.task_topics import CUSTOMER_VPS_VERIFICATION
+
+    _ = _infrastructure_tasks
+    assert infrastructure_broker.queue_name != broker.queue_name
+    assert infrastructure_broker.consumer_group_name != broker.consumer_group_name
+    assert infrastructure_broker.find_task(CUSTOMER_VPS_VERIFICATION) is not None

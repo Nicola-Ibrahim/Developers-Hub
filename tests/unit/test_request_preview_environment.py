@@ -20,7 +20,7 @@ from hub.domain.environments.instance import EnvironmentInstanceStatus
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.projects.environment import EnvironmentName
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import (
     InfrastructureProvider,
@@ -84,6 +84,10 @@ class Store:
     async def get_project(self, project_id):
         return self.project if self.project.id == project_id else None
 
+    async def lock_environment_definition(self, *, project_id, environment_id):
+        assert self.project.id == project_id
+        assert any(item.id == environment_id for item in self.project.environments)
+
     async def get_environment(self, *, project_id, instance_id):
         instance = self.instances.get(instance_id)
         return instance if instance is not None and instance.project_id == project_id else None
@@ -131,9 +135,8 @@ def configured(state="open", commit="a" * 40):
     project_id, environment_id, user_id = uuid4(), uuid4(), uuid4()
     project = Project.register(
         project_id=project_id,
+        organization_id=uuid4(),
         name=ProjectName("service"),
-        owning_team_id=uuid4(),
-        owning_team_name=TeamName("team"),
         environment_names=(EnvironmentName("preview"),),
         environment_ids=(environment_id,),
     )
@@ -161,7 +164,14 @@ def configured(state="open", commit="a" * 40):
     handler = RequestPreviewEnvironmentHandler(
         integrations=IntegrationStore(),
         github=github,
-        projects=type("Projects", (), {"get": store.get_project})(),
+        projects=type(
+            "Projects",
+            (),
+            {
+                "get": store.get_project,
+                "lock_environment_definition": store.lock_environment_definition,
+            },
+        )(),
         environments=type(
             "Environments",
             (),

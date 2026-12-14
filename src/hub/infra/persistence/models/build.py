@@ -14,6 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared.infra.persistence.base import Base, utc_now
@@ -49,6 +50,31 @@ class BuildRow(Base):
         ),
         CheckConstraint("target_id ~ '^[a-z0-9][a-z0-9_-]{0,99}$'", name="target_id"),
         CheckConstraint(
+            "execution_strategy IN ('hub_managed','customer_github_actions')",
+            name="execution_strategy",
+        ),
+        CheckConstraint(
+            "(execution_strategy = 'hub_managed' AND target_id <> 'github-actions') OR "
+            "(execution_strategy = 'customer_github_actions' AND target_id = 'github-actions')",
+            name="execution_strategy_target",
+        ),
+        CheckConstraint(
+            "external_workflow_run_id IS NULL OR external_workflow_run_id ~ '^[0-9]{1,20}$'",
+            name="external_workflow_run_id",
+        ),
+        CheckConstraint(
+            "external_cancel_confirmed_at IS NULL OR (status = 'cancelled' AND "
+            "execution_strategy = 'customer_github_actions' AND started_at IS NOT NULL AND "
+            "external_cancel_confirmed_at >= completed_at)",
+            name="external_cancel_confirmation",
+        ),
+        CheckConstraint(
+            "(execution_strategy = 'hub_managed' AND external_workflow_run_id IS NULL) OR "
+            "(execution_strategy = 'customer_github_actions' AND "
+            "(status != 'succeeded' OR external_workflow_run_id IS NOT NULL))",
+            name="external_run_strategy_state",
+        ),
+        CheckConstraint(
             "artifact_digest IS NULL OR artifact_digest ~ '^sha256:[0-9a-f]{64}$'",
             name="artifact_digest",
         ),
@@ -78,8 +104,11 @@ class BuildRow(Base):
             name="lifecycle_state",
         ),
         CheckConstraint(
-            "(status = 'running' AND claim_token IS NOT NULL AND claim_expires_at IS NOT NULL) "
-            "OR (status != 'running' AND claim_token IS NULL AND claim_expires_at IS NULL)",
+            "(status = 'running' AND execution_strategy = 'hub_managed' "
+            "AND claim_token IS NOT NULL AND claim_expires_at IS NOT NULL) OR "
+            "(status = 'running' AND execution_strategy = 'customer_github_actions' "
+            "AND claim_token IS NULL AND claim_expires_at IS NULL) OR "
+            "(status != 'running' AND claim_token IS NULL AND claim_expires_at IS NULL)",
             name="worker_claim_state",
         ),
         CheckConstraint(
@@ -92,9 +121,26 @@ class BuildRow(Base):
             ondelete="RESTRICT",
             name="fk_build_project_repository",
         ),
+        ForeignKeyConstraint(
+            ["project_id", "service_id", "repository_id"],
+            ["services.project_id", "services.id", "services.repository_id"],
+            ondelete="RESTRICT",
+            name="fk_build_service_configuration",
+        ),
+        CheckConstraint(
+            "(service_id IS NULL AND service_configuration_revision IS NULL "
+            "AND service_configuration IS NULL) OR "
+            "(service_id IS NOT NULL AND service_configuration_revision >= 1 "
+            "AND service_configuration IS NOT NULL)",
+            name="service_configuration_state",
+        ),
         UniqueConstraint("project_id", "repository_id", "id", name="uq_build_scope_identity"),
+        UniqueConstraint(
+            "repository_id", "external_workflow_run_id", name="uq_builds_repository_external_run"
+        ),
         Index("ix_builds_project_created", "project_id", "created_at"),
         Index("ix_builds_repository_status", "repository_id", "status"),
+        Index("ix_builds_external_recovery", "execution_strategy", "status", "created_at"),
         Index("ix_builds_status_claim_expiry_created", "status", "claim_expires_at", "created_at"),
     )
 
@@ -103,7 +149,15 @@ class BuildRow(Base):
     repository_id: Mapped[UUID] = mapped_column(
         ForeignKey("connected_repositories.id", ondelete="RESTRICT")
     )
+    service_id: Mapped[UUID | None] = mapped_column()
+    service_configuration_revision: Mapped[int | None] = mapped_column(Integer)
+    service_configuration: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     target_id: Mapped[str] = mapped_column(String(100))
+    execution_strategy: Mapped[str] = mapped_column(
+        String(32), default="hub_managed", server_default="hub_managed"
+    )
+    external_workflow_run_id: Mapped[str | None] = mapped_column(String(20))
+    external_cancel_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_commit_sha: Mapped[str] = mapped_column(String(64))
     configuration_digest: Mapped[str] = mapped_column(String(64))
     architecture: Mapped[str] = mapped_column(String(30))

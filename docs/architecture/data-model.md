@@ -12,9 +12,16 @@ config:
   theme: dark
 ---
 erDiagram
+    organizations ||--o{ organization_memberships : includes
+    organizations ||--o{ customer_vps : manages
+    customer_vps ||--o{ customer_vps_verifications : verifies
+    customer_vps ||--o{ customer_vps_configurations : configures
+    organizations ||--o{ projects : owns
+    projects ||--o| project_onboardings : tracks
+    users ||--o{ organization_memberships : joins
+    users ||--o{ organization_invitations : receives
     users ||--o{ memberships : has
     projects ||--o{ memberships : contains
-    teams o|--o{ projects : owns
     users ||--o{ sessions : opens
     users ||--o{ password_setups : receives
     users {
@@ -25,13 +32,88 @@ erDiagram
         int security_version
         datetime created_at
     }
-    projects {
+    organizations {
         uuid id PK
         string name
-        uuid owning_team_id FK
-        boolean configured
+        boolean active
+        int max_projects "nullable admission cap"
+        int max_members "nullable admission cap"
+        datetime created_at
+    }
+    organization_memberships {
+        uuid organization_id PK, FK
+        uuid user_id PK, FK
+        string role
+        boolean active
+        datetime joined_at
+    }
+    organization_invitations {
+        uuid id PK
+        uuid organization_id FK
+        uuid user_id FK
+        uuid invited_by FK
+        string role
+        datetime expires_at
+        datetime accepted_at
+    }
+    customer_vps {
+        uuid id PK
+        uuid organization_id FK
+        string name
+        string hostname
+        int port
+        string username
+        string host_key_fingerprint
+        string status
+        int version
+        datetime verified_at
+        json inspection
+        bytes credential_ciphertext
+        string credential_key_id
+    }
+    customer_vps_configurations {
+        uuid id PK
+        uuid organization_id FK
+        uuid server_id FK
+        int expected_server_version
+        string status
+        int attempts
+        int dispatch_generation
+        datetime next_attempt_at
+        datetime deadline_at
+        uuid claim_token
+        datetime claim_expires_at
+        datetime completed_at
+        string error_code
+    }
+    projects {
+        uuid id PK
+        uuid organization_id FK
+        string name
+    }
+    project_onboardings {
+        uuid id PK
+        uuid project_id UK, FK
+        uuid organization_id FK
+        string stage
+        int revision
+        string blueprint_id
+        string blueprint_version
+        uuid service_id FK
+        uuid development_environment_id FK
+        uuid production_environment_id FK
+        uuid development_server_id FK
+        uuid production_server_id FK
+        jsonb parameters
+        int configuration_pull_request_number
+        string configuration_branch
+        string configuration_pull_request_url
+        string configuration_head_commit_sha
+        datetime completed_at
+        uuid completion_deployment_id FK
     }
     memberships {
+        uuid organization_id FK
         uuid user_id PK, FK
         uuid project_id PK, FK
         string role
@@ -62,6 +144,16 @@ erDiagram
     }
 ```
 
+Every project has exactly one organization owner. Project names are unique within that organization. Project memberships carry the same organization key and use composite foreign keys to both the owned project and organization membership. An organization invitation only grants organization membership after the invited existing account accepts; project roles remain separate, so organization membership never grants access to every project. Platform beta invitations are stored separately in Identity and create accounts only when a one-time invitation secret is redeemed.
+
+Organizations may set independent project and member admission caps through `PUT /api/v1/organizations/{organization_id}/admission-limits`; a `null` value removes that cap. Project creation and invitation issuance lock the organization row before checking usage. Unexpired invitations reserve member seats, and invitation acceptance rechecks the cap. These controls do not replace per-project resource quotas. The new nullable columns preserve existing organizations without imposing invented defaults; migration `b17e3c9a6d42` adds the caps without rewriting prior migration history.
+
+Organization members can list active membership through `GET /api/v1/organizations/{organization_id}/members`. Only the current owner can transfer ownership through `POST /api/v1/organizations/{organization_id}/ownership/transfer`; the successor must be an active organization member. Hub locks that Identity account before the organization so a concurrent account deactivation cannot leave the organization without an active owner. The transfer promotes the successor and demotes the previous owner to administrator within the Module's single ACTION transaction.
+
+`customer_vps` rows are scoped by an organization foreign key and unique server name. SSH credential bytes are encrypted and nullable only after management disconnection. A database check constraint ties the credential lifecycle to server status; another requires an inspection record for verified servers. Migration `3c7a91f4b2d8` adds the customer target table without changing existing migration history.
+
+Each project receives one onboarding row atomically with project creation. Migration `6b3f2a9d8c10` backfills existing projects to revision-zero drafts. Accepted blueprint selections persist the immutable blueprint ID and version, service, persistent environment, organization-owned VPS identities, DNS parameters, and the SSH host-key fingerprints verified at selection time. Composite foreign keys enforce that selected services and environments belong to the project and selected servers belong to the same organization as that project. Migration `7c4e1b9a2d60` adds the version-controlled configuration pull request reference, branch, URL, and exact head commit SHA; optimistic revisions protect updates to this progress. The `configuration_accepted` stage is reached only after a project administrator's command independently verifies a current-head approval and merged GitHub pull request. Migration `9af2c17d3e50` expands the persisted lifecycle check to include this state, and migration `a6b0d1e4c832` backfills the verified host-key fingerprints into existing blueprint selections. Migration `c48d2a7f1e63` records the first health-verified production deployment as onboarding completion and constrains its deployment identity to the project's selected production environment; existing successful production deployments are backfilled.
+
 ## Projects and repository integrations
 
 ```mermaid
@@ -71,10 +163,14 @@ config:
 ---
 erDiagram
     projects ||--o{ project_environments : defines
+    organizations ||--o{ project_environments : scopes
+    customer_vps o|--o{ project_environments : hosts
     projects ||--o{ platform_connectors : owns
     projects ||--o{ connected_repositories : contains
+    projects ||--o{ services : deploys
     users ||--o{ platform_connectors : connects
     platform_connectors ||--o{ connected_repositories : provides
+    connected_repositories ||--o{ services : sources
     users ||--o{ repository_accesses : receives
     connected_repositories ||--o{ repository_accesses : grants
     memberships ||--o{ repository_accesses : qualifies
@@ -85,12 +181,32 @@ erDiagram
         uuid connected_by FK
         boolean connected
     }
+    project_environments {
+        uuid id PK
+        uuid organization_id FK
+        uuid project_id FK
+        string name
+        string lifetime
+        int maximum_lifetime_seconds
+        uuid customer_server_id FK
+        string domain
+    }
     connected_repositories {
         uuid id PK
         uuid project_id FK
         uuid connector_id FK
         string provider
         boolean connected
+    }
+    services {
+        uuid id PK
+        uuid project_id FK
+        uuid repository_id FK
+        string service_name
+        int configuration_revision
+        jsonb specification
+        datetime created_at
+        datetime updated_at
     }
     repository_accesses {
         uuid repository_id PK, FK
@@ -102,6 +218,8 @@ erDiagram
 
 Repository access assignments carry the project identity and use composite foreign keys to both the connected repository and project membership. This prevents cross-project grants and removes assignments in the same database transaction when a project membership or repository is deleted. Migration `e4b85c2a9170` backfills project scope and removes stale assignments without a matching membership.
 
+Each project service has a stable identity, a connected source repository, and an incrementing configuration revision. The composite source foreign key prevents associating a repository from a different project; the project-scoped unique name prevents collisions inside one project.
+
 Disconnecting a provider revokes its stored credential, disconnects every linked repository, revokes their repository access assignments, and retains connector and repository identities. Disconnecting an individual repository has the same repository-level effect and retains its row and delivery history. Reconnecting a connector reactivates only that connector; each repository must be deliberately reconnected and its access assignments granted again. Migrations `6f14c9a2b803` and `8b104f3d9c62` persist the lifecycle state. Repository reconnect preserves the existing repository identity.
 
 Connector authorization material is stored in `platform_connectors.credential_ciphertext`, encrypted with connector identity as authenticated context and tagged with its encryption key ID. The payload can hold a provider access token or a GitHub App installation ID. Migration `91f26a8c4d30` renames the former `access_token_ciphertext` column without rewriting its bytes; legacy encrypted token payloads remain readable.
@@ -111,6 +229,12 @@ Connector authorization material is stored in `platform_connectors.credential_ci
 The Resource aggregate owns its opaque provider identity and endpoint lifecycle facts. Provider adapters return the verified provider identity with readiness observations; application handlers apply it through domain behavior, and persistence maps the resulting aggregate state.
 
 Resource specifications are typed by resource kind. `DatabaseSpecification` stores the approved PostgreSQL version and capacity; `VirtualMachineSpecification` additionally pins the approved AMI ID, AMI owner, and network-profile ID. The persistence mapper records a specification discriminator and kind-specific values in the existing JSON configuration column. Legacy rows without a discriminator reconstruct as database resources; a VM worker rejects a retry whose accepted image or network profile no longer matches the configured target.
+
+When a resource names a project environment, a composite foreign key requires that environment to belong to the same project as the resource. Migration `6ce4b5a2d109` checks existing rows before adding this constraint and aborts with a repair instruction if it finds a cross-project reference.
+
+Idempotency keys are unique per user, project, and route. Composite foreign keys also require the recorded resource to belong to that project and the recorded operation to belong to that resource. Migration `91f0ca6d2e83` validates existing records before adding these relationships.
+
+Projects belong directly to organizations. They can exist before environments, repositories, services, and delivery setup are complete; onboarding and service records carry those separate lifecycle states. Migration `ab92f16c4d30` removes the unused legacy team table and project configuration flag while retaining projects, memberships, and environments.
 
 ```mermaid
 ---
@@ -158,6 +282,8 @@ erDiagram
         uuid repository_id FK
         string source_commit_sha
         string configuration_digest
+        string execution_strategy
+        string external_workflow_run_id
         string dockerfile_path
         string build_context
         string status
@@ -176,11 +302,11 @@ In the domain model, `Resource.created_at` is derived from `ResourceLease.create
 
 ## Build lifecycle domain model
 
-The delivery domain now models a build as a generation-fenced lifecycle over a fixed project, repository, approved image-build target, source commit, build-configuration digest, and target architecture. Admission requires the selected `InfrastructureTarget` to be available and advertise `image_build`; the persisted target ID records the selection. An OCI artifact is accepted only when its build identity, source revision, configuration, architecture, and timestamps match that build. Only a successful build exposes a deployable artifact; retry increments the generation so late results from an earlier attempt are rejected. Project and repository scoped build list/get queries expose lifecycle progress without exposing source credentials or provider internals. The build logs endpoint returns only the current generation's sanitized 64 KiB output tail; logs are stored separately from build domain state and committed atomically with the attempt transition. Queued and running builds can be cancelled; cancelling a running build revokes its database claim, and the worker heartbeat closes the active remote Docker build or registry-push response. Fencing prevents a late provider result from changing the cancelled build. A linked active preview environment records a safe `build_cancelled` failure in the same action transaction. Manual retries create a new generation and persist its outbox message in the same action transaction.
+The delivery domain models a build as a generation-fenced lifecycle over a fixed project, repository, execution strategy, source commit, build-configuration digest, and target architecture. Hub-managed builds require an available image-build target; customer-workflow builds pin a service configuration and persist their external run identity without holding a long-lived worker claim. OCI artifacts are accepted only when their build identity, source revision, configuration, architecture, and timestamps match. Only a successful build exposes a deployable artifact; retry increments the generation so late results from an earlier attempt are rejected. Project and repository scoped build list/get queries expose lifecycle progress and execution strategy without exposing source credentials. The build logs endpoint returns only the current generation's sanitized 64 KiB output tail; logs are stored separately from build domain state and committed atomically with the attempt transition. Managed running builds can be cancelled by revoking their database claim. Cancelling a customer workflow build persists the cancellation outbox message atomically; a worker repeatedly requests provider cancellation and persists terminal confirmation before retry is allowed. Manual retries create a new generation and persist their outbox message in the same action transaction.
 
-Build lifecycle state and its owned immutable artifact are persisted in the `builds` table by migrations `c6a902d813fe`, `47b13d0e9a2c`, and `af21b7c9d630`. Each accepted build retains its repository-relative Dockerfile and build-context paths; the domain validates traversal, absolute paths, invalid separators, and that the Dockerfile is inside the selected context. These accepted inputs are immutable through lifecycle transitions. Optimistic aggregate versions and the build generation fence stale attempts; worker claim tokens and expirations fence duplicate workers and allow expired claims to be recovered. A composite foreign key ensures the repository belongs to the build's project. `GetSourceArchiveQuery` resolves connector access for the scoped repository and requests only the immutable commit SHA; its external operation is protected by OPA. The GitHub adapter bounds archive transfer and expansion and rejects ZIP traversal and non-regular entries. The Taskiq build worker uses a short source-credential read transaction, retrieves the pinned source outside the transaction, and delegates to a dedicated HTTPS/mTLS Docker endpoint. The adapter packages only the selected context and applies build-step network, CPU, and memory limits; registry credentials are supplied only during artifact publication. `BuildWorkerHandler` constructs the claim, applies domain start/reclaim, heartbeat, success, failure, and retry behavior, then asks the persistence adapter to compare and store the resulting aggregate. The adapter does not choose retry policy or construct artifact state; it atomically stores a required retry outbox message when the handler supplies a retry time. Unit and mocked-adapter tests cover these paths; the configured remote Docker host and registry have not been tested live. Operators must also enforce host egress controls for base-image retrieval and remote `ADD` sources.
+Build lifecycle state and its owned immutable artifact are persisted in `builds` by migrations `c6a902d813fe`, `47b13d0e9a2c`, `af21b7c9d630`, `8d9f3c1a6b27`, and `c2d3e4f5a6b7`. Migration `c2d3e4f5a6b7` adds execution strategy and an optional external workflow run ID while preserving the original migration history. Each accepted build retains repository-relative Dockerfile and build-context paths validated against traversal and path escape. Optimistic versions and generation fencing reject stale attempts. Hub-managed claim tokens fence duplicate workers and recover expired claims; customer-owned workflow builds use versioned poll outbox messages and release the worker between observations. A composite foreign key ensures the repository belongs to the build's project. GitHub connector access is read in a short credential transaction; workflow dispatch and observation happen after it closes. Hub records success only after matching the run ID, build ID, source, configuration, and immutable image digest. Both execution strategies have unit and fake-provider coverage; neither GitHub Actions nor a managed remote Docker target has been exercised live. Operators must enforce host egress controls for managed build base-image retrieval and remote `ADD` sources.
 
-Project environment definitions own a maximum temporary-instance lifetime (one day by default, capped at 30 days). Administrators can update it through `PUT /api/v1/projects/{project_id}/environments/{environment_id}/policy`; migration `d402e7a5f16c` backfills existing definitions with the one-day default. `EnvironmentInstance.request()` takes the definition itself and derives the maximum expiry from it, so callers cannot supply a contradictory project or lifetime-policy fact.
+Project environment definitions now declare an explicit `ephemeral` or `persistent` lifetime. Existing definitions migrate as ephemeral with their existing one-day default and 30-day cap (`d402e7a5f16c`, `91d7c2a4e6f8`). Ephemeral definitions retain the bounded maximum lifetime policy; persistent definitions store no automatic lifetime. A persistent environment may be assigned one organization-owned VPS and public DNS name during blueprint selection; composite foreign keys prevent cross-organization assignment, and one VPS cannot host two environments in the same project. Migration `e57a9c31d4b8` backfills organization ownership before enforcing these constraints. The policy route updates lifetime only when no environment instances or active leased resources exist. Resource admission and lifetime changes lock the environment definition in compatible order, preventing a concurrent request from attaching a leased resource while it becomes persistent. The expired-resource worker also excludes any resource attached to a persistent environment as a defensive guard. Preview creation and `EnvironmentInstance.request()` reject persistent definitions, so persistent destinations cannot accidentally enter preview expiry cleanup. Persistent service deployments pin immutable build artifacts, use distinct development and production destinations, and update the active release only after successful external workflow observation.
 
 `DeploymentSpecification` validates repository-relative Dockerfile and build-context paths, the application port, health-check path, resource requests, supported database dependencies, opaque secret references, preview lifetime, and target identity. A preview request may persist it on the environment instance as an accepted deployment plan; build-only previews may omit it. Repository paths are checked against unsafe archive entries by the isolated build workspace.
 
@@ -191,6 +317,8 @@ A build-only preview becomes ready once its build and dependencies are ready, wi
 Deployment endpoint values are parsed as HTTPS URLs and reject credentials, invalid authorities and ports, malformed percent escapes, control characters, query strings, and fragments. Deployment and build terminal states also require provider references and start timestamps to agree; retries cannot be scheduled before the previous attempt has completed.
 
 ## Outbox reference
+
+Customer VPS registrations are stored in `customer_vps`; the API and `SshPrivateKey` value object cap management keys at 16 KiB, and encrypted key ciphertext is bound to the row's organization and server IDs. `customer_vps_verifications` stores durable, retryable verification operations and has a composite foreign key to the same organization-owned server. A partial unique index allows only one pending or running verification per target.
 
 ```mermaid
 ---

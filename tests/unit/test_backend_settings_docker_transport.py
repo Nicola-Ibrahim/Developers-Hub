@@ -4,6 +4,7 @@ import os
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 import hub.infra.provisioning.adapters.aws_ec2_vm as aws_ec2_provider
@@ -83,6 +84,27 @@ def test_github_app_identity_and_private_key_are_optional_but_paired():
         BackendSettings(**values(github_app_id="12345"))
     with pytest.raises(ValidationError, match="numeric"):
         BackendSettings(**values(github_app_id="not-numeric", github_app_private_key="key"))
+
+
+def test_customer_server_credential_key_is_optional_but_paired_and_has_safe_key_id():
+    credential_key = Fernet.generate_key().decode()
+    configured = BackendSettings(
+        **values(
+            customer_server_credential_key=credential_key,
+            customer_server_credential_key_id="customer-ssh-v1",
+        )
+    )
+    assert configured.customer_server_credential_key is not None
+    assert configured.customer_server_credential_key_id == "customer-ssh-v1"
+    with pytest.raises(ValidationError, match="configured together"):
+        BackendSettings(**values(customer_server_credential_key=credential_key))
+    with pytest.raises(ValidationError, match="key ID is invalid"):
+        BackendSettings(
+            **values(
+                customer_server_credential_key=credential_key,
+                customer_server_credential_key_id="invalid key id",
+            )
+        )
 
 
 def test_docker_target_identity_is_operator_configurable() -> None:

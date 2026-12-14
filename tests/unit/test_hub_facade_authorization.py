@@ -9,7 +9,15 @@ from handler_registries import HUB_HANDLERS
 from hub.application.delivery.list_workflows import ListWorkflowsQuery
 from hub.application.integrations.connect_repository import ConnectRepositoryCommand
 from hub.application.integrations.list_repositories import ListRepositoriesQuery
+from hub.application.integrations.review_source_import import (
+    ReviewSourceImportHandler,
+    ReviewSourceImportQuery,
+)
 from hub.application.projects.get_project import GetProjectHandler, GetProjectQuery
+from hub.application.projects.get_project_summary import (
+    GetProjectSummaryHandler,
+    GetProjectSummaryQuery,
+)
 from hub.application.shared.external_execution import ExternalCall
 from hub.infra.facade import HubFacade
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
@@ -113,23 +121,24 @@ class _Reader:
 
 
 class _Authorizer:
-    def __init__(self, allowed):
+    def __init__(self, allowed, visibility=None):
         self.allowed = allowed
+        self.visibility = visibility
         self.requests = []
         self.container = None
 
     async def evaluate(self, request):
         assert self.container.in_transaction
         self.requests.append(request)
-        return AuthorizationDecision(self.allowed, "unit-test")
+        return AuthorizationDecision(self.allowed, "unit-test", visibility=self.visibility)
 
 
-def _facade(identity_result, *, allowed=True):
+def _facade(identity_result, *, allowed=True, visibility=None, handler_type=GetProjectHandler):
     user_id = identity_result.value.user_id if identity_result.is_ok else uuid4()
     project_id = uuid4()
     identity = _Identity(identity_result)
     reader = _Reader(user_id, project_id)
-    authorizer = _Authorizer(allowed)
+    authorizer = _Authorizer(allowed, visibility)
     calls = []
 
     class Handler:
@@ -137,11 +146,37 @@ def _facade(identity_result, *, allowed=True):
             calls.append(query)
             return "project-view"
 
-    container = _Container(reader, authorizer, Handler())
+    container = _Container(reader, authorizer, Handler(), handler_type)
     reader.container = authorizer.container = container
     credentials = RequestCredentials(SessionCredentials("browser-jwt"))
     facade = HubFacade(container, identity, credentials, HUB_HANDLERS)
     return facade, identity, reader, authorizer, calls, container, user_id, project_id
+
+
+def test_project_summary_uses_only_the_opa_service_visibility_scope():
+    facade, _, _, _, calls, _, _, project_id = _facade(
+        Result.ok(AuthenticatedPrincipal(uuid4(), uuid4())),
+        visibility="all",
+        handler_type=GetProjectSummaryHandler,
+    )
+
+    result = asyncio.run(facade.query(GetProjectSummaryQuery(project_id=project_id)))
+
+    assert result.is_ok
+    assert calls[0].visibility == "all"
+
+
+def test_project_summary_fails_closed_when_opa_omits_service_visibility():
+    facade, _, _, _, calls, container, _, project_id = _facade(
+        Result.ok(AuthenticatedPrincipal(uuid4(), uuid4())),
+        handler_type=GetProjectSummaryHandler,
+    )
+
+    result = asyncio.run(facade.query(GetProjectSummaryQuery(project_id=project_id)))
+
+    assert result.is_fail
+    assert calls == []
+    assert container.commits == 0
 
 
 def test_hub_stops_when_identity_rejects_browser_session():
@@ -175,6 +210,46 @@ def test_opa_denial_prevents_handler_and_transaction_commit():
     assert result.is_fail
     assert calls == []
     assert container.commits == 0
+
+
+def test_opa_denial_prevents_source_archive_inspection():
+    user_id, project_id = uuid4(), uuid4()
+    identity = _Identity(Result.ok(AuthenticatedPrincipal(user_id, uuid4())))
+    reader = _Reader(user_id, project_id)
+    authorizer = _Authorizer(False)
+    calls = []
+
+    class Handler:
+        async def prepare_external(self, query):
+            calls.append(query)
+            return ExternalCall(lambda: _not_executed())
+
+    async def _not_executed():
+        raise AssertionError("archive inspection must not happen after OPA denial")
+
+    container = _Container(reader, authorizer, Handler(), ReviewSourceImportHandler)
+    reader.container = authorizer.container = container
+    facade = HubFacade(
+        container,
+        identity,
+        RequestCredentials(SessionCredentials("browser-jwt")),
+        HUB_HANDLERS,
+    )
+
+    result = asyncio.run(
+        facade.query(
+            ReviewSourceImportQuery(
+                project_id=project_id,
+                connector_id=uuid4(),
+                archive=b"source bytes",
+            )
+        )
+    )
+
+    assert result.is_fail
+    assert calls == []
+    assert container.commits == 0
+    assert authorizer.requests[0].action == "integrations.source_import.review"
 
 
 def test_authorized_query_dispatches_with_trusted_actor_inside_action():

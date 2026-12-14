@@ -9,6 +9,7 @@ from hub.domain.delivery.build import Build
 from hub.domain.delivery.deployment import (
     ApplicationEndpoint,
     Deployment,
+    DeploymentExecutionStrategy,
     DeploymentRetryPolicy,
     DeploymentStatus,
 )
@@ -21,6 +22,12 @@ from hub.domain.delivery.specification import (
     SecretReference,
 )
 from hub.domain.errors import DomainError, TransitionViolation
+from hub.domain.projects.environment import (
+    Environment,
+    EnvironmentDomain,
+    EnvironmentLifetime,
+    EnvironmentName,
+)
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import (
     InfrastructureProvider,
@@ -460,3 +467,121 @@ def test_deployment_persistence_mapping_roundtrips_specification_and_endpoint():
 
     assert restored == ready
     assert restored.specification.environment == ready.specification.environment
+
+
+def _successful_customer_build(project_id):
+    specification = DeploymentSpecification(
+        service_name="api",
+        dockerfile="Dockerfile",
+        build_context=".",
+        port=8000,
+        health_check=ApplicationHealthCheck("/health"),
+        resources=ApplicationResources(cpu_millis=500, memory_bytes=1024**3),
+        dependencies=(),
+        environment=(),
+        preview_enabled=False,
+        preview_lifetime_hours=None,
+        target_id="customer-vps",
+    )
+    accepted = Build.accept_customer_workflow(
+        build_id=uuid4(),
+        project_id=project_id,
+        repository_id=uuid4(),
+        source_revision=SourceRevision("d" * 40),
+        architecture="linux_amd64",
+        now=NOW,
+        dockerfile_path="Dockerfile",
+        build_context=".",
+        service_id=uuid4(),
+        service_configuration_revision=1,
+        service_configuration=specification,
+    )
+    started = accepted.start_external(generation=1, now=NOW + timedelta(seconds=1))
+    observed = started.record_external_workflow_run(run_id="9001")
+    artifact = OciImageArtifact(
+        id=uuid4(),
+        build_id=accepted.id,
+        project_id=accepted.project_id,
+        repository_id=accepted.repository_id,
+        source_revision=accepted.source_revision,
+        configuration_digest=accepted.configuration_digest,
+        architecture=accepted.architecture,
+        registry="ghcr.io",
+        image_repository="customer/api",
+        digest="sha256:" + "e" * 64,
+        created_at=NOW + timedelta(seconds=2),
+    )
+    return observed.succeed_external(artifact=artifact, now=NOW + timedelta(seconds=3))
+
+
+def test_customer_workflow_persistent_deployment_tracks_external_run_and_health():
+    project_id = uuid4()
+    environment = Environment(
+        id=uuid4(),
+        project_id=project_id,
+        name=EnvironmentName("production"),
+        maximum_lifetime_seconds=None,
+        lifetime=EnvironmentLifetime.PERSISTENT,
+    ).assign_customer_server(
+        server_id=uuid4(),
+        domain=EnvironmentDomain("api.example.com"),
+    )
+    requested = Deployment.request_customer_workflow(
+        deployment_id=uuid4(),
+        environment=environment,
+        build=_successful_customer_build(project_id),
+        now=NOW + timedelta(seconds=4),
+    )
+    assert requested.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+    assert requested.environment_id is None
+    assert requested.project_environment_id == environment.id
+    assert deployment_from_row(deployment_row_from_state(requested)) == requested
+
+    started = requested.start_external(generation=1, now=NOW + timedelta(seconds=5))
+    observed = started.record_external_workflow_run(run_id="9002")
+    verifying = observed.record_external_endpoint(
+        endpoint=ApplicationEndpoint(
+            "https://api.example.com",
+            f"release-{requested.id.hex}",
+        ),
+        now=NOW + timedelta(seconds=10),
+        next_observation_at=NOW + timedelta(seconds=15),
+    )
+    ready = verifying.verify_external_health(healthy=True, now=NOW + timedelta(seconds=20))
+
+    assert ready.status is DeploymentStatus.READY
+    assert ready.public_endpoint is not None
+    assert ready.external_workflow_run_id == "9002"
+    assert ready.claim_token is None
+    assert ready.next_observation_at is None
+    assert deployment_from_row(deployment_row_from_state(ready)) == ready
+
+
+def test_customer_workflow_failure_and_retry_keep_persistent_release_separate_from_cleanup():
+    project_id = uuid4()
+    environment = Environment(
+        uuid4(), project_id, EnvironmentName("development"), None, EnvironmentLifetime.PERSISTENT
+    ).assign_customer_server(
+        server_id=uuid4(),
+        domain=EnvironmentDomain("dev.example.com"),
+    )
+    requested = Deployment.request_customer_workflow(
+        deployment_id=uuid4(),
+        environment=environment,
+        build=_successful_customer_build(project_id),
+        now=NOW + timedelta(seconds=4),
+    )
+    started = requested.start_external(generation=1, now=NOW + timedelta(seconds=5))
+    failed = started.fail_external(
+        failure_code="workflow_failed",
+        now=NOW + timedelta(seconds=10),
+    )
+    retried = failed.retry(now=NOW + timedelta(seconds=11), max_attempts=3)
+
+    assert failed.status is DeploymentStatus.FAILED
+    assert retried.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+    assert retried.project_environment_id == environment.id
+    assert retried.external_workflow_run_id is None
+    assert retried.next_observation_at is None
+    with pytest.raises(TransitionViolation, match="explicit destructive operation"):
+        failed.request_deletion(now=NOW + timedelta(seconds=12))

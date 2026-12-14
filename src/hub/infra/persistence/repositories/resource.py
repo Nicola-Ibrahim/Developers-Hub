@@ -52,6 +52,21 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
         self._locked_resources: dict[UUID, ResourceRow] = {}
         self._locked_operations: dict[UUID, Operation] = {}
 
+    async def has_active_resources_for_environment(
+        self, *, project_id: UUID, environment_id: UUID
+    ) -> bool:
+        try:
+            count = await self._session.scalar(
+                select(func.count(ResourceRow.id)).where(
+                    ResourceRow.project_id == project_id,
+                    ResourceRow.environment_id == environment_id,
+                    ResourceRow.status != "deleted",
+                )
+            )
+            return bool(count)
+        except SQLAlchemyError as exc:
+            raise ledger_unavailable() from exc
+
     async def initialize_project_quota(self, project_id: UUID, capacity: Capacity) -> None:
         budget = await self._session.get(QuotaBudget, ("project", str(project_id)))
         if budget is None:
@@ -337,13 +352,15 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
         """Lock and return project, environment, and capacity facts for domain admission."""
         try:
             registration = await self._session.scalar(
-                select(ProjectRow).where(ProjectRow.id == project_id).with_for_update(read=True)
+                select(ProjectRow).where(ProjectRow.id == project_id)
             )
             environment = await self._session.scalar(
-                select(ProjectEnvironmentRow).where(
+                select(ProjectEnvironmentRow)
+                .where(
                     ProjectEnvironmentRow.id == resource.environment_id,
                     ProjectEnvironmentRow.project_id == project_id,
                 )
+                .with_for_update(read=True)
             )
             quota_keys = sorted(
                 (("project", str(project_id)), ("target", resource.specification.target_id))
@@ -391,7 +408,6 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
                 target_id=resource.specification.target_id,
                 project_usage=project_usage,
                 project_exists=registration is not None,
-                project_configured=registration is not None and registration.configured,
                 environment_exists=environment is not None,
                 environment_maximum_lifetime_seconds=(
                     environment.maximum_lifetime_seconds if environment is not None else None

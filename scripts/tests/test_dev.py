@@ -129,7 +129,7 @@ class DeveloperCommandTests(unittest.TestCase):
         result = self.run_command("up")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text()
-        self.assertIn(" build api opa", calls)
+        self.assertIn(" build api opa infrastructure-worker", calls)
         self.assertIn(
             "--project-name devops-hub up -d --wait --remove-orphans",
             calls,
@@ -164,7 +164,12 @@ class DeveloperCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text()
         self.assertIn("up -d --wait --remove-orphans postgres opa migrate api", calls)
-        self.assertIn("stop task-worker task-scheduler redis", calls)
+        self.assertIn(
+            "stop task-worker task-scheduler infrastructure-worker infrastructure-scheduler redis",
+            calls,
+        )
+        self.assertIn(" build api opa\n", calls)
+        self.assertNotIn("build api opa infrastructure-worker", calls)
         self.assertNotIn("up -d --wait --remove-orphans\n", calls)
 
     def test_clean_is_preview_first_and_refuses_symlink(self):
@@ -274,7 +279,7 @@ class DeveloperCommandTests(unittest.TestCase):
             self.log.read_text(),
             (self.command_log.read_text() if self.command_log.exists() else "") + result.stderr,
         )
-        self.assertIn(" build api opa", self.log.read_text())
+        self.assertIn(" build api opa infrastructure-worker", self.log.read_text())
         self.assertNotIn("profile", result.stderr.lower())
         self.assertNotIn("worker startup", result.stdout.lower())
 

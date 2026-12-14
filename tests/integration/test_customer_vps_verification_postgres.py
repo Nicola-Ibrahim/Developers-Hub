@@ -1,0 +1,176 @@
+"""PostgreSQL durability and tenant constraints for customer VPS verification."""
+
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from conftest import add_test_organization
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+from test_foundation_postgres import async_engine_for
+
+from hub.domain.infrastructure.server import CustomerVps
+from hub.domain.infrastructure.server_configuration import ServerConfigurationOperation
+from hub.domain.infrastructure.server_verification import ServerVerificationOperation
+from hub.infra.persistence.models.infrastructure import CustomerVpsRow
+from hub.infra.persistence.outbox import (
+    SqlAlchemyServerConfigurationScheduler,
+    SqlAlchemyServerVerificationScheduler,
+)
+from hub.infra.persistence.repositories.infrastructure import (
+    SQLAlchemyCustomerVpsRepository,
+    SQLAlchemyServerConfigurationRepository,
+    SQLAlchemyServerVerificationRepository,
+)
+from hub.infra.task_topics import CUSTOMER_VPS_CONFIGURATION, CUSTOMER_VPS_VERIFICATION
+from identity.infra.persistence.models.user import UserRow
+from shared.outbox.model import OutboxMessage
+
+pytestmark = pytest.mark.postgres
+
+
+def test_vps_verification_operation_and_outbox_share_one_transaction(postgres_engine):
+    owner_id, organization_id, server_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(UTC)
+    with Session(postgres_engine) as session, session.begin():
+        add_test_organization(session, owner_id, organization_id)
+        session.add(UserRow(id=owner_id, username=f"vps-owner-{owner_id}"))
+
+    server = CustomerVps.register(
+        server_id=server_id,
+        organization_id=organization_id,
+        name="Customer VPS",
+        hostname="customer.example.com",
+        port=22,
+        username="devops",
+        host_key_fingerprint="SHA256:" + "A" * 43,
+        now=now,
+    )
+    operation = ServerVerificationOperation.request(
+        operation_id=uuid4(),
+        organization_id=organization_id,
+        server_id=server.id,
+        expected_server_version=server.version,
+        now=now,
+        deployment_public_key="ssh-ed25519 YWJj deployment",
+    )
+    database = async_engine_for(postgres_engine)
+
+    async def persist() -> None:
+        async with AsyncSession(database) as session, session.begin():
+            servers = SQLAlchemyCustomerVpsRepository(session)
+            operations = SQLAlchemyServerVerificationRepository(session)
+            assert await servers.add(
+                server,
+                credential_ciphertext=b"encrypted-private-key",
+                credential_key_id="key-1",
+            )
+            assert await operations.add(operation)
+            await SqlAlchemyServerVerificationScheduler(session).schedule(
+                operation.id, available_at=operation.next_attempt_at
+            )
+
+        async with AsyncSession(database) as session:
+            restored = await SQLAlchemyServerVerificationRepository(session).get_latest(
+                organization_id=organization_id,
+                server_id=server_id,
+            )
+            assert restored == operation
+            assert restored.deployment_public_key == "ssh-ed25519 YWJj deployment"
+            messages = await session.scalars(
+                select(OutboxMessage).where(OutboxMessage.topic == CUSTOMER_VPS_VERIFICATION)
+            )
+            assert any(
+                message.payload == {"operation_id": str(operation.id)} for message in messages
+            )
+            foreign_server = await SQLAlchemyServerVerificationRepository(session).get_active(
+                organization_id=uuid4(), server_id=server_id
+            )
+            assert foreign_server is None
+            assert (
+                await session.scalar(
+                    select(CustomerVpsRow.id).where(CustomerVpsRow.organization_id == uuid4())
+                )
+                is None
+            )
+
+    try:
+        asyncio.run(persist())
+    finally:
+        asyncio.run(database.dispose())
+
+
+def test_vps_configuration_operation_and_outbox_share_one_transaction(postgres_engine):
+    owner_id, organization_id, server_id = uuid4(), uuid4(), uuid4()
+    now = datetime.now(UTC)
+    with Session(postgres_engine) as session, session.begin():
+        add_test_organization(session, owner_id, organization_id)
+        session.add(UserRow(id=owner_id, username=f"vps-config-owner-{owner_id}"))
+
+    server = CustomerVps.register(
+        server_id=server_id,
+        organization_id=organization_id,
+        name="Customer VPS",
+        hostname="customer.example.com",
+        port=22,
+        username="devops",
+        host_key_fingerprint="SHA256:" + "A" * 43,
+        now=now,
+    )
+    operation = ServerConfigurationOperation.request(
+        operation_id=uuid4(),
+        organization_id=organization_id,
+        server_id=server.id,
+        expected_server_version=server.version,
+        now=now,
+    )
+    database = async_engine_for(postgres_engine)
+
+    async def persist() -> None:
+        async with AsyncSession(database) as session, session.begin():
+            servers = SQLAlchemyCustomerVpsRepository(session)
+            operations = SQLAlchemyServerConfigurationRepository(session)
+            assert await servers.add(
+                server,
+                credential_ciphertext=b"encrypted-private-key",
+                credential_key_id="key-1",
+            )
+            assert await operations.add(operation)
+            assert not await operations.add(
+                ServerConfigurationOperation.request(
+                    operation_id=uuid4(),
+                    organization_id=organization_id,
+                    server_id=server.id,
+                    expected_server_version=server.version,
+                    now=now,
+                )
+            )
+            await SqlAlchemyServerConfigurationScheduler(session).schedule(
+                operation.id, available_at=operation.next_attempt_at
+            )
+
+        async with AsyncSession(database) as session:
+            restored = await SQLAlchemyServerConfigurationRepository(session).get_latest(
+                organization_id=organization_id,
+                server_id=server_id,
+            )
+            assert restored == operation
+            messages = await session.scalars(
+                select(OutboxMessage).where(OutboxMessage.topic == CUSTOMER_VPS_CONFIGURATION)
+            )
+            assert any(
+                message.payload == {"operation_id": str(operation.id)} for message in messages
+            )
+            assert (
+                await SQLAlchemyServerConfigurationRepository(session).get_latest(
+                    organization_id=uuid4(), server_id=server_id
+                )
+                is None
+            )
+
+    try:
+        asyncio.run(persist())
+    finally:
+        asyncio.run(database.dispose())

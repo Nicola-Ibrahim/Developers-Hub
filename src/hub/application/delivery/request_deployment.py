@@ -169,20 +169,76 @@ class RequestDeploymentHandler:
                 kind="conflict",
             )
         lifetime_hours = max(1, int((instance.expires_at - now).total_seconds() // 3600))
-        runtime_variables = tuple(
-            RuntimeVariable(name=variable.name, public_value=variable.public_value)
-            for variable in command.environment
-        )
-        dependencies: tuple[DatabaseDependency, ...] = ()
+        service_configuration = build.service_configuration
+        if service_configuration is None:
+            service_name = command.service_name
+            port = command.port
+            health_check = ApplicationHealthCheck(
+                command.health_check_path,
+                timeout_seconds=command.health_check_timeout_seconds,
+            )
+            resources = ApplicationResources(command.cpu_millis, command.memory_bytes)
+            runtime_variables = tuple(
+                RuntimeVariable(name=variable.name, public_value=variable.public_value)
+                for variable in command.environment
+            )
+            dependencies: tuple[DatabaseDependency, ...] = ()
+            preview_lifetime_hours = lifetime_hours
+        else:
+            if not service_configuration.preview_enabled:
+                raise HubApplicationError(
+                    "service_preview_disabled",
+                    "Preview deployments are disabled for this service",
+                    kind="conflict",
+                )
+            if command.environment:
+                raise HubApplicationError(
+                    "service_environment_managed",
+                    "Runtime variables for a configured service must be managed on the service",
+                    kind="invalid",
+                )
+            if service_configuration.target_id != target.id:
+                raise HubApplicationError(
+                    "service_target_mismatch",
+                    "Service is configured for a different deployment target",
+                    kind="conflict",
+                )
+            service_dependencies = service_configuration.dependencies
+            instance_dependency = (
+                (DatabaseDependency("postgres", instance.database_version),)
+                if instance.database_version is not None
+                else ()
+            )
+            if service_dependencies != instance_dependency:
+                raise HubApplicationError(
+                    "service_dependency_mismatch",
+                    "Preview dependencies do not match the service configuration",
+                    kind="conflict",
+                )
+            runtime_variables = service_configuration.environment
+            dependencies = service_dependencies
+            service_name = service_configuration.service_name
+            port = service_configuration.port
+            health_check = service_configuration.health_check
+            resources = service_configuration.resources
+            preview_lifetime_hours = min(
+                lifetime_hours,
+                service_configuration.preview_lifetime_hours or lifetime_hours,
+            )
         if instance.database_version is not None:
-            if any(variable.name == "DATABASE_URL" for variable in command.environment):
+            if any(variable.name == "DATABASE_URL" for variable in runtime_variables):
                 raise HubApplicationError(
                     "deployment_environment_conflict",
                     "DATABASE_URL is reserved for the configured PostgreSQL dependency",
                     kind="invalid",
                 )
             resource_id = instance.resource_ids[0]
-            dependencies = (DatabaseDependency("postgres", instance.database_version),)
+            if service_configuration is None:
+                dependencies = (DatabaseDependency("postgres", instance.database_version),)
+            else:
+                runtime_variables = tuple(
+                    variable for variable in runtime_variables if variable.name != "DATABASE_URL"
+                )
             runtime_variables = (
                 *runtime_variables,
                 RuntimeVariable(
@@ -191,19 +247,16 @@ class RequestDeploymentHandler:
                 ),
             )
         specification = DeploymentSpecification(
-            service_name=command.service_name,
+            service_name=service_name,
             dockerfile=build.dockerfile_path,
             build_context=build.build_context,
-            port=command.port,
-            health_check=ApplicationHealthCheck(
-                command.health_check_path,
-                timeout_seconds=command.health_check_timeout_seconds,
-            ),
-            resources=ApplicationResources(command.cpu_millis, command.memory_bytes),
+            port=port,
+            health_check=health_check,
+            resources=resources,
             dependencies=dependencies,
             environment=runtime_variables,
             preview_enabled=True,
-            preview_lifetime_hours=min(720, lifetime_hours),
+            preview_lifetime_hours=min(720, preview_lifetime_hours),
             target_id=target.id,
         )
         if (
@@ -229,6 +282,7 @@ class RequestDeploymentHandler:
             specification=specification,
             now=now,
         )
+        assert deployment.environment_id is not None
         updated_instance = instance.include_deployment(
             EnvironmentDependency(
                 id=deployment.id,

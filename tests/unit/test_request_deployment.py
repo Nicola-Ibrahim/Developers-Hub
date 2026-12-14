@@ -19,7 +19,7 @@ from hub.domain.delivery.specification import DatabaseDependency
 from hub.domain.environments.instance import EnvironmentDependency, EnvironmentInstance
 from hub.domain.errors import ResourceQuotaExceeded
 from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import (
     InfrastructureProvider,
@@ -35,9 +35,8 @@ def configured() -> tuple[Project, EnvironmentInstance, Build, InfrastructureTar
     environment = Environment(uuid4(), project_id, EnvironmentName("preview"))
     project = Project.register(
         project_id=project_id,
+        organization_id=uuid4(),
         name=ProjectName("service"),
-        owning_team_id=uuid4(),
-        owning_team_name=TeamName("team"),
         environment_names=(EnvironmentName("preview"),),
         environment_ids=(environment.id,),
     )

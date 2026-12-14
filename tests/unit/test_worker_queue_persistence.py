@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+from sqlalchemy.dialects import postgresql
+
 from hub.infra.persistence.repositories import worker_queue
 
 
@@ -30,6 +32,33 @@ class _Session:
 
     async def scalars(self, _statement):
         return next(self.query_results)
+
+
+def test_expired_resource_scan_excludes_persistent_environment_resources(monkeypatch):
+    statement = None
+
+    class CapturingSession(_Session):
+        async def scalars(self, query):
+            nonlocal statement
+            statement = query
+            return []
+
+    session = CapturingSession(([],))
+    queue = worker_queue.SqlAlchemyProvisioningQueue(
+        sessions=lambda: session,
+        installation_id=uuid4(),
+        cipher=None,
+        key_id="test",
+    )
+    monkeypatch.setattr(worker_queue, "_database_now", AsyncMock(return_value=datetime.now(UTC)))
+
+    asyncio.run(queue.find_expired_resources())
+
+    assert statement is not None
+    compiled = str(
+        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "project_environments.lifetime = 'ephemeral'" in compiled
 
 
 def test_stale_environment_candidate_is_rejected_before_any_persistence_mutation(monkeypatch):

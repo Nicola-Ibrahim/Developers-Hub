@@ -63,7 +63,131 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
         assert "/api/v1/me" not in spec["paths"]
         assert "/api/v1/me/tokens" not in spec["paths"]
         assert "HTTPBearer" not in spec["components"].get("securitySchemes", {})
+        server_registration = spec["paths"]["/api/v1/organizations/{organization_id}/servers"][
+            "post"
+        ]
+        request_schema = server_registration["requestBody"]["content"]["application/json"][
+            "schema"
+        ]["$ref"].rsplit("/", 1)[-1]
+        response_schema = server_registration["responses"]["201"]["content"]["application/json"][
+            "schema"
+        ]["$ref"].rsplit("/", 1)[-1]
+        assert spec["components"]["schemas"][request_schema]["properties"]["private_key"][
+            "writeOnly"
+        ]
+        assert (
+            spec["components"]["schemas"][request_schema]["properties"]["private_key"]["maxLength"]
+            == 16_384
+        )
+        assert "private_key" not in spec["components"]["schemas"][response_schema]["properties"]
+        verification_path = "/api/v1/organizations/{organization_id}/servers/{server_id}/verify"
+        assert spec["paths"][verification_path]["post"]["responses"]["202"]
+        status_path = "/api/v1/organizations/{organization_id}/servers/{server_id}/verification"
+        assert spec["paths"][status_path]["get"]["responses"]["200"]
+        configure_path = "/api/v1/organizations/{organization_id}/servers/{server_id}/configure"
+        assert spec["paths"][configure_path]["post"]["responses"]["202"]
+        configuration_path = (
+            "/api/v1/organizations/{organization_id}/servers/{server_id}/configuration"
+        )
+        assert spec["paths"][configuration_path]["get"]["responses"]["200"]
+        organization_members = spec["paths"]["/api/v1/organizations/{organization_id}/members"]
+        assert organization_members["get"]["responses"]["200"]
+        member_list_schema = organization_members["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+        assert member_list_schema["type"] == "array"
+        ownership_transfer = spec["paths"][
+            "/api/v1/organizations/{organization_id}/ownership/transfer"
+        ]
+        assert ownership_transfer["post"]["responses"]["200"]
         assert spec["paths"]["/api/v1/projects/{project_id}/resources"]["post"]["responses"]["202"]
+        build_path = "/api/v1/projects/{project_id}/repositories/{repository_id}/builds"
+        build_request_ref = spec["paths"][build_path]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]["$ref"].rsplit("/", 1)[-1]
+        assert "service_id" in spec["components"]["schemas"][build_request_ref]["properties"]
+        build_path_view = (
+            "/api/v1/projects/{project_id}/repositories/{repository_id}/builds/{build_id}"
+        )
+        build_response_ref = spec["paths"][build_path_view]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["$ref"].rsplit("/", 1)[-1]
+        assert (
+            "service_configuration_revision"
+            in spec["components"]["schemas"][build_response_ref]["properties"]
+        )
+        build_response_fields = spec["components"]["schemas"][build_response_ref]["properties"]
+        assert {
+            "execution_strategy",
+            "external_workflow_run_id",
+            "external_cancellation_pending",
+        }.issubset(build_response_fields)
+        workflow_run_path = (
+            "/api/v1/projects/{project_id}/repositories/{repository_id}/workflow-runs/{run_id}"
+        )
+        workflow_run_ref = spec["paths"][workflow_run_path]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["$ref"].rsplit("/", 1)[-1]
+        workflow_run_fields = spec["components"]["schemas"][workflow_run_ref]["properties"]
+        assert {"operation_id", "build_id"}.issubset(workflow_run_fields)
+        provider_deployments_path = (
+            "/api/v1/projects/{project_id}/repositories/{repository_id}/deployments"
+        )
+        provider_deployment_ref = spec["paths"][provider_deployments_path]["get"]["responses"][
+            "200"
+        ]["content"]["application/json"]["schema"]["items"]["$ref"].rsplit("/", 1)[-1]
+        deployment_reference_ref = spec["components"]["schemas"][provider_deployment_ref][
+            "properties"
+        ]["developers_hub"]["anyOf"][0]["$ref"].rsplit("/", 1)[-1]
+        assert (
+            "workflow_run_id"
+            in spec["components"]["schemas"][deployment_reference_ref]["properties"]
+        )
+        onboarding_status_path = "/api/v1/projects/{project_id}/onboarding/configuration"
+        assert spec["paths"][onboarding_status_path]["get"]["responses"]["200"]
+        assert spec["paths"][onboarding_status_path]["post"]["responses"]["200"]
+        assert spec["paths"]["/api/v1/projects/{project_id}/onboarding/configuration/accept"][
+            "post"
+        ]["responses"]["200"]
+        source_import_path = (
+            "/api/v1/projects/{project_id}/connectors/{connector_id}/source-import/review"
+        )
+        source_import_operation = spec["paths"][source_import_path]["post"]
+        assert source_import_operation["responses"]["200"]
+        assert source_import_operation["requestBody"]["content"]["application/zip"]["schema"] == {
+            "type": "string",
+            "format": "binary",
+        }
+        publish_path = (
+            "/api/v1/projects/{project_id}/connectors/{connector_id}/source-import/publish"
+        )
+        publish_operation = spec["paths"][publish_path]["post"]
+        assert publish_operation["responses"]["201"]
+        assert publish_operation["requestBody"]["content"]["application/zip"]["schema"] == {
+            "type": "string",
+            "format": "binary",
+        }
+        assert {parameter["name"] for parameter in publish_operation["parameters"]} >= {
+            "import_id",
+            "archive_sha256",
+            "repository_name",
+            "exclude_path",
+            "approve_warning_path",
+        }
+        assert spec["paths"]["/api/v1/projects/{project_id}/repositories/create-private"]["post"][
+            "responses"
+        ]["201"]
+        assert spec["paths"]["/api/v1/projects/{project_id}/hosting-blueprints"]["get"][
+            "responses"
+        ]["200"]
+        assert spec["paths"]["/api/v1/projects/{project_id}/onboarding"]["get"]["responses"]["200"]
+        assert spec["paths"]["/api/v1/projects/{project_id}/onboarding/blueprint"]["put"][
+            "responses"
+        ]["200"]
+        disconnect_delivery_path = "/api/v1/projects/{project_id}/onboarding/delivery"
+        assert spec["paths"][disconnect_delivery_path]["delete"]["responses"]["200"]
+        service_schema = spec["components"]["schemas"]["ServiceResult"]["properties"]
+        assert "active_releases" in service_schema
         assert spec["paths"][
             "/api/v1/projects/{project_id}/repositories/{repository_id}/builds/{build_id}/events"
         ]["get"]["responses"]["200"]["content"]["text/event-stream"]
@@ -86,6 +210,47 @@ def test_liveness_and_openapi_do_not_connect_or_migrate():
             ]
         )
         assert client.get("/health/ready").status_code == 503
+
+
+def test_customer_terraform_api_is_disabled_until_execution_is_enabled():
+    backend_settings, database_settings = settings()
+    path = "/api/v1/organizations/{organization_id}/aws-connections"
+
+    disabled_spec = create_app(
+        backend_settings,
+        database_settings=database_settings,
+    ).openapi()
+    assert path not in disabled_spec["paths"]
+
+    enabled_settings = backend_settings.model_copy(update={"terraform_execution_enabled": True})
+    enabled_spec = create_app(
+        enabled_settings,
+        database_settings=database_settings,
+    ).openapi()
+    assert path in enabled_spec["paths"]
+    assert (
+        "/api/v1/organizations/{organization_id}/terraform-stacks/{stack_id}/plans"
+        in enabled_spec["paths"]
+    )
+    assert (
+        "/api/v1/organizations/{organization_id}/terraform-stacks/{stack_id}"
+        in enabled_spec["paths"]
+    )
+    assert (
+        "delete"
+        in enabled_spec["paths"][
+            "/api/v1/organizations/{organization_id}/terraform-stacks/{stack_id}"
+        ]
+    )
+    approval_path = (
+        "/api/v1/organizations/{organization_id}/terraform-stacks/{stack_id}/runs/{run_id}/approve"
+    )
+    request_ref = enabled_spec["paths"][approval_path]["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]["$ref"].rsplit("/", 1)[-1]
+    approval_schema = enabled_spec["components"]["schemas"][request_ref]
+    assert "acknowledge_customer_cloud_costs" in approval_schema["required"]
+    assert approval_schema["properties"]["acknowledge_customer_cloud_costs"]["const"] is True
 
 
 def test_github_connector_accepts_exactly_one_token_or_installation_id():

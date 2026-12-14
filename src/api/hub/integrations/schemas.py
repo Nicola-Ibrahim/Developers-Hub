@@ -27,6 +27,12 @@ class ConnectRepositoryRequest(Contract):
     provider_repository_id: str = Field(min_length=1, max_length=255)
 
 
+class CreatePrivateRepositoryRequest(Contract):
+    connector_id: UUID
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+    description: str | None = Field(default=None, max_length=350)
+
+
 class RepositoryAccessRequest(Contract):
     role: Literal["editor", "viewer"]
 

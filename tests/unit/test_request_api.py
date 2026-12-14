@@ -14,10 +14,18 @@ from pydantic import ValidationError
 from api.app import create_app
 from api.hub.resources.schemas import ResourceRequest
 from api.settings.config import BrowserCookiePolicy
+from hub.application.projects.create_environment import (
+    CreateProjectEnvironmentCommand,
+    ProjectEnvironmentCreated,
+)
 from hub.application.projects.get_project import (
     GetProjectQuery,
     GetProjectResult,
     ProjectEnvironmentResult,
+)
+from hub.application.projects.get_project_summary import (
+    GetProjectSummaryQuery,
+    GetProjectSummaryResult,
 )
 from hub.application.projects.list_projects import (
     ListProjectsQuery,
@@ -140,10 +148,8 @@ class FakePlatformQueries:
         summary = self._project_details(project_id)
         return GetProjectResult(
             project_id=summary.project_id,
+            organization_id=summary.organization_id,
             name=summary.name,
-            owning_team_id=summary.owning_team_id,
-            owning_team_name=summary.owning_team_name,
-            configured=summary.configured,
             environments=tuple(
                 ProjectEnvironmentResult(
                     id=item.id, name=item.name, maximum_lifetime_seconds=86_400
@@ -156,10 +162,8 @@ class FakePlatformQueries:
     def _project_details(project_id):
         return ProjectSummary(
             project_id=project_id,
+            organization_id=uuid4(),
             name="demo",
-            owning_team_id=uuid4(),
-            owning_team_name="platform",
-            configured=True,
             environments=(
                 ProjectEnvironment(id=ENVIRONMENT_ID, name="dev", maximum_lifetime_seconds=86_400),
             ),
@@ -212,6 +216,17 @@ class FakePlatformQueries:
         )
 
     async def execute(self, command):
+        if isinstance(command, CreateProjectEnvironmentCommand):
+            self.calls.append(("create_project_environment", OWNER_ID, command))
+            return Result.ok(
+                ProjectEnvironmentCreated(
+                    project_id=command.project_id,
+                    environment_id=ENVIRONMENT_ID,
+                    name=command.name,
+                    lifetime=command.lifetime,
+                    maximum_lifetime_seconds=command.maximum_lifetime_seconds,
+                )
+            )
         if isinstance(command, UpdateEnvironmentPolicyCommand):
             self._raise_error("update_environment_policy")
             self.calls.append(("update_environment_policy", OWNER_ID, command))
@@ -219,6 +234,7 @@ class FakePlatformQueries:
                 EnvironmentPolicyUpdated(
                     project_id=command.project_id,
                     environment_id=command.environment_id,
+                    lifetime=command.lifetime,
                     maximum_lifetime_seconds=command.maximum_lifetime_seconds,
                 )
             )
@@ -233,6 +249,14 @@ class FakePlatformQueries:
             return Result.ok(await self.projects(OWNER_ID))
         if isinstance(query, GetProjectQuery):
             return Result.ok(await self.project(OWNER_ID, query.project_id))
+        if isinstance(query, GetProjectSummaryQuery):
+            return Result.ok(
+                GetProjectSummaryResult(
+                    project=await self.project(OWNER_ID, query.project_id),
+                    services=(),
+                    onboarding=None,
+                )
+            )
         if isinstance(query, ListResourcesQuery):
             return Result.ok(
                 await self.resources(OWNER_ID, query.project_id, query.after, query.limit)
@@ -409,11 +433,13 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
         with client:
             projects = client.get("/api/v1/projects", headers=headers)
             project = client.get(f"/api/v1/projects/{PROJECT_ID}", headers=headers)
+            project_summary = client.get(f"/api/v1/projects/{PROJECT_ID}/summary", headers=headers)
             page = client.get(f"/api/v1/projects/{PROJECT_ID}/resources?limit=10", headers=headers)
             resource = client.get(f"/api/v1/resources/{RESOURCE_ID}", headers=headers)
             operation = client.get(f"/api/v1/operations/{OPERATION_ID}", headers=headers)
 
-        assert project.status_code == page.status_code == resource.status_code == 200
+        assert project.status_code == project_summary.status_code == 200
+        assert page.status_code == resource.status_code == 200
         assert operation.status_code == projects.status_code == 200
         assert [item["project_id"] for item in projects.json()] == [
             str(PROJECT_ID),
@@ -423,9 +449,15 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
             {
                 "id": str(ENVIRONMENT_ID),
                 "name": "dev",
+                "lifetime": "ephemeral",
                 "maximum_lifetime_seconds": 86_400,
+                "customer_server_id": None,
+                "domain": None,
             }
         ]
+        assert project_summary.json()["project"]["project_id"] == str(PROJECT_ID)
+        assert project_summary.json()["services"] == []
+        assert project_summary.json()["onboarding"] is None
         assert page.json()["items"][0]["status"] == "pending"
         assert page.json()["next_cursor"] is None
         assert resource.json()["owner_id"] == str(OWNER_ID)
@@ -433,6 +465,7 @@ def test_platform_read_routes_return_project_resource_page_and_operation_schemas
         assert not {"dsn", "password", "credentials", "ciphertext"} & set(resource.json())
         assert [call[0] for call in queries.calls] == [
             "projects",
+            "project",
             "project",
             "resources",
             "resource",
@@ -458,17 +491,59 @@ def test_project_environment_lifetime_policy_route_is_authenticated_and_typed():
                 headers=browser_headers(),
                 json={"maximum_lifetime_seconds": 2_592_001},
             )
+            persistent = client.put(
+                f"/api/v1/projects/{PROJECT_ID}/environments/{ENVIRONMENT_ID}/policy",
+                headers=browser_headers(),
+                json={"lifetime": "persistent"},
+            )
+            conflicting_policy = client.put(
+                f"/api/v1/projects/{PROJECT_ID}/environments/{ENVIRONMENT_ID}/policy",
+                headers=browser_headers(),
+                json={"lifetime": "persistent", "maximum_lifetime_seconds": 3600},
+            )
 
         assert response.status_code == 200
         assert response.json() == {
             "project_id": str(PROJECT_ID),
             "environment_id": str(ENVIRONMENT_ID),
+            "lifetime": "ephemeral",
             "maximum_lifetime_seconds": 3600,
         }
         assert invalid.status_code == 422
-        assert len(queries.calls) == 1
+        assert persistent.status_code == 200
+        assert persistent.json()["lifetime"] == "persistent"
+        assert persistent.json()["maximum_lifetime_seconds"] is None
+        assert conflicting_policy.status_code == 422
+        assert len(queries.calls) == 2
         assert queries.calls[0][0] == "update_environment_policy"
         assert isinstance(queries.calls[0][2], UpdateEnvironmentPolicyCommand)
+        assert queries.calls[1][2].lifetime == "persistent"
+    finally:
+        asyncio.run(container.close())
+
+
+def test_customer_can_create_persistent_project_environment():
+    queries = FakePlatformQueries()
+    client, container = _client(queries)
+    try:
+        with client:
+            response = client.post(
+                f"/api/v1/projects/{PROJECT_ID}/environments",
+                headers=browser_headers(),
+                json={"name": "production", "lifetime": "persistent"},
+            )
+
+        assert response.status_code == 201
+        assert response.json() == {
+            "id": str(ENVIRONMENT_ID),
+            "name": "production",
+            "lifetime": "persistent",
+            "maximum_lifetime_seconds": None,
+            "customer_server_id": None,
+            "domain": None,
+        }
+        assert queries.calls[0][0] == "create_project_environment"
+        assert queries.calls[0][2].project_id == PROJECT_ID
     finally:
         asyncio.run(container.close())
 

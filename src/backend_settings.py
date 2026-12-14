@@ -26,6 +26,9 @@ class BackendSettings(BaseSettings):
     resource_key_id: str
     provider_credential_key: SecretStr | None = None
     provider_credential_key_id: str | None = None
+    customer_server_credential_key: SecretStr | None = None
+    customer_server_credential_key_id: str | None = None
+    terraform_execution_enabled: bool = False
     github_app_id: str | None = None
     github_app_private_key: SecretStr | None = None
     github_webhook_secret: SecretStr | None = Field(default=None, min_length=32)
@@ -288,6 +291,20 @@ class BackendSettings(BaseSettings):
             raise ValueError("GitHub App ID and private key must be configured together")
         if self.github_app_id is not None and not re.fullmatch(r"[0-9]{1,20}", self.github_app_id):
             raise ValueError("GitHub App ID must be numeric")
+        return self
+
+    @model_validator(mode="after")
+    def customer_server_credential_configuration_is_complete(self) -> "BackendSettings":
+        if (self.customer_server_credential_key is None) != (
+            self.customer_server_credential_key_id is None
+        ):
+            raise ValueError(
+                "Customer server credential key and key ID must be configured together"
+            )
+        if self.customer_server_credential_key_id is not None and not re.fullmatch(
+            r"[A-Za-z0-9._:-]{1,100}", self.customer_server_credential_key_id
+        ):
+            raise ValueError("Customer server credential key ID is invalid")
         return self
 
     @model_validator(mode="after")

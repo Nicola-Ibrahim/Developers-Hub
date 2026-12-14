@@ -3,11 +3,15 @@ package devops.authorization
 decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": reason, "visibility": data.devops.integrations.repository_visibility} if {
 	results := [
 		data.devops.identity.allow,
+		data.devops.organizations.allow,
+		data.devops.services.allow,
 		data.devops.projects.allow,
 		data.devops.environments.allow,
 		data.devops.resources.allow,
 		data.devops.integrations.allow,
 		data.devops.delivery.allow,
+		data.devops.infrastructure.allow,
+		data.devops.onboarding.allow,
 	]
 	every result in results {
 		is_boolean(result)
@@ -36,6 +40,14 @@ has_target_not_found if {
 
 has_target_not_found if {
 	data.devops.delivery.target_not_found
+}
+
+has_target_not_found if {
+	data.devops.services.target_not_found
+}
+
+has_target_not_found if {
+	data.devops.infrastructure.target_not_found
 }
 
 default has_ownership_denial := false

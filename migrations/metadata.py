@@ -5,9 +5,13 @@ from sqlalchemy import MetaData
 from hub.infra.persistence.models import build as _build_models
 from hub.infra.persistence.models import deployments as _deployment_models
 from hub.infra.persistence.models import environments as _environment_models
+from hub.infra.persistence.models import infrastructure as _infrastructure_models
 from hub.infra.persistence.models import integrations as _integration_models
+from hub.infra.persistence.models import onboarding as _onboarding_models
+from hub.infra.persistence.models import organizations as _organization_models
 from hub.infra.persistence.models import project as _project_models
 from hub.infra.persistence.models import resources as _platform_models
+from hub.infra.persistence.models import services as _service_models
 from identity.infra.persistence.models import session as _identity_sessions
 from identity.infra.persistence.models import user as _identity_users
 from shared.infra.persistence.base import Base
@@ -21,8 +25,12 @@ def registered_metadata() -> MetaData:
         _identity_sessions,
         _identity_users,
         _platform_models,
+        _service_models,
         _project_models,
+        _organization_models,
+        _onboarding_models,
         _integration_models,
+        _infrastructure_models,
         _build_models,
         _deployment_models,
         _environment_models,

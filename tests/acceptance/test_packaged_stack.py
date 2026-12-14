@@ -256,8 +256,8 @@ from hub.application.projects.bootstrap_project_admin import (
 )
 from identity.application.users.create_user import CreateUserCommand
 from identity.application.users.create_user import CreateUserHandler
-from hub.application.projects.create_project import (
-    CreateProjectCommand,
+from hub.application.projects.register_project import (
+    RegisterProjectCommand,
 )
 from backend_settings import BackendSettings
 from shared.db.settings import DatabaseSettings
@@ -269,8 +269,8 @@ async def seed():
         async with container() as request_scope:
             module = await request_scope.get(HubFacade)
             result = await module.execute(
-                CreateProjectCommand(
-                    name="demo", owning_team="platform",
+                RegisterProjectCommand(
+                    name="demo",
                 )
             )
             project = result.value

@@ -4,6 +4,33 @@ test_admin_can_connect_provider_in_own_project if {
 	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.provider.connect", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
 }
 
+test_admin_can_create_repository_with_confirmed_connector if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.create", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1", "exists": true}}
+}
+
+test_repository_creation_denied_without_connector_fact if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.repositories.create", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
+	result == false
+}
+
+test_admin_can_review_source_import_for_connected_project_connector if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.source_import.review", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1", "exists": true}}
+}
+
+test_source_import_review_denied_without_connector_fact if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.source_import.review", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
+	result == false
+}
+
+test_admin_can_publish_source_import_for_connected_project_connector if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.source_import.publish", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1", "exists": true}}
+}
+
+test_source_import_publish_denied_without_connector_fact if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "integrations.source_import.publish", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
+	result == false
+}
+
 test_developer_cannot_connect_provider if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "integrations.provider.connect", "requested_project_id": "p1", "resource": {"kind": "integrations", "project_id": "p1"}}
 	result == false

@@ -2,9 +2,11 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from hub.application.environments.get_instance import (
     EnvironmentInstanceResult,
@@ -19,6 +21,7 @@ from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.environments.instance import EnvironmentInstance, EnvironmentInstanceStatus
 from hub.domain.projects.environment import Environment, EnvironmentName
+from hub.infra.persistence.repositories.environments import SQLAlchemyEnvironmentInstanceRepository
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -164,3 +167,20 @@ def test_list_environment_instances_rejects_unknown_status() -> None:
             )
         )
     assert error.value.kind == "invalid"
+
+
+def test_environment_lifetime_transition_ignores_fully_deleted_preview_history() -> None:
+    session = AsyncMock()
+    session.scalar.return_value = None
+    repository = SQLAlchemyEnvironmentInstanceRepository(session)
+    project_id, definition_id = uuid4(), uuid4()
+
+    assert not asyncio.run(
+        repository.has_instances_for_definition(project_id=project_id, definition_id=definition_id)
+    )
+
+    statement = session.scalar.await_args.args[0]
+    compiled = str(
+        statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "environment_instances.status != 'deleted'" in compiled

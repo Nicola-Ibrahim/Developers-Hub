@@ -2,7 +2,7 @@
 
 from hub.domain.projects.environment import Environment, EnvironmentName
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipPolicy, ProjectRole
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.project import Project, ProjectName
 
 __all__ = [
     "Environment",
@@ -12,5 +12,4 @@ __all__ = [
     "ProjectMembershipPolicy",
     "ProjectName",
     "ProjectRole",
-    "TeamName",
 ]

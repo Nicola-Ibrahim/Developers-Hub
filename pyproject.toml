@@ -16,10 +16,16 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "pydantic-settings>=2.8,<3",
     "pyjwt>=2.10,<3",
+    "pynacl>=1.5,<2",
     "sqlalchemy[asyncio]>=2.0,<2.1",
     "taskiq>=0.12,<1",
     "taskiq-redis>=1.2.4,<2",
     "uvicorn>=0.34,<1",
+]
+
+[project.optional-dependencies]
+customer-infrastructure = [
+    "ansible-core>=2.18,<2.19",
 ]
 
 [dependency-groups]
@@ -42,6 +48,8 @@ only-include = [
     "src/worker",
     "src/taskiq_scheduler.py",
     "src/taskiq_worker.py",
+    "src/taskiq_infrastructure_scheduler.py",
+    "src/taskiq_infrastructure_worker.py",
 ]
 sources = ["src"]
 

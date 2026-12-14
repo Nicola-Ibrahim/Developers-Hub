@@ -32,6 +32,7 @@ from hub.infra.persistence.models.environments import (
     EnvironmentInstanceResourceRow,
     EnvironmentInstanceRow,
 )
+from hub.infra.persistence.models.project import ProjectEnvironmentRow
 from hub.infra.persistence.models.resources import (
     Operation,
     ProviderOrphanRow,
@@ -873,6 +874,18 @@ class SqlAlchemyProvisioningQueue(ProvisioningQueue):
                         Resource.installation_id == self.installation_id,
                         Resource.desired_state == "running",
                         Resource.expires_at <= candidate_time,
+                        or_(
+                            Resource.environment_id.is_(None),
+                            exists(
+                                select(1)
+                                .select_from(ProjectEnvironmentRow)
+                                .where(
+                                    ProjectEnvironmentRow.id == Resource.environment_id,
+                                    ProjectEnvironmentRow.project_id == Resource.project_id,
+                                    ProjectEnvironmentRow.lifetime == "ephemeral",
+                                )
+                            ),
+                        ),
                     )
                     .with_for_update(skip_locked=True)
                     .limit(100)

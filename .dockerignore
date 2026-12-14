@@ -1,4 +1,4 @@
-# The build context contains only the backend package, migrations, and policies.
+# The build context contains the backend, policy files, and approved Terraform blueprint.
 *
 !Dockerfile
 !pyproject.toml
@@ -9,7 +9,17 @@
 !src/**
 !migrations/
 !migrations/**
+!infrastructure/
+infrastructure/*
+!infrastructure/Dockerfile
+!infrastructure/policies/
+infrastructure/policies/*
 !infrastructure/policies/*.rego
+!infrastructure/terraform/
+infrastructure/terraform/*
+!infrastructure/terraform/aws-customer-vps/
+infrastructure/terraform/aws-customer-vps/*
+!infrastructure/terraform/aws-customer-vps/**
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache

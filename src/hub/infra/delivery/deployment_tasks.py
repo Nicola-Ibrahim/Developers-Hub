@@ -6,6 +6,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
 from hub.application.delivery.process_deployment import DeploymentWorkerHandler
 from hub.application.environments.process_preview_deployment import (
     ProcessPreviewDeploymentHandler,
@@ -21,7 +22,11 @@ from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentR
 from hub.infra.persistence.repositories.environments import (
     SQLAlchemyEnvironmentInstanceRepository,
 )
-from hub.infra.task_topics import DEPLOYMENT_EXECUTION, PREVIEW_DEPLOYMENT
+from hub.infra.task_topics import (
+    CUSTOMER_DEPLOYMENT_EXECUTION,
+    DEPLOYMENT_EXECUTION,
+    PREVIEW_DEPLOYMENT,
+)
 from shared.outbox.repository import OutboxRepository
 from shared.taskiq.broker import broker
 from shared.taskiq.settings import TaskiqSettings
@@ -41,6 +46,60 @@ async def process_deployment(
 ) -> None:
     """Claim and execute the specified deployment generation from the ledger."""
     await worker.process(deployment_id=deployment_id, generation=generation)
+
+
+@broker.task(
+    task_name=CUSTOMER_DEPLOYMENT_EXECUTION,
+    retry_on_error=True,
+    max_retries=5,
+    delay=5,
+)
+@inject(patch_module=True)
+async def process_customer_deployment(
+    deployment_id: UUID,
+    generation: int,
+    worker: FromDishka[CustomerWorkflowDeploymentWorker],
+    version: int | None = None,
+) -> None:
+    """Dispatch or poll one accepted customer-owned deployment."""
+    await worker.process(deployment_id=deployment_id, generation=generation, version=version)
+
+
+@broker.task(
+    task_name="developers_hub.delivery.recover_customer_deployments",
+    schedule=[{"interval": 30}],
+    retry_on_error=True,
+    max_retries=5,
+    delay=5,
+)
+@inject(patch_module=True)
+async def recover_customer_deployments(
+    queue: FromDishka[DeploymentExecutionQueue],
+    sessions: FromDishka[async_sessionmaker[AsyncSession]],
+    settings: FromDishka[TaskiqSettings],
+) -> int:
+    """Rearm durable polls for active customer-owned deployment workflows."""
+    recoverable = await queue.recoverable_external_deployments()
+    if not recoverable:
+        return 0
+    now = datetime.now(UTC)
+    cooldown = timedelta(seconds=settings.recovery_rearm_seconds)
+    outbox = OutboxRepository()
+    rearmed = 0
+    async with sessions() as session, session.begin():
+        for deployment_id, generation in recoverable:
+            rearmed += await outbox.enqueue_or_rearm(
+                session,
+                CUSTOMER_DEPLOYMENT_EXECUTION,
+                {"deployment_id": str(deployment_id), "generation": generation},
+                message_id=uuid5(
+                    NAMESPACE_URL,
+                    f"developers-hub:customer-deployment:{deployment_id}:{generation}",
+                ),
+                now=now,
+                cooldown=cooldown,
+            )
+    return rearmed
 
 
 @broker.task(

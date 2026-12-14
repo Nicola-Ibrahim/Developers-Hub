@@ -11,16 +11,72 @@ from api.hub.projects.memberships import router as memberships_router
 from api.hub.projects.schemas import (
     EnvironmentPolicyBody,
     EnvironmentPolicyView,
+    EnvironmentView,
+    ProjectEnvironmentCreateBody,
     ProjectUpdateBody,
     ProjectView,
 )
+from hub.application.projects.create_environment import CreateProjectEnvironmentCommand
 from hub.application.projects.get_project import GetProjectQuery
+from hub.application.projects.get_project_summary import (
+    GetProjectSummaryQuery,
+    GetProjectSummaryResult,
+)
 from hub.application.projects.list_projects import ListProjectsQuery
 from hub.application.projects.update_environment_policy import UpdateEnvironmentPolicyCommand
 from hub.application.projects.update_project import UpdateProjectCommand
 from hub.contracts import HubFacade
 
 router = APIRouter()
+
+
+@router.get(
+    "/projects/{project_id}/summary",
+    response_model=GetProjectSummaryResult,
+    responses=error_responses(400, 401, 403, 404, 503),
+    tags=["projects"],
+)
+@inject
+async def project_summary(
+    project_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> GetProjectSummaryResult:
+    query = GetProjectSummaryQuery(project_id=project_id)
+    result = await module.query(query)
+    return result.on_match(lambda value: value, raise_application_error)
+
+
+@router.post(
+    "/projects/{project_id}/environments",
+    response_model=EnvironmentView,
+    status_code=201,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+    tags=["projects"],
+)
+@inject
+async def create_project_environment(
+    project_id: UUID,
+    body: ProjectEnvironmentCreateBody,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> EnvironmentView:
+    command = CreateProjectEnvironmentCommand(
+        project_id=project_id,
+        name=body.name,
+        lifetime=body.lifetime,
+        maximum_lifetime_seconds=body.maximum_lifetime_seconds,
+    )
+    result = await module.execute(command)
+    return result.on_match(
+        lambda value: EnvironmentView(
+            id=value.environment_id,
+            name=value.name,
+            lifetime=value.lifetime,
+            maximum_lifetime_seconds=value.maximum_lifetime_seconds,
+        ),
+        raise_application_error,
+    )
 
 
 @router.put(
@@ -40,6 +96,7 @@ async def update_environment_policy(
     command = UpdateEnvironmentPolicyCommand(
         project_id=project_id,
         environment_id=environment_id,
+        lifetime=body.lifetime,
         maximum_lifetime_seconds=body.maximum_lifetime_seconds,
     )
     result = await module.execute(command)

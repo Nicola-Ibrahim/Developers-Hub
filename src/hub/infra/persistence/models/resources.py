@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -58,6 +59,11 @@ class Resource(Base):
         Index("ix_resources_project_status", "project_id", "status"),
         Index("ix_resources_expiry", "desired_state", "expires_at"),
         UniqueConstraint("project_id", "id", name="uq_resource_project_id"),
+        ForeignKeyConstraint(
+            ["project_id", "environment_id"],
+            ["project_environments.project_id", "project_environments.id"],
+            name="fk_resource_project_environment",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -95,6 +101,7 @@ class Operation(Base):
         UniqueConstraint(
             "resource_id", "resource_generation", "action", name="uq_operation_intent"
         ),
+        UniqueConstraint("resource_id", "id", name="uq_operation_resource_id"),
         Index("ix_operations_due", "status", "next_attempt_at"),
     )
 
@@ -119,6 +126,16 @@ class IdempotencyRecord(Base):
     __tablename__ = "idempotency_records"
     __table_args__ = (
         UniqueConstraint("user_id", "project_id", "route", "key", name="uq_idempotency_scope"),
+        ForeignKeyConstraint(
+            ["project_id", "resource_id"],
+            ["resources.project_id", "resources.id"],
+            name="fk_idempotency_project_resource",
+        ),
+        ForeignKeyConstraint(
+            ["resource_id", "operation_id"],
+            ["operations.resource_id", "operations.id"],
+            name="fk_idempotency_resource_operation",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

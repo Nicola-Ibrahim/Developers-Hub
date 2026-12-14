@@ -8,15 +8,19 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from hub.application.interfaces.resources import ResourceRequestReplay
-from hub.application.projects.create_project import (
-    CreateProjectCommand,
-    CreateProjectHandler,
+from hub.application.projects.create_environment import (
+    CreateProjectEnvironmentCommand,
+    CreateProjectEnvironmentHandler,
 )
 from hub.application.projects.get_project import (
     GetProjectHandler,
     GetProjectQuery,
     GetProjectResult,
     ProjectEnvironmentResult,
+)
+from hub.application.projects.register_project import (
+    RegisterProjectCommand,
+    RegisterProjectHandler,
 )
 from hub.application.projects.update_environment_policy import (
     UpdateEnvironmentPolicyCommand,
@@ -56,8 +60,8 @@ from hub.application.resources.request_resource import (  # noqa: E501  # noqa: 
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
-from hub.domain.projects.environment import Environment, EnvironmentName
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.environment import Environment, EnvironmentLifetime, EnvironmentName
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration, ResourceAdmission
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import ResourceOperation
@@ -71,10 +75,10 @@ from hub.domain.resources.target import (
 from identity.contracts import AuthenticatedPrincipal
 
 PROJECT_ID = UUID("11111111-1111-4111-8111-111111111111")
+ORGANIZATION_ID = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 OTHER_PROJECT_ID = UUID("22222222-2222-4222-8222-222222222222")
 USER_ID = UUID("33333333-3333-4333-8333-333333333333")
 PRINCIPAL = AuthenticatedPrincipal(USER_ID, UUID("44444444-4444-4444-8444-444444444444"))
-TEAM_ID = UUID("44444444-4444-4444-8444-444444444444")
 ENVIRONMENT_ID = UUID("55555555-5555-4555-8555-555555555555")
 RESOURCE_ID = UUID("66666666-6666-4666-8666-666666666666")
 OPERATION_ID = UUID("77777777-7777-4777-8777-777777777777")
@@ -108,6 +112,7 @@ class FakePlatformLedgerRepository:
         self.replay_hash_mismatch = False
         self.replay_operation_missing = False
         self.environment_maximum_lifetime_seconds = 86_400
+        self.active_resources_for_environment = False
         self.project: GetProjectResult | None = None
         self.domain_project: Project | None = None
         self.resource: GetResourceResult | None = None
@@ -116,6 +121,12 @@ class FakePlatformLedgerRepository:
     async def get(self, project_id):
         self.calls.append(("get", project_id))
         return self.domain_project
+
+    async def lock_environment_definition(self, *, project_id, environment_id):
+        self.calls.append(("lock_environment_definition", project_id, environment_id))
+
+    async def lock_environment_name(self, *, project_id, name):
+        self.calls.append(("lock_environment_name", project_id, name))
 
     async def add(self, project):
         self.calls.append(("add", project))
@@ -129,18 +140,17 @@ class FakePlatformLedgerRepository:
     async def initialize_project_quota(self, project_id, capacity):
         self.calls.append(("initialize_project_quota", project_id, capacity))
 
+    async def has_active_resources_for_environment(self, *, project_id, environment_id):
+        return self.active_resources_for_environment
+
     async def initialize_target_quota(self, target_id, capacity):
         self.calls.append(("initialize_target_quota", target_id, capacity))
 
-    async def lock_registration(self, project_name):
-        self.calls.append(("lock_registration", project_name))
+    async def lock_registration(self, organization_id, project_name):
+        self.calls.append(("lock_registration", organization_id, project_name))
 
-    async def ensure_team(self, team_name):
-        self.calls.append(("ensure_team", team_name))
-        return TEAM_ID
-
-    async def get_by_name(self, project_name):
-        self.calls.append(("get_by_name", project_name))
+    async def get_by_name(self, organization_id, project_name):
+        self.calls.append(("get_by_name", organization_id, project_name))
         if self.domain_project is not None and self.domain_project.name.value == project_name:
             return self.domain_project
         return None
@@ -156,14 +166,8 @@ class FakePlatformLedgerRepository:
             return None
         return GetProjectResult(
             project_id=self.domain_project.id,
+            organization_id=self.domain_project.organization_id,
             name=self.domain_project.name.value,
-            owning_team_id=self.domain_project.owning_team_id,
-            owning_team_name=(
-                self.domain_project.owning_team_name.value
-                if self.domain_project.owning_team_name
-                else None
-            ),
-            configured=self.domain_project.configured,
             environments=tuple(
                 ProjectEnvironmentResult(
                     id=item.id,
@@ -200,7 +204,6 @@ class FakePlatformLedgerRepository:
             target_id=resource.specification.target_id,
             project_usage=empty,
             project_exists=True,
-            project_configured=True,
             environment_exists=True,
             environment_maximum_lifetime_seconds=self.environment_maximum_lifetime_seconds,
             project_limit=unlimited,
@@ -254,9 +257,35 @@ class FakeResourceOperationScheduler:
         self.calls.append(("schedule", operation_id, available_at))
 
 
-def _request_handler(repository, catalog):
+def _request_handler(
+    repository,
+    catalog,
+    *,
+    environment_lifetime: EnvironmentLifetime = EnvironmentLifetime.EPHEMERAL,
+):
+    lifetime_seconds = 86_400 if environment_lifetime is EnvironmentLifetime.EPHEMERAL else None
+    project = Project(
+        PROJECT_ID,
+        ORGANIZATION_ID,
+        ProjectName("resource-project"),
+        (
+            Environment(
+                ENVIRONMENT_ID,
+                PROJECT_ID,
+                EnvironmentName("development"),
+                lifetime_seconds,
+                environment_lifetime,
+            ),
+        ),
+    )
+
+    class ProjectLookup:
+        async def get(self, project_id):
+            return project if project_id == PROJECT_ID else None
+
     return RequestResourceHandler(
         repository,
+        ProjectLookup(),
         FakeResourceOperationScheduler(repository.calls),
         catalog,
         INSTALLATION_ID,
@@ -279,70 +308,75 @@ def _command(**overrides) -> ResourceRequestInput:
 
 
 class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_customer_can_add_persistent_environment_to_unconfigured_project(self) -> None:
+        repository = FakePlatformLedgerRepository()
+        repository.domain_project = Project.create(
+            project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
+            name=ProjectName("demo"),
+        )
+
+        result = await CreateProjectEnvironmentHandler(repository).execute(
+            CreateProjectEnvironmentCommand(
+                project_id=PROJECT_ID,
+                name="production",
+                lifetime="persistent",
+                maximum_lifetime_seconds=None,
+            )
+        )
+
+        self.assertEqual(result.name, "production")
+        self.assertEqual(result.lifetime, "persistent")
+        self.assertIsNone(result.maximum_lifetime_seconds)
+        self.assertEqual(len(repository.domain_project.environments), 1)
+        self.assertEqual(repository.domain_project.environments[0].project_id, PROJECT_ID)
+        self.assertEqual(repository.calls[0][0], "lock_environment_name")
+        self.assertEqual(repository.calls[-1][0], "save")
+
     def test_project_rejects_duplicate_environments(self) -> None:
         with self.assertRaises(DomainError):
             Project(
                 PROJECT_ID,
+                ORGANIZATION_ID,
                 ProjectName("demo"),
-                TEAM_ID,
-                TeamName("platform"),
                 (
                     Environment(ENVIRONMENT_ID, PROJECT_ID, EnvironmentName("dev")),
                     Environment(UUID(int=56), PROJECT_ID, EnvironmentName("dev")),
                 ),
-                True,
             )
-
-    def test_equivalent_project_configuration_preserves_environment_identity(self) -> None:
-        current = Project.register(
-            project_id=PROJECT_ID,
-            name=ProjectName("demo"),
-            owning_team_id=TEAM_ID,
-            owning_team_name=TeamName("platform"),
-            environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
-            environment_ids=(UUID(int=101), UUID(int=102)),
-        )
-        repeated = Project.register(
-            project_id=PROJECT_ID,
-            name=ProjectName("demo"),
-            owning_team_id=TEAM_ID,
-            owning_team_name=TeamName("platform"),
-            environment_names=(EnvironmentName("prod"), EnvironmentName("dev")),
-            environment_ids=(UUID(int=201), UUID(int=202)),
-        )
-
-        configured = current.configure(repeated)
-
-        self.assertIs(configured, current)
-        self.assertEqual(
-            tuple(environment.id for environment in configured.environments),
-            (UUID(int=101), UUID(int=102)),
-        )
 
     async def test_create_project_handler_builds_and_persists_project_aggregate(self) -> None:
         repository = FakePlatformLedgerRepository()
 
-        result = await CreateProjectHandler(
-            repository, repository, ProjectQuotaConfiguration()
-        ).execute(CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",)))
+        await RegisterProjectHandler(repository, repository, ProjectQuotaConfiguration()).execute(
+            RegisterProjectCommand(
+                organization_id=ORGANIZATION_ID,
+                name="demo",
+                environments=("dev",),
+            )
+        )
 
-        self.assertTrue(result.configured)
-        self.assertEqual(repository.calls[0], ("lock_registration", "demo"))
-        self.assertEqual(repository.calls[1], ("get_by_name", "demo"))
-        self.assertEqual(repository.calls[2], ("ensure_team", "platform"))
-        self.assertEqual(repository.calls[3][0], "add")
-        self.assertEqual(repository.calls[3][1].name.value, "demo")
+        self.assertEqual(repository.calls[0], ("lock_registration", ORGANIZATION_ID, "demo"))
+        self.assertEqual(repository.calls[1], ("get_by_name", ORGANIZATION_ID, "demo"))
+        self.assertEqual(repository.calls[2][0], "add")
+        self.assertEqual(repository.calls[2][1].name.value, "demo")
 
     async def test_repeated_registration_preserves_project_and_environment_ids(self) -> None:
         repository = FakePlatformLedgerRepository()
-        handler = CreateProjectHandler(repository, repository, ProjectQuotaConfiguration())
-        command = CreateProjectCommand(
-            name="demo", owning_team="platform", environments=("dev", "prod")
+        handler = RegisterProjectHandler(repository, repository, ProjectQuotaConfiguration())
+        command = RegisterProjectCommand(
+            organization_id=ORGANIZATION_ID,
+            name="demo",
+            environments=("dev", "prod"),
         )
 
         first = await handler.execute(command)
         second = await handler.execute(
-            CreateProjectCommand(name="demo", owning_team="platform", environments=("prod", "dev"))
+            RegisterProjectCommand(
+                organization_id=ORGANIZATION_ID,
+                name="demo",
+                environments=("prod", "dev"),
+            )
         )
 
         self.assertEqual(first.project_id, second.project_id)
@@ -352,48 +386,36 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(sum(call[0] == "add" for call in repository.calls), 1)
         self.assertEqual(sum(call[0] == "save" for call in repository.calls), 0)
-        self.assertEqual(sum(call[0] == "ensure_team" for call in repository.calls), 1)
 
     async def test_project_registration_rejects_changed_configuration(self) -> None:
         repository = FakePlatformLedgerRepository()
-        handler = CreateProjectHandler(repository, repository, ProjectQuotaConfiguration())
+        handler = RegisterProjectHandler(repository, repository, ProjectQuotaConfiguration())
         await handler.execute(
-            CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",))
+            RegisterProjectCommand(
+                organization_id=ORGANIZATION_ID,
+                name="demo",
+                environments=("dev",),
+            )
         )
 
         with self.assertRaises(HubApplicationError) as error:
             await handler.execute(
-                CreateProjectCommand(
-                    name="demo", owning_team="platform", environments=("production",)
+                RegisterProjectCommand(
+                    organization_id=ORGANIZATION_ID,
+                    name="demo",
+                    environments=("production",),
                 )
             )
 
-        self.assertEqual(error.exception.code, "project_already_configured")
+        self.assertEqual(error.exception.code, "project_registration_conflict")
         self.assertEqual(sum(call[0] == "save" for call in repository.calls), 0)
-        self.assertEqual(sum(call[0] == "ensure_team" for call in repository.calls), 1)
-
-    async def test_project_registration_rejects_changed_owner_without_creating_team(self) -> None:
-        repository = FakePlatformLedgerRepository()
-        handler = CreateProjectHandler(repository, repository, ProjectQuotaConfiguration())
-        await handler.execute(
-            CreateProjectCommand(name="demo", owning_team="platform", environments=("dev",))
-        )
-
-        with self.assertRaises(HubApplicationError) as error:
-            await handler.execute(
-                CreateProjectCommand(name="demo", owning_team="another-team", environments=("dev",))
-            )
-
-        self.assertEqual(error.exception.code, "project_already_configured")
-        self.assertEqual(sum(call[0] == "ensure_team" for call in repository.calls), 1)
 
     async def test_project_rename_preserves_environment_identity_and_configuration(self) -> None:
         repository = FakePlatformLedgerRepository()
         repository.domain_project = Project.register(
             project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
             name=ProjectName("old-name"),
-            owning_team_id=TEAM_ID,
-            owning_team_name=TeamName("platform"),
             environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
             environment_ids=(UUID(int=81), UUID(int=82)),
         )
@@ -414,20 +436,24 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                 ),
             ),
         )
-        self.assertTrue(updated.configured)
 
     async def test_environment_lifetime_policy_updates_project_aggregate_and_repository(self):
         repository = FakePlatformLedgerRepository()
         repository.domain_project = Project.register(
             project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
             name=ProjectName("demo"),
-            owning_team_id=TEAM_ID,
-            owning_team_name=TeamName("platform"),
             environment_names=(EnvironmentName("preview"),),
             environment_ids=(ENVIRONMENT_ID,),
         )
 
-        result = await UpdateEnvironmentPolicyHandler(repository).execute(
+        class NoEnvironmentInstances:
+            async def has_instances_for_definition(self, *, project_id, definition_id):
+                return False
+
+        result = await UpdateEnvironmentPolicyHandler(
+            repository, NoEnvironmentInstances(), repository
+        ).execute(
             UpdateEnvironmentPolicyCommand(
                 project_id=PROJECT_ID,
                 environment_id=ENVIRONMENT_ID,
@@ -439,6 +465,92 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repository.domain_project.environments[0].maximum_lifetime_seconds, 3600)
         self.assertEqual(sum(call[0] == "save" for call in repository.calls), 1)
 
+    async def test_persistent_environment_has_no_expiry_policy(self) -> None:
+        repository = FakePlatformLedgerRepository()
+        repository.domain_project = Project.register(
+            project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
+            name=ProjectName("demo"),
+            environment_names=(EnvironmentName("production"),),
+            environment_ids=(ENVIRONMENT_ID,),
+        )
+
+        class NoEnvironmentInstances:
+            async def has_instances_for_definition(self, *, project_id, definition_id):
+                return False
+
+        result = await UpdateEnvironmentPolicyHandler(
+            repository, NoEnvironmentInstances(), repository
+        ).execute(
+            UpdateEnvironmentPolicyCommand(
+                project_id=PROJECT_ID,
+                environment_id=ENVIRONMENT_ID,
+                lifetime="persistent",
+                maximum_lifetime_seconds=None,
+            )
+        )
+
+        self.assertEqual(result.lifetime, "persistent")
+        self.assertIsNone(result.maximum_lifetime_seconds)
+        self.assertIsNone(repository.domain_project.environments[0].maximum_lifetime_seconds)
+
+    async def test_environment_lifetime_cannot_change_after_instances_exist(self) -> None:
+        repository = FakePlatformLedgerRepository()
+        repository.domain_project = Project.register(
+            project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
+            name=ProjectName("demo"),
+            environment_names=(EnvironmentName("preview"),),
+            environment_ids=(ENVIRONMENT_ID,),
+        )
+
+        class ExistingEnvironmentInstances:
+            async def has_instances_for_definition(self, *, project_id, definition_id):
+                return True
+
+        with self.assertRaises(HubApplicationError) as error:
+            await UpdateEnvironmentPolicyHandler(
+                repository, ExistingEnvironmentInstances(), repository
+            ).execute(
+                UpdateEnvironmentPolicyCommand(
+                    project_id=PROJECT_ID,
+                    environment_id=ENVIRONMENT_ID,
+                    lifetime="persistent",
+                )
+            )
+
+        self.assertEqual(error.exception.code, "environment_lifetime_in_use")
+        self.assertFalse(any(call[0] == "save" for call in repository.calls))
+
+    async def test_environment_lifetime_cannot_change_while_leased_resources_exist(self) -> None:
+        repository = FakePlatformLedgerRepository()
+        repository.domain_project = Project.register(
+            project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
+            name=ProjectName("demo"),
+            environment_names=(EnvironmentName("development"),),
+            environment_ids=(ENVIRONMENT_ID,),
+        )
+        repository.active_resources_for_environment = True
+
+        class NoEnvironmentInstances:
+            async def has_instances_for_definition(self, *, project_id, definition_id):
+                return False
+
+        with self.assertRaises(HubApplicationError) as error:
+            await UpdateEnvironmentPolicyHandler(
+                repository, NoEnvironmentInstances(), repository
+            ).execute(
+                UpdateEnvironmentPolicyCommand(
+                    project_id=PROJECT_ID,
+                    environment_id=ENVIRONMENT_ID,
+                    lifetime="persistent",
+                )
+            )
+
+        self.assertEqual(error.exception.code, "environment_lifetime_in_use")
+        self.assertFalse(any(call[0] == "save" for call in repository.calls))
+
     async def test_project_update_does_not_upsert_when_aggregate_disappears(self) -> None:
         class MissingOnSave(FakePlatformLedgerRepository):
             async def save(self, project):
@@ -448,9 +560,8 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         repository = MissingOnSave()
         repository.domain_project = Project.register(
             project_id=PROJECT_ID,
+            organization_id=ORGANIZATION_ID,
             name=ProjectName("old-name"),
-            owning_team_id=TEAM_ID,
-            owning_team_name=TeamName("platform"),
             environment_names=(EnvironmentName("dev"),),
             environment_ids=(UUID(int=81),),
         )
@@ -492,6 +603,34 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(caught.exception.kind, "unavailable")
         self.assertEqual([call[0] for call in repository.calls], ["replay_request"])
+
+    async def test_persistent_environment_cannot_accept_a_leased_resource(self) -> None:
+        option = PostgresOption(
+            version="16",
+            size=ResourceSize("small", 250, 512, 1024),
+            max_lifetime_seconds=7200,
+            requestable=True,
+            unavailable_reason=None,
+        )
+        repository = FakePlatformLedgerRepository()
+        service = _request_handler(
+            repository,
+            ApprovedResourceCatalog((option,), targets=(available_local_target(),)),
+            environment_lifetime=EnvironmentLifetime.PERSISTENT,
+        )
+
+        with self.assertRaises(HubApplicationError) as caught:
+            await service.execute(
+                RequestResourceCommand(
+                    project_id=PROJECT_ID,
+                    request=_command(),
+                    idempotency_key="persistent-resource",
+                )
+            )
+
+        self.assertEqual(caught.exception.code, "persistent_resource_lease_unsupported")
+        self.assertNotIn("add_resource", [call[0] for call in repository.calls])
+        self.assertNotIn("initialize_target_quota", [call[0] for call in repository.calls])
 
     async def test_supported_option_uses_catalog_limits_and_acceptance_expiry(self) -> None:
         option = PostgresOption(
@@ -662,7 +801,6 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
                     target_id=facts.target_id,
                     project_usage=facts.project_usage,
                     project_exists=facts.project_exists,
-                    project_configured=facts.project_configured,
                     environment_exists=facts.environment_exists,
                     environment_maximum_lifetime_seconds=(
                         facts.environment_maximum_lifetime_seconds

@@ -3,6 +3,7 @@
 from dishka import AsyncContainer, Provider, Scope, alias, from_context, provide
 
 from backend_settings import BackendSettings
+from identity.application.interfaces.invitations import BetaInvitationRepository
 from identity.application.interfaces.security import PasswordHasher, TokenGenerator, TokenHasher
 from identity.application.interfaces.session_tokens import SessionTokenIssuer, SessionTokenVerifier
 from identity.application.interfaces.sessions import SessionRepository
@@ -20,6 +21,7 @@ from identity.infra.authority import (
     SQLAlchemyIdentityUserDirectory,
 )
 from identity.infra.facade import IdentityFacade
+from identity.infra.persistence.repositories.invitations import SQLAlchemyBetaInvitationRepository
 from identity.infra.persistence.repositories.sessions import SQLAlchemySessionRepository
 from identity.infra.persistence.repositories.users import SQLAlchemyUserRepository
 from identity.infra.security.jwt import JwtSessionTokens
@@ -51,6 +53,11 @@ class IdentityModule(Provider):
     user_repository = provide(
         SQLAlchemyUserRepository,
         provides=UserRepository,
+        scope=Scope.ACTION,
+    )
+    beta_invitation_repository = provide(
+        SQLAlchemyBetaInvitationRepository,
+        provides=BetaInvitationRepository,
         scope=Scope.ACTION,
     )
     session_repository = provide(

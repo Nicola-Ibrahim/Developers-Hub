@@ -25,22 +25,29 @@ class OpaAuthorizationClient(AuthorizationDecisionPort):
             "id": str(request.resource_id) if request.resource_id else None,
             "project_id": str(request.project_id) if request.project_id else None,
             "owner_id": str(request.owner_id) if request.owner_id else None,
+            "organization_id": str(request.organization_id) if request.organization_id else None,
         }
         if request.target_exists is not None:
             resource["exists"] = request.target_exists
         if request.repository_role is not None:
             resource["repository_role"] = request.repository_role
+        if request.invited_user_id is not None:
+            resource["invited_user_id"] = str(request.invited_user_id)
         payload = {
             "input": {
                 "subject": {
                     "id": str(request.subject_id),
                     "type": request.subject_type,
                     "project_role": request.role,
+                    "organization_role": request.organization_role,
                 },
                 "action": request.action,
                 "resource": resource,
                 "requested_project_id": (
                     str(request.requested_project_id) if request.requested_project_id else None
+                ),
+                "organization_id": (
+                    str(request.organization_id) if request.organization_id else None
                 ),
             }
         }

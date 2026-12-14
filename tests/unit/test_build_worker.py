@@ -2,6 +2,8 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from sqlalchemy.dialects import postgresql
+
 from hub.application.delivery.process_build import BuildWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildClaim,
@@ -14,7 +16,12 @@ from hub.application.interfaces.delivery import (
     ImageBuildFailure,
     PublishedImage,
 )
-from hub.domain.delivery.build import Build, BuildRetryPolicy, BuildStatus
+from hub.domain.delivery.build import (
+    Build,
+    BuildExecutionStrategy,
+    BuildRetryPolicy,
+    BuildStatus,
+)
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.delivery.specification import (
     ApplicationHealthCheck,
@@ -33,8 +40,75 @@ from hub.domain.resources.target import (
     InfrastructureTarget,
     TargetCapability,
 )
+from hub.infra.persistence.repositories.build_queue import SQLAlchemyBuildExecutionQueue
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
+
+
+class _AsyncContext:
+    def __init__(self, value):
+        self.value = value
+
+    async def __aenter__(self):
+        return self.value
+
+    async def __aexit__(self, *_args):
+        return None
+
+
+class _BuildQueueSession:
+    def __init__(self):
+        self.scalar_calls = 0
+        self.claim_query = None
+        self.recovery_query = None
+
+    def begin(self):
+        return _AsyncContext(self)
+
+    async def scalar(self, query):
+        self.scalar_calls += 1
+        if self.scalar_calls == 1:
+            return NOW
+        self.claim_query = query
+        return None
+
+    async def execute(self, query):
+        self.recovery_query = query
+        return []
+
+
+class _BuildQueueSessions:
+    def __init__(self, session):
+        self.session = session
+
+    def __call__(self):
+        return _AsyncContext(self.session)
+
+
+def test_hub_managed_worker_claim_query_excludes_customer_workflow_builds():
+    session = _BuildQueueSession()
+    queue = SQLAlchemyBuildExecutionQueue(_BuildQueueSessions(session))
+
+    candidate = asyncio.run(queue.claim_candidate(build_id=uuid4(), generation=1))
+
+    assert candidate is None
+    assert session.claim_query is not None
+    compiled = session.claim_query.compile(dialect=postgresql.dialect())
+    assert "builds.execution_strategy =" in str(compiled)
+    assert BuildExecutionStrategy.HUB_MANAGED.value in compiled.params.values()
+
+
+def test_hub_managed_worker_recovery_query_excludes_customer_workflow_builds():
+    session = _BuildQueueSession()
+    queue = SQLAlchemyBuildExecutionQueue(_BuildQueueSessions(session))
+
+    recoverable = asyncio.run(queue.recoverable_builds())
+
+    assert recoverable == ()
+    assert session.recovery_query is not None
+    compiled = session.recovery_query.compile(dialect=postgresql.dialect())
+    assert "builds.execution_strategy =" in str(compiled)
+    assert BuildExecutionStrategy.HUB_MANAGED.value in compiled.params.values()
 
 
 def build() -> Build:

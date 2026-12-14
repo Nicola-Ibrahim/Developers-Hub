@@ -86,6 +86,7 @@ x-backend-settings: &backend-settings
   BACKEND_DEPLOYMENT_TARGET_MAX_MEMORY_BYTES:
   BACKEND_OPA_URL:
   BACKEND_GITHUB_API_URL:
+  BACKEND_TERRAFORM_EXECUTION_ENABLED:
   BACKEND_GITHUB_APP_ID:
   BACKEND_GITHUB_APP_PRIVATE_KEY:
 
@@ -111,13 +112,17 @@ x-worker-backend-settings: &worker-backend-settings
   BACKEND_DEPLOYMENT_REGISTRY_PASSWORD:
   BACKEND_DEPLOYMENT_INGRESS_CONTAINER:
   BACKEND_DEPLOYMENT_ROUTING_KEY:
-  AWS_ACCESS_KEY_ID:
-  AWS_SECRET_ACCESS_KEY:
-  AWS_SESSION_TOKEN:
+
+x-infrastructure-worker-settings: &infrastructure-worker-settings
+  BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY:
+  BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY_ID:
+  BACKEND_TERRAFORM_EXECUTION_ENABLED:
 
 x-api-provider-settings: &api-provider-settings
   BACKEND_PROVIDER_CREDENTIAL_KEY:
   BACKEND_PROVIDER_CREDENTIAL_KEY_ID:
+  BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY:
+  BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY_ID:
   BACKEND_GITHUB_WEBHOOK_SECRET:
 
 x-api-settings: &api-settings
@@ -183,7 +188,11 @@ services:
 
   migrate:
     image: ${API_IMAGE:-devops-hub-api:local}
-    environment: *database-settings
+    environment:
+      <<: *database-settings
+      LEGACY_ORGANIZATION_ID:
+      LEGACY_ORGANIZATION_NAME:
+      LEGACY_ORGANIZATION_OWNER_USER_ID:
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres:
@@ -255,6 +264,32 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  infrastructure-worker:
+    image: ${INFRASTRUCTURE_IMAGE:-devops-hub-infrastructure:local}
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile
+      target: infrastructure-runtime
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: [*database-settings, *taskiq-settings, *infrastructure-worker-settings]
+    command: ["taskiq", "worker", "taskiq_infrastructure_worker:broker"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  infrastructure-scheduler:
+    image: ${API_IMAGE:-devops-hub-api:local}
+    restart: unless-stopped
+    environment: *taskiq-settings
+    command: ["taskiq", "scheduler", "taskiq_infrastructure_scheduler:scheduler", "--skip-first-run", "--update-interval", "1"]
+    depends_on:
+      redis:
+        condition: service_healthy
 
   task-scheduler:
     image: ${API_IMAGE:-devops-hub-api:local}

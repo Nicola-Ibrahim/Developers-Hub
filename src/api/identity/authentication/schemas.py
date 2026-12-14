@@ -11,6 +11,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024, repr=False)
 
 
+class BetaInvitationAcceptanceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    secret: str = Field(min_length=32, max_length=256, repr=False)
+    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+
 class BrowserPrincipalResponse(BaseModel):
     user_id: UUID
     session_id: UUID

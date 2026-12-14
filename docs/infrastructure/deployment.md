@@ -2,7 +2,7 @@
 
 [Architecture index](../README.md)
 
-Docker Compose defines the local runtime. AWS Terraform defines an optional single-host hosting target, not a confirmed live deployment.
+Docker Compose defines the local runtime. The optional customer AWS Terraform stack is feature-gated and has not been validated against a live account; see [customer-owned Terraform stacks](customer-terraform.md).
 
 ## Local runtime
 
@@ -20,7 +20,9 @@ flowchart TB
             API["FastAPI"]
             OPA["OPA"]
             Worker["Taskiq Worker"]
+            InfrastructureWorker["Isolated VPS and Terraform Worker"]
             Scheduler["Taskiq Scheduler"]
+            InfrastructureScheduler["VPS Recovery Scheduler"]
             Migration["Alembic Migration"]
             Redis[("Redis")]
             DB[("PostgreSQL")]
@@ -31,17 +33,55 @@ flowchart TB
             Redis --> Worker
             Worker --> Redis
             Worker --> DB
+            InfrastructureScheduler --> Redis
+            Redis --> InfrastructureWorker
+            InfrastructureWorker --> Redis
+            InfrastructureWorker --> DB
         end
         Docker["Docker Engine"] --> Resource["Provisioned PostgreSQL Resource"]
         Worker -->|Configured Docker access| Docker
     end
     Frontend -->|HTTP| API
     API -->|REST| GitHub["GitHub API"]
+    InfrastructureWorker -.->|Assume customer role when explicitly enabled| CustomerAWS["Customer AWS account"]
 ```
 
 Alembic completes before the API and worker start. Database and broker state persist in Docker volumes. Docker-backed provider execution requires suitable host-specific access; the published stack does not include socket mounts.
 
 Optional GitHub App connector authentication uses `BACKEND_GITHUB_APP_ID` and `BACKEND_GITHUB_APP_PRIVATE_KEY` together. Compose forwards these names to the API and task worker; supply values through Doppler or the deployment environment. The API validates installation IDs against the configured App before storing them. Worker and API adapters mint installation access tokens with an App JWT, cache them in memory only until shortly before expiry, and call installation-scoped repository discovery. Existing encrypted provider access-token credentials remain supported. An App must be installed with the repository, pull-request, content-read, and Actions permissions required by the Hub operations you intend to use. No provider token or App key is required when the App connector mode is not used.
+
+Organization administrators can register customer Linux VPS targets at `/api/v1/organizations/{organization_id}/servers`, request asynchronous SSH identity verification, read verification facts, and disconnect Hub management. Registration requires a dedicated non-root SSH user, passwordless sudo for approved configuration, the server's SHA256 host-key fingerprint, and an unencrypted SSH private key. Set the paired `BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY` and `BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY_ID` through Doppler or the deployment environment; the API stores the private key encrypted and binds it to the server and organization. Verification rejects DNS results outside public address ranges, pins the selected IP to prevent DNS rebinding, requires the supplied host-key fingerprint, and runs a fixed read-only Linux inspection command with bounded runtime and output. Disconnect clears the encrypted credential and cancels queued operations. It returns a conflict while a server configuration operation is already running so an accepted Ansible process is not mistaken for having been interrupted.
+
+For a configured customer deployment, revoke GitHub's access to the VPS before clearing Hub's server credential: a project administrator can call `DELETE /api/v1/projects/{project_id}/onboarding/delivery`. This removes the six Hub-managed deployment secrets from both GitHub environments and records the disconnection without stopping or deleting the running application. If a provider call fails partway through, retry the same request; onboarding remains in `delivery_disconnecting` until secret removal succeeds. The action workflows and GitHub environments remain in the customer repository. To keep deploying independently, the customer adds replacement values for `DEPLOYMENT_ENDPOINT_URL`, `DEPLOY_SSH_HOST`, `DEPLOY_SSH_PORT`, `DEPLOY_SSH_USER`, `DEPLOY_SSH_PRIVATE_KEY`, and `DEPLOY_SSH_HOST_KEY_FINGERPRINT` to the appropriate GitHub environment using customer-owned credentials. After that, the organization administrator can disconnect the server in Hub to erase its separately encrypted copy of the SSH key. These actions preserve the running services and database; infrastructure destruction is a separate, unavailable operation.
+
+### Run the customer workflows without Hub
+
+The generated build and deployment workflows do not call Hub. Before disconnecting, retain the
+accepted service configuration, source and configuration commit SHAs, build configuration digest,
+environment IDs, and current immutable image digest from the Hub deployment records. Replace the
+Hub-owned deployment SSH key with a customer-owned key: replace the authorized key for the
+`developers-hub-deploy` account on the VPS (do not leave the Hub public key installed), then set
+the matching private key in each GitHub environment as `DEPLOY_SSH_PRIVATE_KEY`. The workflow
+needs an unencrypted key; for example, generate a dedicated key with
+`ssh-keygen -t ed25519 -N '' -f ./customer-deploy-key`, install its `.pub` file for the
+deployment account, and store the private file only in GitHub's protected environment secrets.
+Add the VPS hostname, SSH port, deployment username,
+verified host-key fingerprint, and public HTTPS endpoint as the remaining environment secrets.
+Restrict production deployments with GitHub environment reviewers and confirm that the repository
+can read its GHCR package. Once these replacements work, disconnect Hub delivery to remove the
+Hub-managed copies of the six secrets, then disconnect server management to erase Hub's encrypted
+SSH keys. Neither operation stops or deletes the running service.
+
+To release independently, run **Developers-Hub build** from GitHub Actions with the desired
+immutable source commit, the retained build configuration digest, and target architecture. Supply
+new UUIDs for `operation_id` and `build_id`; after handover these are GitHub record correlation
+values and do not refer to Hub records. Read the resulting immutable GHCR digest from the build's
+GitHub Actions run summary. Then run **Developers-Hub deploy** with fresh UUIDs for `operation_id`
+and `deployment_id`, the same `build_id`, source commit and image digest, the accepted
+configuration commit and digest, and the chosen environment ID and name. These UUIDs are likewise
+correlation metadata only after handover. The workflow still checks out the selected immutable
+configuration revision, waits for production environment protection, deploys the digest, verifies
+HTTPS health, and attempts to restore the previous image if the candidate is unhealthy.
 
 The configured Docker database target can use either a Unix socket or verified HTTPS with mutual TLS. Set `BACKEND_DOCKER_TARGET_ID` and `BACKEND_DOCKER_TARGET_NAME` to register the selected operator-managed target; the default ID `local` preserves existing resource references. For a remote Docker Engine, set `BACKEND_DOCKER_URL` to its HTTPS origin, set `BACKEND_DOCKER_TLS_ENABLED=true`, and provide `BACKEND_DOCKER_TLS_CA_PEM`, `BACKEND_DOCKER_TLS_CERTIFICATE_PEM`, and `BACKEND_DOCKER_TLS_PRIVATE_KEY_PEM` through Doppler or the deployment runtime. Compose forwards only the PEM values to `task-worker`; they are not in the committed Compose configuration or API container. Configure `BACKEND_DOCKER_BIND_HOST` and `BACKEND_ADVERTISED_HOST` as private IP addresses reachable by authorized workloads. Public and loopback remote bindings are rejected. The worker stores the PEM material in a private temporary directory for the Docker SDK and removes it when the worker shuts down. A live remote Docker Engine and its network path are still required to verify this configuration end to end. The deployment currently selects one database target per runtime; changing its ID requires draining existing operations and migrating or retaining the old target configuration until all resource operations finish.
 
@@ -117,3 +157,73 @@ For standard private ECR registry hosts (`<account>.dkr.ecr.<region>.amazonaws.c
 Build progress is available at `/api/v1/projects/{project_id}/repositories/{repository_id}/builds/{build_id}/events`; managed deployment progress is available at `/api/v1/projects/{project_id}/repositories/{repository_id}/managed-deployments/{deployment_id}/events`. Both emit bounded server-sent status snapshots from the scoped Get query, rechecking authorization on each poll. `Last-Event-ID` suppresses a duplicate current snapshot, but the platform does not retain event history and reconnects may skip intermediate states. GitHub Actions workflow runs continue to use their scoped status and log queries.
 
 `tests/acceptance/test_preview_lifecycle.py` exercises PR acceptance, immutable-source build completion, PostgreSQL readiness, deployment handoff, health verification, and environment cleanup through the real application handlers and domain models. It uses deterministic provider fakes, so it verifies orchestration and lifecycle invariants but does not replace live GitHub, Docker, registry, or AWS acceptance.
+## Customer ownership migration
+
+Migration `3ad7f41c9e20` adds organizations, organization memberships and invitations, beta invitations, and organization ownership keys on projects, legacy teams, and project memberships. Fresh databases need no legacy organization values. Before upgrading a database that already contains projects or teams, provide all of these values to the migration process:
+
+- `LEGACY_ORGANIZATION_ID`: a stable UUID chosen for the existing customer tenant.
+- `LEGACY_ORGANIZATION_NAME`: the customer-facing organization name.
+- `LEGACY_ORGANIZATION_OWNER_USER_ID`: an existing active Identity user who will own the migrated organization.
+
+The migration stops before backfilling if any value is missing or the configured owner is not active. It preserves project, membership, repository, credential, resource, build, and deployment identities. Existing project members are added as organization members without receiving new project permissions; their existing project roles remain unchanged. The configured legacy owner does not automatically receive project membership. This migration does not reset or reseed the database.
+
+The later `ab92f16c4d30` cleanup migration removes the unused legacy team table and the project's
+legacy team-name, team-ID, and configured fields. Team labels and team rows are not retained in the
+current model; there was no team-membership relation. This cleanup migration is not reversible
+with the dropped legacy values restored.
+
+The Compose `migrate` service forwards these three names without defining defaults. Supply their
+values through the selected Doppler project/config before starting the migration, for example
+through the repository's `doppler run -- docker compose up` workflow. Do not add the identifiers to
+the committed Compose file.
+
+After the migration, authenticated beta users create organizations through the API. Organization owners and administrators invite existing beta accounts by user ID; invitees list and accept their invitations. Project creation is organization-scoped. No public registration or automatic project access from organization membership is enabled.
+## Customer infrastructure worker
+
+The optional `infrastructure-worker` and `infrastructure-scheduler` services use a separate Taskiq stream for customer VPS verification. The worker image is built from `infrastructure/Dockerfile`; it alone contains `openssh-client`, Terraform, and the optional `ansible-core` dependency. These are tools for Hub's internal infrastructure worker and are not part of the customer deployment template. The API, general worker, and scheduler images do not contain those tools. Set `BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY` and `BACKEND_CUSTOMER_SERVER_CREDENTIAL_KEY_ID` in the runtime secret source to enable server registration and verification. Compose forwards only these names; it does not define values. The dedicated worker receives no AWS credentials, Docker endpoints, registry credentials, or general resource provisioning settings.
+
+For a verified server, an organization administrator can request the approved Docker Engine and Compose v2 runtime at `/api/v1/organizations/{organization_id}/servers/{server_id}/configure` and read its durable operation at `/configuration`. Acceptance stores the operation, encrypted deployment key, and outbox message atomically. The operation has a two-hour deadline, three bounded attempts, expiring claims, recovery, and a generation-fenced result. The isolated infrastructure worker resolves the organization-bound management SSH key in a short transaction, then runs the packaged `hub/infra/infrastructure/customer_hosting/configure_docker.yml` outside the transaction with a 30-minute subprocess timeout and bounded, non-persisted output. The playbook supports Debian 12+ and Ubuntu 22.04+, pins host identity using the registered fingerprint, and requires a root-owned, mode-0600 Developers-Hub marker before managing a previously configured host. It refuses to adopt existing Docker/Podman packages, daemon files, or data without that marker. It creates a separate `developers-hub-deploy` account, installs a generated SSH key, and runs an independent rootless Docker daemon for customer GitHub Actions. The account receives no sudo or rootful Docker-group membership; its Docker socket and containers remain under the account UID. The playbook sets `net.ipv4.ip_unprivileged_port_start=0` so this daemon can bind the blueprint HTTP and HTTPS ports. Existing markers from the earlier rootful runtime are rejected for manual, data-preserving migration rather than switched automatically. Ansible errors are reduced to safe error codes. The release workflow publishes and scans this infrastructure image separately, then includes its digest in the tested Compose OCI artifact.
+
+The FastAPI/PostgreSQL blueprint generates a Caddy reverse proxy with automatic HTTPS, separate Compose files for development and production, persistent Docker volumes, a protected environment-file example, and manual PostgreSQL backup and restore scripts. The configuration PR documents the required environment-file setup; it intentionally does not create database credentials on the server. The Ansible playbook configures UFW with inbound SSH, HTTP, and HTTPS access when UFW is inactive, and preserves an already active UFW policy while adding the HTTP and HTTPS rules. It refuses to enable a new firewall when it finds unrelated public listeners, refuses an existing process on ports 80 or 443, and stops when firewalld or nftables is active. The customer must review those refusal cases and any existing UFW rules. The deployment workflow installs a rootless systemd user backup timer per environment after copying the approved configuration. Backups stay local to each VPS and are not automatically encrypted, transferred off-site, expired, or monitored; configure those controls before relying on production hosting. Ansible does not create workload `.env` files.
+
+### Moving an earlier rootful installation to the supported rootless runtime
+
+The current playbook deliberately refuses to reconfigure a server whose Developers-Hub marker
+identifies the older rootful runtime. Do not remove the marker, Docker data directory, or package
+guard to force the playbook through. Move each environment to a fresh, supported VPS instead:
+
+1. Lower the DNS TTL in advance and record the current deployment and environment settings.
+2. Register and verify a new VPS, configure its supported runtime, and deploy the reviewed
+   configuration there. Keep the existing server serving traffic during this preparation.
+3. On the old server, create a verified PostgreSQL dump from the environment directory that
+   contains `compose.yaml`, its environment overlay, and `.env`. For a production database:
+
+   ```bash
+   cd /var/lib/developers-hub/services/<service-id>/production
+   export DOCKER_HOST=unix:///var/run/docker.sock
+   umask 077
+   mkdir -p /secure/path && chmod 700 /secure/path
+   docker compose -f compose.yaml -f compose.production.yaml exec -T database \
+     sh -ec 'pg_dump --username="$POSTGRES_USER" --format=custom --no-owner --no-acl \
+       --dbname="$POSTGRES_DB"' > /secure/path/postgres-production.dump
+   docker compose -f compose.yaml -f compose.production.yaml exec -T database \
+     pg_restore --list < /secure/path/postgres-production.dump > /dev/null
+   (cd /secure/path && sha256sum postgres-production.dump > postgres-production.dump.sha256)
+   chmod 600 /secure/path/postgres-production.dump /secure/path/postgres-production.dump.sha256
+   ```
+
+   For development, use its environment directory and `compose.development.yaml`. Do not copy
+   Docker's live data directory while containers are running.
+4. Transfer the dump and its `.sha256` sidecar through an encrypted channel to the new server and
+   restore them using the procedure delivered with the blueprint. Keep the two backup files
+   together so the restore script can verify integrity. Transfer application environment files
+   through a separate secure channel; they are intentionally not included in the repository or
+   database dump.
+5. Verify the application, database, HTTPS endpoint, and a representative customer operation on
+   the new server. Then update DNS and observe the new environment before retiring the old one.
+6. Keep the old server and a verified backup available through the agreed rollback window. Avoid
+   accepting writes on both databases during cutover. Retire the old server only after the owner
+   confirms the new deployment and backup.
+
+This is a customer-operated, data-preserving migration procedure; Hub does not copy server files,
+change DNS, or perform the cutover.

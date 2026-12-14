@@ -1,0 +1,358 @@
+"""Project onboarding aggregate coordinating independently owned resources."""
+
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime
+from enum import StrEnum
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from hub.domain.errors import DomainError
+from hub.domain.infrastructure.blueprint import HostingBlueprint, HostingBlueprintParameters
+
+
+class ProjectOnboardingStage(StrEnum):
+    DRAFT = "draft"
+    BLUEPRINT_SELECTED = "blueprint_selected"
+    CONFIGURATION_PROPOSED = "configuration_proposed"
+    CONFIGURATION_ACCEPTED = "configuration_accepted"
+    DELIVERY_CONFIGURING = "delivery_configuring"
+    DELIVERY_CONFIGURED = "delivery_configured"
+    DELIVERY_DISCONNECTING = "delivery_disconnecting"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectOnboarding:
+    id: UUID
+    project_id: UUID
+    organization_id: UUID
+    stage: ProjectOnboardingStage
+    revision: int
+    blueprint: HostingBlueprint | None = None
+    parameters: HostingBlueprintParameters | None = None
+    configuration_pull_request_number: int | None = None
+    configuration_branch: str | None = None
+    configuration_pull_request_url: str | None = None
+    configuration_head_commit_sha: str | None = None
+    completed_at: datetime | None = None
+    completion_deployment_id: UUID | None = None
+
+    def __post_init__(self) -> None:
+        if any(
+            not isinstance(value, UUID)
+            for value in (self.id, self.project_id, self.organization_id)
+        ):
+            raise DomainError("Project onboarding identities are invalid.")
+        if not isinstance(self.stage, ProjectOnboardingStage):
+            raise DomainError("Project onboarding stage is invalid.")
+        if (
+            isinstance(self.revision, bool)
+            or not isinstance(self.revision, int)
+            or self.revision < 0
+        ):
+            raise DomainError("Project onboarding revision is invalid.")
+        if (self.completed_at is None) != (self.completion_deployment_id is None):
+            raise DomainError("Project onboarding completion details are incomplete.")
+        if self.completed_at is not None and (
+            not isinstance(self.completed_at, datetime)
+            or self.completed_at.tzinfo is None
+            or self.completed_at.utcoffset() is None
+            or not isinstance(self.completion_deployment_id, UUID)
+            or self.stage
+            not in {
+                ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+                ProjectOnboardingStage.DELIVERY_CONFIGURING,
+                ProjectOnboardingStage.DELIVERY_CONFIGURED,
+                ProjectOnboardingStage.DELIVERY_DISCONNECTING,
+            }
+            or self.revision < 5
+        ):
+            raise DomainError("Project onboarding completion details are invalid.")
+        proposal = (
+            self.configuration_pull_request_number,
+            self.configuration_branch,
+            self.configuration_pull_request_url,
+            self.configuration_head_commit_sha,
+        )
+        if self.stage is ProjectOnboardingStage.DRAFT:
+            if (
+                self.blueprint is not None
+                or self.parameters is not None
+                or self.revision != 0
+                or any(value is not None for value in proposal)
+            ):
+                raise DomainError("Draft onboarding cannot contain an accepted blueprint.")
+        elif self.blueprint is None or self.parameters is None or self.revision < 1:
+            raise DomainError("Selected onboarding blueprint data is incomplete.")
+        elif self.stage is ProjectOnboardingStage.BLUEPRINT_SELECTED and any(
+            value is not None for value in proposal
+        ):
+            raise DomainError("Selected onboarding cannot contain a configuration proposal.")
+        elif self.stage in {
+            ProjectOnboardingStage.CONFIGURATION_PROPOSED,
+            ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            ProjectOnboardingStage.DELIVERY_CONFIGURING,
+            ProjectOnboardingStage.DELIVERY_CONFIGURED,
+            ProjectOnboardingStage.DELIVERY_DISCONNECTING,
+        } and (
+            isinstance(self.configuration_pull_request_number, bool)
+            or not isinstance(self.configuration_pull_request_number, int)
+            or self.configuration_pull_request_number < 1
+            or not isinstance(self.configuration_branch, str)
+            or not self.configuration_branch
+            or not _is_github_pull_request_url(self.configuration_pull_request_url)
+            or not isinstance(self.configuration_head_commit_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{40,64}", self.configuration_head_commit_sha)
+            or self.revision
+            < (
+                5
+                if self.stage is ProjectOnboardingStage.DELIVERY_DISCONNECTING
+                else 4
+                if self.stage is ProjectOnboardingStage.DELIVERY_CONFIGURING
+                else 4
+                if self.stage is ProjectOnboardingStage.DELIVERY_CONFIGURED
+                else 3
+                if self.stage is ProjectOnboardingStage.CONFIGURATION_ACCEPTED
+                else 2
+            )
+        ):
+            raise DomainError("Configuration proposal data is incomplete.")
+
+    @classmethod
+    def start(
+        cls, *, onboarding_id: UUID, project_id: UUID, organization_id: UUID
+    ) -> "ProjectOnboarding":
+        return cls(onboarding_id, project_id, organization_id, ProjectOnboardingStage.DRAFT, 0)
+
+    def select_blueprint(
+        self, *, blueprint: HostingBlueprint, parameters: HostingBlueprintParameters
+    ) -> "ProjectOnboarding":
+        if not isinstance(blueprint, HostingBlueprint) or not isinstance(
+            parameters, HostingBlueprintParameters
+        ):
+            raise DomainError("Hosting blueprint selection is invalid.")
+        if self.blueprint == blueprint and self.parameters == parameters:
+            return self
+        if self.stage is ProjectOnboardingStage.CONFIGURATION_PROPOSED:
+            raise DomainError("Resolve the pending configuration pull request before changing it.")
+        if self.stage in {
+            ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            ProjectOnboardingStage.DELIVERY_CONFIGURING,
+            ProjectOnboardingStage.DELIVERY_CONFIGURED,
+            ProjectOnboardingStage.DELIVERY_DISCONNECTING,
+        }:
+            raise DomainError("Accepted configuration cannot be changed in place.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.BLUEPRINT_SELECTED,
+            revision=self.revision + 1,
+            blueprint=blueprint,
+            parameters=parameters,
+            configuration_pull_request_number=None,
+            configuration_branch=None,
+            configuration_pull_request_url=None,
+            configuration_head_commit_sha=None,
+        )
+
+    def propose_configuration(
+        self,
+        *,
+        pull_request_number: int,
+        branch: str,
+        pull_request_url: str,
+        head_commit_sha: str,
+    ) -> "ProjectOnboarding":
+        if self.blueprint is None or self.parameters is None:
+            raise DomainError(
+                "A hosting blueprint must be selected before configuration is proposed."
+            )
+        if (
+            isinstance(pull_request_number, bool)
+            or not isinstance(pull_request_number, int)
+            or pull_request_number < 1
+            or not isinstance(branch, str)
+            or not branch
+            or not _is_github_pull_request_url(pull_request_url)
+            or not isinstance(head_commit_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{40,64}", head_commit_sha)
+        ):
+            raise DomainError("Configuration pull request details are invalid.")
+        proposal = (
+            pull_request_number,
+            branch,
+            pull_request_url,
+            head_commit_sha,
+        )
+        current = (
+            self.configuration_pull_request_number,
+            self.configuration_branch,
+            self.configuration_pull_request_url,
+            self.configuration_head_commit_sha,
+        )
+        if self.stage is ProjectOnboardingStage.CONFIGURATION_PROPOSED:
+            if current[:3] != proposal[:3]:
+                raise DomainError("A different configuration proposal is already recorded.")
+            if current == proposal:
+                return self
+            return replace(
+                self,
+                revision=self.revision + 1,
+                configuration_head_commit_sha=head_commit_sha,
+            )
+        if self.stage is not ProjectOnboardingStage.BLUEPRINT_SELECTED:
+            raise DomainError("Configuration cannot be proposed at this onboarding stage.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.CONFIGURATION_PROPOSED,
+            revision=self.revision + 1,
+            configuration_pull_request_number=pull_request_number,
+            configuration_branch=branch,
+            configuration_pull_request_url=pull_request_url,
+            configuration_head_commit_sha=head_commit_sha,
+        )
+
+    def accept_merged_configuration(
+        self,
+        *,
+        pull_request_number: int,
+        branch: str,
+        head_commit_sha: str,
+        merged: bool,
+        approved_review_count: int,
+    ) -> "ProjectOnboarding":
+        if (
+            isinstance(pull_request_number, bool)
+            or not isinstance(pull_request_number, int)
+            or isinstance(approved_review_count, bool)
+            or not isinstance(approved_review_count, int)
+            or approved_review_count < 1
+            or not isinstance(merged, bool)
+            or not merged
+            or not isinstance(branch, str)
+            or not branch
+            or not isinstance(head_commit_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{40,64}", head_commit_sha)
+            or pull_request_number != self.configuration_pull_request_number
+            or branch != self.configuration_branch
+        ):
+            raise DomainError("Configuration requires an approved and merged pull request.")
+        if self.stage in {
+            ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            ProjectOnboardingStage.DELIVERY_CONFIGURED,
+        }:
+            if self.configuration_head_commit_sha == head_commit_sha:
+                return self
+            raise DomainError("Accepted configuration revision cannot be changed.")
+        if self.stage is not ProjectOnboardingStage.CONFIGURATION_PROPOSED:
+            raise DomainError("Configuration cannot be accepted at this onboarding stage.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            revision=self.revision + 1,
+            configuration_head_commit_sha=head_commit_sha,
+        )
+
+    def begin_delivery_configuration(self) -> "ProjectOnboarding":
+        if self.stage is ProjectOnboardingStage.DELIVERY_CONFIGURING:
+            return self
+        if self.stage not in {
+            ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            ProjectOnboardingStage.DELIVERY_CONFIGURED,
+        }:
+            raise DomainError("Delivery cannot be configured before configuration is accepted.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.DELIVERY_CONFIGURING,
+            revision=self.revision + 1,
+        )
+
+    def complete_delivery_configuration(self) -> "ProjectOnboarding":
+        if self.stage is not ProjectOnboardingStage.DELIVERY_CONFIGURING:
+            raise DomainError("Delivery configuration is not in progress.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.DELIVERY_CONFIGURED,
+            revision=self.revision + 1,
+        )
+
+    def record_production_deployment(
+        self,
+        *,
+        deployment_id: UUID,
+        environment_id: UUID,
+        completed_at: datetime,
+    ) -> "ProjectOnboarding":
+        if (
+            not isinstance(deployment_id, UUID)
+            or not isinstance(environment_id, UUID)
+            or not isinstance(completed_at, datetime)
+            or completed_at.tzinfo is None
+            or completed_at.utcoffset() is None
+        ):
+            raise DomainError("Production deployment completion details are invalid.")
+        if self.completed_at is not None:
+            return self
+        if (
+            self.stage
+            not in {
+                ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+                ProjectOnboardingStage.DELIVERY_CONFIGURING,
+                ProjectOnboardingStage.DELIVERY_CONFIGURED,
+                ProjectOnboardingStage.DELIVERY_DISCONNECTING,
+            }
+            or self.parameters is None
+            or environment_id != self.parameters.production_environment_id
+        ):
+            raise DomainError("Only an accepted production deployment completes onboarding.")
+        return replace(
+            self,
+            revision=self.revision + 1,
+            completed_at=completed_at,
+            completion_deployment_id=deployment_id,
+        )
+
+    def begin_delivery_disconnect(self) -> "ProjectOnboarding":
+        if self.stage is ProjectOnboardingStage.DELIVERY_DISCONNECTING:
+            return self
+        if self.stage is not ProjectOnboardingStage.DELIVERY_CONFIGURED:
+            raise DomainError("Configured delivery is required before management disconnection.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.DELIVERY_DISCONNECTING,
+            revision=self.revision + 1,
+        )
+
+    def complete_delivery_disconnect(self) -> "ProjectOnboarding":
+        if self.stage is not ProjectOnboardingStage.DELIVERY_DISCONNECTING:
+            raise DomainError("Delivery management disconnection is not in progress.")
+        return replace(
+            self,
+            stage=ProjectOnboardingStage.CONFIGURATION_ACCEPTED,
+            revision=self.revision + 1,
+        )
+
+
+def _is_github_pull_request_url(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 500:
+        return False
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return False
+    path = url.path.split("/")
+    return (
+        url.scheme == "https"
+        and url.hostname == "github.com"
+        and url.username is None
+        and url.password is None
+        and port is None
+        and not url.query
+        and not url.fragment
+        and len(path) == 5
+        and bool(path[1])
+        and bool(path[2])
+        and path[3] == "pull"
+        and path[4].isdigit()
+        and int(path[4]) > 0
+    )

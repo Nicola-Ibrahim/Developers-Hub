@@ -7,6 +7,7 @@ import pytest
 from hub.domain.delivery.artifact import OciImageArtifact
 from hub.domain.delivery.build import (
     Build,
+    BuildExecutionStrategy,
     BuildRetryPolicy,
     BuildStatus,
     build_configuration_digest,
@@ -93,6 +94,41 @@ def artifact_for(item: Build, *, created_at: datetime | None = None) -> OciImage
     )
 
 
+def customer_workflow_build() -> Build:
+    from hub.domain.delivery.specification import (
+        ApplicationHealthCheck,
+        ApplicationResources,
+        DeploymentSpecification,
+    )
+
+    service_configuration = DeploymentSpecification(
+        service_name="api",
+        dockerfile="Dockerfile",
+        build_context=".",
+        port=8000,
+        health_check=ApplicationHealthCheck("/health"),
+        resources=ApplicationResources(cpu_millis=500, memory_bytes=1024**3),
+        dependencies=(),
+        environment=(),
+        preview_enabled=False,
+        preview_lifetime_hours=None,
+        target_id="github-actions",
+    )
+    return Build.accept_customer_workflow(
+        build_id=uuid4(),
+        project_id=uuid4(),
+        repository_id=uuid4(),
+        source_revision=REVISION,
+        architecture="linux_amd64",
+        now=NOW,
+        dockerfile_path="Dockerfile",
+        build_context=".",
+        service_id=uuid4(),
+        service_configuration_revision=1,
+        service_configuration=service_configuration,
+    )
+
+
 def test_build_pins_source_revision_and_only_successful_build_is_deployable():
     accepted = build()
     assert accepted.configuration_digest == build_configuration_digest(
@@ -124,6 +160,79 @@ def test_build_pins_source_revision_and_only_successful_build_is_deployable():
     assert succeeded.deployable_artifact == artifact
     assert artifact.image_reference == f"ghcr.io/developers-hub/project@{artifact.digest}"
     assert started.deployable_artifact is None
+
+
+def test_customer_workflow_build_persists_provider_run_without_a_long_lived_claim():
+    accepted = customer_workflow_build()
+    assert accepted.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+    assert accepted.status is BuildStatus.QUEUED
+
+    started = accepted.start_external(
+        generation=accepted.generation, now=NOW + timedelta(seconds=1)
+    )
+    assert started.status is BuildStatus.RUNNING
+    assert started.claim_token is None
+    assert started.claim_expires_at is None
+
+    observed = started.record_external_workflow_run(run_id="123456789")
+    assert observed.external_workflow_run_id == "123456789"
+    assert observed.record_external_workflow_run(run_id="123456789") == observed
+    assert build_from_row(build_row_from_state(observed)) == observed
+
+    completed = observed.succeed_external(
+        artifact=artifact_for(observed, created_at=NOW + timedelta(seconds=2)),
+        now=NOW + timedelta(seconds=3),
+    )
+    assert completed.status is BuildStatus.SUCCEEDED
+    assert completed.external_workflow_run_id == "123456789"
+    assert completed.deployable_artifact is not None
+
+
+def test_customer_workflow_build_requires_observed_run_before_accepting_terminal_result():
+    started = customer_workflow_build().start_external(generation=1, now=NOW + timedelta(seconds=1))
+
+    with pytest.raises(TransitionViolation, match="unobserved workflow"):
+        started.succeed_external(
+            artifact=artifact_for(started, created_at=NOW + timedelta(seconds=2)),
+            now=NOW + timedelta(seconds=3),
+        )
+    with pytest.raises(DomainError, match="workflow run identity"):
+        started.record_external_workflow_run(run_id="1/../../2")
+
+
+def test_customer_workflow_retry_clears_the_previous_provider_run():
+    failed = (
+        customer_workflow_build()
+        .start_external(generation=1, now=NOW + timedelta(seconds=1))
+        .record_external_workflow_run(run_id="42")
+        .fail_external(failure_code="workflow_failed", now=NOW + timedelta(seconds=2))
+    )
+
+    retried = failed.retry(now=NOW + timedelta(seconds=3), max_attempts=3)
+
+    assert retried.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+    assert retried.generation == 2
+    assert retried.external_workflow_run_id is None
+
+
+def test_customer_workflow_retry_waits_for_confirmed_provider_cancellation():
+    cancelled = (
+        customer_workflow_build()
+        .start_external(generation=1, now=NOW + timedelta(seconds=1))
+        .record_external_workflow_run(run_id="42")
+        .cancel(generation=1, now=NOW + timedelta(seconds=2))
+    )
+
+    with pytest.raises(TransitionViolation, match="cancellation is confirmed"):
+        cancelled.retry(now=NOW + timedelta(seconds=3), max_attempts=3)
+
+    confirmed = cancelled.confirm_external_cancellation(now=NOW + timedelta(seconds=4))
+    retried = confirmed.retry(now=NOW + timedelta(seconds=5), max_attempts=3)
+
+    assert confirmed.external_cancel_confirmed_at == NOW + timedelta(seconds=4)
+    assert retried.generation == 2
+    assert retried.external_workflow_run_id is None
+    assert retried.external_cancel_confirmed_at is None
 
 
 def test_build_rejects_artifacts_for_different_inputs_or_without_success_transition():

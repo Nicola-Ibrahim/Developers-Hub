@@ -4,6 +4,10 @@ test_trusted_system_operations_allowed if {
 	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.users.create", "resource": {"kind": "system"}}
 }
 
+test_only_system_can_issue_beta_invitation if {
+	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.beta_invitations.issue", "resource": {"kind": "system"}}
+}
+
 test_system_user_activation_allowed if {
 	allow with input as {"subject": {"id": "00000000-0000-0000-0000-000000000000", "type": "system"}, "action": "identity.users.activate", "resource": {"kind": "system"}}
 }

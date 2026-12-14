@@ -11,14 +11,21 @@ docker_start() {
   fi
   require_doppler_ready || return 1
   require_local_docker || return 1
-  local_compose build api opa || { fail 'Could not build local Compose images.'; return 1; }
+  if [[ "$api_only" == true ]]; then
+    local_compose build api opa || { fail 'Could not build local Compose images.'; return 1; }
+  else
+    local_compose build api opa infrastructure-worker || {
+      fail 'Could not build local Compose images.'
+      return 1
+    }
+  fi
   if ! local_compose up -d --wait postgres; then
     local_compose stop postgres >/dev/null 2>&1 || true
     fail 'PostgreSQL rejected the configured credentials. For an existing volume, restore its original POSTGRES_PASSWORD and matching DATABASE_URL; do not delete the volume or generate new credentials.'
     return 1
   fi
   if [[ "$api_only" == true ]]; then
-    local_compose stop task-worker task-scheduler redis >/dev/null 2>&1 || true
+    local_compose stop task-worker task-scheduler infrastructure-worker infrastructure-scheduler redis >/dev/null 2>&1 || true
     local_compose up -d --wait --remove-orphans postgres opa migrate api || {
       fail 'API-only Compose startup or migration failed. Check the migrate and api logs; credentials are not printed by this command.'
       return 1
@@ -45,7 +52,7 @@ docker_cli() {
       require_doppler_ready && require_local_docker && local_compose ps || { fail 'Could not read Compose status.'; return 1; } ;;
     logs)
       [[ $# -eq 1 ]] || { fail 'logs requires exactly one allowlisted service' 2; return $?; }
-      case "$1" in api|migrate|opa|postgres|redis|task-worker|task-scheduler) ;; *) fail "service is not allowlisted: $1" 2; return $? ;; esac
+      case "$1" in api|migrate|opa|postgres|redis|task-worker|task-scheduler|infrastructure-worker|infrastructure-scheduler) ;; *) fail "service is not allowlisted: $1" 2; return $? ;; esac
       require_doppler_ready && require_local_docker && local_compose logs --follow "$1" || { fail 'Could not read service logs.'; return 1; } ;;
   esac
 }
@@ -53,7 +60,7 @@ docker_cli() {
 docker_menu() {
   local choice selected index
   local -a services
-  services=(api postgres redis opa migrate task-worker task-scheduler)
+  services=(api postgres redis opa migrate task-worker task-scheduler infrastructure-worker infrastructure-scheduler)
   while true; do
     menu_choose 'Local Docker' 'Start full platform' 'Stop services' 'Service status' 'Follow service logs'
     choice="$MENU_CHOICE"
@@ -64,7 +71,7 @@ docker_menu() {
       2) menu_run docker_cli down ;;
       3) menu_run docker_cli status ;;
       4)
-        menu_choose 'Choose a service' api postgres redis opa migrate task-worker task-scheduler
+        menu_choose 'Choose a service' api postgres redis opa migrate task-worker task-scheduler infrastructure-worker infrastructure-scheduler
         selected="$MENU_CHOICE"
         case "$selected" in
           quit) return 0 ;;

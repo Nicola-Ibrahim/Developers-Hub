@@ -20,9 +20,30 @@ class TaskiqRuntimeProvider(Provider):
 
     @provide
     def outbox_publisher(self) -> TaskiqOutboxPublisher:
+        from hub.infra.infrastructure import tasks as _infrastructure_tasks
+        from hub.infra.infrastructure.taskiq_broker import broker as infrastructure_broker
+        from hub.infra.task_topics import (
+            CUSTOMER_TERRAFORM_APPLY,
+            CUSTOMER_TERRAFORM_PLAN,
+            CUSTOMER_VPS_CONFIGURATION,
+            CUSTOMER_VPS_VERIFICATION,
+        )
         from shared.taskiq.broker import broker
 
-        return TaskiqOutboxPublisher(broker.find_task)
+        _ = _infrastructure_tasks
+        return TaskiqOutboxPublisher(
+            lambda topic: (
+                infrastructure_broker.find_task(topic)
+                if topic
+                in {
+                    CUSTOMER_VPS_VERIFICATION,
+                    CUSTOMER_VPS_CONFIGURATION,
+                    CUSTOMER_TERRAFORM_PLAN,
+                    CUSTOMER_TERRAFORM_APPLY,
+                }
+                else broker.find_task(topic)
+            )
+        )
 
     @provide
     def outbox_relay(

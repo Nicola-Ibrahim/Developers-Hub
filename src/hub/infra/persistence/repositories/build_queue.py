@@ -16,7 +16,7 @@ from hub.application.interfaces.delivery import (
     BuildTransitionCandidate,
 )
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.delivery.build import Build, BuildStatus
+from hub.domain.delivery.build import Build, BuildExecutionStrategy, BuildStatus
 from hub.domain.environments.instance import EnvironmentInstance
 from hub.infra.persistence.build_mapping import apply_build_lifecycle, build_from_row
 from hub.infra.persistence.environment_mapping import (
@@ -29,7 +29,11 @@ from hub.infra.persistence.models.environments import (
     EnvironmentInstanceResourceRow,
     EnvironmentInstanceRow,
 )
-from hub.infra.persistence.outbox import enqueue_build_execution, enqueue_preview_deployment
+from hub.infra.persistence.outbox import (
+    enqueue_build_execution,
+    enqueue_customer_build_observation,
+    enqueue_preview_deployment,
+)
 
 
 class SQLAlchemyBuildExecutionQueue(BuildExecutionQueue):
@@ -50,6 +54,7 @@ class SQLAlchemyBuildExecutionQueue(BuildExecutionQueue):
                     .where(
                         BuildRow.id == build_id,
                         BuildRow.generation == generation,
+                        BuildRow.execution_strategy == BuildExecutionStrategy.HUB_MANAGED.value,
                         or_(
                             BuildRow.status == BuildStatus.QUEUED.value,
                             and_(
@@ -259,15 +264,186 @@ class SQLAlchemyBuildExecutionQueue(BuildExecutionQueue):
                 rows = await session.execute(
                     select(BuildRow.id, BuildRow.generation)
                     .where(
+                        BuildRow.execution_strategy == BuildExecutionStrategy.HUB_MANAGED.value,
                         or_(
                             BuildRow.status == BuildStatus.QUEUED.value,
                             and_(
                                 BuildRow.status == BuildStatus.RUNNING.value,
                                 BuildRow.claim_expires_at <= now,
                             ),
-                        )
+                        ),
                     )
                     .order_by(BuildRow.created_at, BuildRow.id)
+                    .limit(batch_size)
+                )
+                return tuple((build_id, int(generation)) for build_id, generation in rows)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def external_candidate(
+        self, *, build_id: UUID, generation: int
+    ) -> BuildTransitionCandidate | None:
+        try:
+            async with self._sessions() as session, session.begin():
+                row = await session.scalar(
+                    select(BuildRow)
+                    .where(
+                        BuildRow.id == build_id,
+                        BuildRow.generation == generation,
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        BuildRow.status.in_((BuildStatus.QUEUED.value, BuildStatus.RUNNING.value)),
+                    )
+                    .with_for_update(skip_locked=True)
+                )
+                if row is None:
+                    return None
+                now = await self._database_now(session)
+                return BuildTransitionCandidate(build_from_row(row), now)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def persist_external_transition(
+        self,
+        *,
+        expected: BuildTransitionCandidate,
+        build: Build,
+        next_observation_at: datetime | None,
+    ) -> bool:
+        try:
+            async with self._sessions() as session, session.begin():
+                row = await session.scalar(
+                    select(BuildRow)
+                    .where(
+                        BuildRow.id == expected.build.id,
+                        BuildRow.project_id == expected.build.project_id,
+                        BuildRow.repository_id == expected.build.repository_id,
+                        BuildRow.generation == expected.build.generation,
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                    )
+                    .with_for_update()
+                )
+                if row is None or build_from_row(row) != expected.build:
+                    return False
+                if build.version != expected.build.version + 1:
+                    return False
+                if build.status in {BuildStatus.QUEUED, BuildStatus.RUNNING}:
+                    if (
+                        next_observation_at is None
+                        or next_observation_at.tzinfo is None
+                        or next_observation_at.utcoffset() is None
+                        or next_observation_at <= expected.observed_at
+                    ):
+                        return False
+                elif next_observation_at is not None:
+                    return False
+                apply_build_lifecycle(row, build)
+                await session.flush()
+                if next_observation_at is not None:
+                    await enqueue_customer_build_observation(
+                        session,
+                        build.id,
+                        build.generation,
+                        build.version,
+                        next_observation_at,
+                    )
+                return True
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def recoverable_external_builds(self, limit: int = 100) -> tuple[tuple[UUID, int], ...]:
+        batch_size = min(max(limit, 1), 500)
+        try:
+            async with self._sessions() as session:
+                rows = await session.execute(
+                    select(BuildRow.id, BuildRow.generation)
+                    .where(
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        BuildRow.status.in_((BuildStatus.QUEUED.value, BuildStatus.RUNNING.value)),
+                    )
+                    .order_by(BuildRow.created_at, BuildRow.id)
+                    .limit(batch_size)
+                )
+                return tuple((build_id, int(generation)) for build_id, generation in rows)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def external_cancellation_candidate(
+        self, *, build_id: UUID, generation: int
+    ) -> BuildTransitionCandidate | None:
+        try:
+            async with self._sessions() as session, session.begin():
+                row = await session.scalar(
+                    select(BuildRow)
+                    .where(
+                        BuildRow.id == build_id,
+                        BuildRow.generation == generation,
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        BuildRow.status == BuildStatus.CANCELLED.value,
+                        BuildRow.started_at.is_not(None),
+                        BuildRow.external_cancel_confirmed_at.is_(None),
+                    )
+                    .with_for_update(skip_locked=True)
+                )
+                if row is None:
+                    return None
+                return BuildTransitionCandidate(
+                    build_from_row(row), await self._database_now(session)
+                )
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def persist_external_cancellation(
+        self, *, expected: BuildTransitionCandidate, build: Build
+    ) -> bool:
+        try:
+            async with self._sessions() as session, session.begin():
+                row = await session.scalar(
+                    select(BuildRow)
+                    .where(
+                        BuildRow.id == expected.build.id,
+                        BuildRow.project_id == expected.build.project_id,
+                        BuildRow.repository_id == expected.build.repository_id,
+                        BuildRow.generation == expected.build.generation,
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        BuildRow.status == BuildStatus.CANCELLED.value,
+                    )
+                    .with_for_update()
+                )
+                if row is None or build_from_row(row) != expected.build:
+                    return False
+                if (
+                    build.status is not BuildStatus.CANCELLED
+                    or build.external_cancel_confirmed_at is None
+                    or build.version != expected.build.version + 1
+                ):
+                    return False
+                apply_build_lifecycle(row, build)
+                await session.flush()
+                return True
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def recoverable_external_cancellations(
+        self, limit: int = 100
+    ) -> tuple[tuple[UUID, int], ...]:
+        batch_size = min(max(limit, 1), 500)
+        try:
+            async with self._sessions() as session:
+                rows = await session.execute(
+                    select(BuildRow.id, BuildRow.generation)
+                    .where(
+                        BuildRow.execution_strategy
+                        == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        BuildRow.status == BuildStatus.CANCELLED.value,
+                        BuildRow.started_at.is_not(None),
+                        BuildRow.external_cancel_confirmed_at.is_(None),
+                    )
+                    .order_by(BuildRow.completed_at, BuildRow.id)
                     .limit(batch_size)
                 )
                 return tuple((build_id, int(generation)) for build_id, generation in rows)

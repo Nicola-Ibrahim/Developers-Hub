@@ -30,7 +30,7 @@ with socket.socket() as sock:
 PY
 )"
 "${compose[@]}" up --wait --wait-timeout 180 --build
-test "$("${compose[@]}" ps --services --status running | sort)" = $'api\nopa\npostgres\nredis\ntask-scheduler\ntask-worker'
+test "$("${compose[@]}" ps --services --status running | sort)" = $'api\ninfrastructure-scheduler\ninfrastructure-worker\nopa\npostgres\nredis\ntask-scheduler\ntask-worker'
 endpoint="$("${compose[@]}" port api 8000)"
 curl --fail --silent --show-error "http://$endpoint/health/ready" >/dev/null
 curl --fail --silent --show-error "http://$endpoint/health/authorization" >/dev/null

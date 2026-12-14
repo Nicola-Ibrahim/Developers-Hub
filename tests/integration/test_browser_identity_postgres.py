@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import add_test_organization
 from sqlalchemy.orm import Session
 from test_foundation_postgres import client_for
 
@@ -26,8 +27,10 @@ PASSWORD = "local-safe-test-password"
 
 def seed_user(engine, role="admin"):
     user_id, project_id = uuid.uuid4(), uuid.uuid4()
+    organization_id = uuid.uuid4()
     name = f"operator-{user_id}"
     with Session(engine) as session, session.begin():
+        add_test_organization(session, user_id, organization_id)
         session.add(
             UserRow(
                 id=user_id,
@@ -37,9 +40,22 @@ def seed_user(engine, role="admin"):
                 security_version=1,
             )
         )
-        session.add(ProjectRow(id=project_id, name=f"project-{project_id}"))
+        session.add(
+            ProjectRow(
+                id=project_id,
+                organization_id=organization_id,
+                name=f"project-{project_id}",
+            )
+        )
         session.flush()
-        session.add(ProjectMembershipRow(user_id=user_id, project_id=project_id, role=role))
+        session.add(
+            ProjectMembershipRow(
+                user_id=user_id,
+                project_id=project_id,
+                organization_id=organization_id,
+                role=role,
+            )
+        )
     return user_id, project_id, name
 
 

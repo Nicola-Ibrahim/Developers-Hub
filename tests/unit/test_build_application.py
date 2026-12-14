@@ -4,10 +4,16 @@ from uuid import uuid4
 
 import pytest
 
+from hub.application.delivery.get_build import BuildResult
 from hub.application.delivery.request_build import RequestBuildCommand, RequestBuildHandler
 from hub.application.interfaces.integrations import ProviderCredential
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.domain.delivery.build import BuildCapacity, BuildStatus
+from hub.domain.delivery.specification import (
+    ApplicationHealthCheck,
+    ApplicationResources,
+    DeploymentSpecification,
+)
 from hub.domain.errors import DomainError
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.integrations.repository import Repository, RepositorySlug
@@ -18,6 +24,7 @@ from hub.domain.resources.target import (
     InfrastructureTargetUnavailable,
     TargetCapability,
 )
+from hub.domain.services.service import Service
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 
@@ -91,22 +98,34 @@ class BuildTaskSchedulerFake:
         self.scheduled.append((build_id, generation, available_at))
 
 
+class ServiceRepositoryFake:
+    def __init__(self, service=None) -> None:
+        self.service = service
+
+    async def get_for_update(self, *, project_id, service_id):
+        if (
+            self.service is not None
+            and self.service.project_id == project_id
+            and self.service.id == service_id
+        ):
+            return self.service
+        return None
+
+
 def command(**overrides) -> RequestBuildCommand:
-    return RequestBuildCommand(
-        project_id=uuid4(),
-        repository_id=uuid4(),
-        source_commit_sha="a" * 40,
-        **overrides,
-    )
+    values = {"project_id": uuid4(), "repository_id": uuid4(), "source_commit_sha": "a" * 40}
+    values.update(overrides)
+    return RequestBuildCommand(**values)
 
 
-def handler(target: InfrastructureTarget, *, active_builds: int = 0):
+def handler(target: InfrastructureTarget, *, active_builds: int = 0, service=None):
     repository = BuildRepositoryFake(active_builds)
     scheduler = BuildTaskSchedulerFake(repository)
     return (
         RequestBuildHandler(
             repository,
             IntegrationRepositoryFake(),
+            ServiceRepositoryFake(service),
             scheduler,
             ApprovedResourceCatalog(targets=(target,)),
             target.id,
@@ -133,6 +152,50 @@ def test_request_build_persists_pinned_commit_then_schedules_same_generation():
     assert build.dockerfile_path == "service/Dockerfile"
     assert build.build_context == "service"
     assert build.configuration_digest != "a" * 64
+
+
+def test_request_build_pins_service_revision_and_uses_its_build_paths():
+    project_id, repository_id, service_id = uuid4(), uuid4(), uuid4()
+    specification = DeploymentSpecification(
+        service_name="api",
+        dockerfile="backend/Dockerfile",
+        build_context="backend",
+        port=8000,
+        health_check=ApplicationHealthCheck("/health"),
+        resources=ApplicationResources(cpu_millis=500, memory_bytes=1024),
+        dependencies=(),
+        environment=(),
+        preview_enabled=False,
+        preview_lifetime_hours=None,
+        target_id="isolated-builder",
+    )
+    service = Service(service_id, project_id, repository_id, 3, specification)
+    request_handler, repository, scheduler = handler(build_target(), service=service)
+
+    accepted = asyncio.run(
+        request_handler.execute(
+            command(
+                project_id=project_id,
+                repository_id=repository_id,
+                service_id=service_id,
+                dockerfile_path="ignored/Dockerfile",
+                build_context="ignored",
+            )
+        )
+    )
+
+    build = repository.added[0]
+    assert accepted.service_id == service_id
+    assert accepted.service_configuration_revision == 3
+    assert accepted.execution_strategy.value == "customer_github_actions"
+    result = BuildResult.from_build(build)
+    assert result.service_id == service_id
+    assert result.service_configuration_revision == 3
+    assert result.execution_strategy.value == "customer_github_actions"
+    assert result.external_workflow_run_id is None
+    assert build.dockerfile_path == "backend/Dockerfile"
+    assert build.build_context == "backend"
+    assert build.service_configuration == specification
     assert scheduler.scheduled == [(build.id, 1, NOW)]
 
 

@@ -17,7 +17,7 @@ from hub.domain.environments.instance import (
     EnvironmentInstanceStatus,
 )
 from hub.domain.errors import DomainError, TransitionViolation
-from hub.domain.projects.environment import Environment, EnvironmentName
+from hub.domain.projects.environment import Environment, EnvironmentLifetime, EnvironmentName
 from hub.infra.persistence.environment_mapping import (
     apply_environment_instance_state,
     environment_instance_associations,
@@ -66,6 +66,22 @@ def test_request_enforces_project_scope_and_lifetime_policy() -> None:
             instance_id=uuid4(),
             project_id=project_id,
             definition=Environment(uuid4(), uuid4(), EnvironmentName("preview")),
+            owner_id=uuid4(),
+            source_repository_id=None,
+            source_revision=None,
+            resources=(),
+            deployments=(),
+            now=NOW,
+            expires_at=NOW + timedelta(hours=4),
+        )
+    persistent_definition = Environment(
+        uuid4(), project_id, EnvironmentName("production"), None, EnvironmentLifetime.PERSISTENT
+    )
+    with pytest.raises(DomainError, match="Persistent environments"):
+        EnvironmentInstance.request(
+            instance_id=uuid4(),
+            project_id=project_id,
+            definition=persistent_definition,
             owner_id=uuid4(),
             source_repository_id=None,
             source_revision=None,

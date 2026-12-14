@@ -29,6 +29,11 @@ class EnvironmentInstanceRepository(ABC):
     ) -> EnvironmentInstance | None: ...
 
     @abstractmethod
+    async def has_instances_for_definition(
+        self, *, project_id: UUID, definition_id: UUID
+    ) -> bool: ...
+
+    @abstractmethod
     async def add(self, instance: EnvironmentInstance) -> None: ...
 
     @abstractmethod

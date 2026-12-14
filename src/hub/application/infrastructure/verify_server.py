@@ -1,0 +1,119 @@
+"""Request durable verification of an organization-owned VPS."""
+
+from datetime import datetime
+from typing import ClassVar
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+from hub.application.interfaces.infrastructure import (
+    CustomerVpsRepository,
+    ServerVerificationRepository,
+    ServerVerificationScheduler,
+)
+from hub.application.shared.errors import HubApplicationError
+from hub.domain.infrastructure.server_verification import (
+    ServerVerificationOperation,
+    ServerVerificationStatus,
+)
+from shared.mediator import AuthorizationMetadata, Command, command_handler
+
+
+class ServerVerificationResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    operation_id: UUID
+    organization_id: UUID
+    server_id: UUID
+    status: ServerVerificationStatus
+    attempts: int
+    created_at: datetime
+    completed_at: datetime | None
+    error_code: str | None
+
+
+class VerifyServerCommand(BaseModel, Command[ServerVerificationResult]):
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="infrastructure.servers.verify", resource="customer_vps"
+    )
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    organization_id: UUID
+    server_id: UUID
+
+
+@command_handler(VerifyServerCommand)
+class VerifyServerHandler:
+    def __init__(
+        self,
+        servers: CustomerVpsRepository,
+        verifications: ServerVerificationRepository,
+        scheduler: ServerVerificationScheduler,
+    ) -> None:
+        self._servers = servers
+        self._verifications = verifications
+        self._scheduler = scheduler
+
+    async def execute(self, command: VerifyServerCommand) -> ServerVerificationResult:
+        server = await self._servers.get(
+            organization_id=command.organization_id,
+            server_id=command.server_id,
+        )
+        if server is None:
+            raise HubApplicationError("not_found", "Server was not found", kind="not_found")
+        record = await self._servers.get_for_update(
+            organization_id=command.organization_id,
+            server_id=command.server_id,
+        )
+        if record is None:
+            raise HubApplicationError("not_found", "Server was not found", kind="not_found")
+        server, ciphertext, key_id = record
+        if ciphertext is None or key_id is None:
+            raise HubApplicationError(
+                "server_credentials_unavailable",
+                "Customer server management credentials are disconnected",
+                kind="conflict",
+            )
+        current = await self._verifications.get_active(
+            organization_id=server.organization_id,
+            server_id=server.id,
+        )
+        if current is not None:
+            return server_verification_result(current)
+        now = await self._servers.current_time()
+        operation = ServerVerificationOperation.request(
+            operation_id=uuid4(),
+            organization_id=server.organization_id,
+            server_id=server.id,
+            expected_server_version=server.version,
+            now=now,
+        )
+        if not await self._verifications.add(operation):
+            existing = await self._verifications.get_active(
+                organization_id=server.organization_id,
+                server_id=server.id,
+            )
+            if existing is None:
+                raise HubApplicationError(
+                    "verification_conflict",
+                    "Server verification could not be scheduled",
+                    kind="conflict",
+                )
+            return server_verification_result(existing)
+        await self._scheduler.schedule(operation.id, available_at=operation.next_attempt_at)
+        return server_verification_result(operation)
+
+
+def server_verification_result(
+    operation: ServerVerificationOperation,
+) -> ServerVerificationResult:
+    return ServerVerificationResult(
+        operation_id=operation.id,
+        organization_id=operation.organization_id,
+        server_id=operation.server_id,
+        status=operation.status,
+        attempts=operation.attempts,
+        created_at=operation.created_at,
+        completed_at=operation.completed_at,
+        error_code=operation.error_code,
+    )

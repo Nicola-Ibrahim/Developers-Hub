@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from dishka import AsyncContainer
 from dishka.integrations.fastapi import setup_dishka
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -24,6 +24,8 @@ from api.core.errors import (
     handle_validation_error,
 )
 from api.core.middlewares.request_boundary import request_boundary
+from api.core.security.request_identity import request_identity
+from api.hub.infrastructure.routes import terraform_router
 from api.router import router as api_router
 from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
@@ -33,6 +35,7 @@ from shared.db.settings import DatabaseSettings
 def _create_http_app(
     settings: APISettings | None = None,
     *,
+    customer_terraform_enabled: bool = False,
     lifespan: Lifespan[FastAPI] | None = None,
 ) -> FastAPI:
     """Configure FastAPI with transport middleware, errors and feature routes."""
@@ -82,6 +85,12 @@ def _create_http_app(
         )
 
     app.include_router(api_router)
+    if customer_terraform_enabled:
+        app.include_router(
+            terraform_router,
+            prefix="/api/v1",
+            dependencies=[Depends(request_identity)],
+        )
     return app
 
 
@@ -95,9 +104,10 @@ def create_app(
 ) -> FastAPI:
     """Build the HTTP app and API container; injected resources stay caller-owned."""
     resolved_api_settings = api_settings or get_api_settings()
+    resolved_backend_settings = backend_settings or BackendSettings()  # type: ignore[call-arg]
     owns_container = container is None
     api_container = container or make_api_container(
-        backend_settings or BackendSettings(),  # type: ignore[call-arg]
+        resolved_backend_settings,
         database_settings or DatabaseSettings(),  # type: ignore[call-arg]
         api_settings=resolved_api_settings,
         engine=engine,
@@ -113,6 +123,10 @@ def create_app(
             if owns_container:
                 await api_container.close()
 
-    app = _create_http_app(resolved_api_settings, lifespan=lifespan)
+    app = _create_http_app(
+        resolved_api_settings,
+        customer_terraform_enabled=resolved_backend_settings.terraform_execution_enabled,
+        lifespan=lifespan,
+    )
     setup_dishka(api_container, app)
     return app

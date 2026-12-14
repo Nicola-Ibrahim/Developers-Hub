@@ -5,23 +5,19 @@ from collections.abc import Sequence
 
 from dishka import AsyncContainer, Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import FastapiProvider
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from api.core.providers import APIProvider, APISettingsProvider
 from api.settings.config import APISettings, get_api_settings
 from backend_settings import BackendSettings
 from hub import application as hub_application
+from hub.application.interfaces.organizations import OrganizationRepository
 from hub.application.interfaces.projects import ProjectMembershipRepository
 from hub.application.projects.account_deactivation import ProjectAccountDeactivation
-from hub.application.projects.list_project_members import ListProjectMembersReader
 from hub.contracts import HubAccountDeactivation
 from hub.infra.credentials_provider import ResourceCredentialProvider
-from hub.infra.persistence.repositories.memberships import (
-    SQLAlchemyProjectMembershipRepository,
-)
 from hub.module import HubModule
 from identity import application as identity_application
-from identity.contracts import IdentityUserDirectory
 from identity.module import IdentityModule
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
@@ -36,34 +32,13 @@ class IdentityHubIntegrationProvider(Provider):
     def __init__(self) -> None:
         super().__init__(scope=Scope.ACTION)
 
-    @provide
-    def project_membership_repository(
-        self,
-        session: AsyncSession,
-        identity_users: IdentityUserDirectory,
-    ) -> SQLAlchemyProjectMembershipRepository:
-        return SQLAlchemyProjectMembershipRepository(
-            session=session,
-            identity_users=identity_users,
-        )
-
-    @provide(provides=ProjectMembershipRepository)
-    def membership_repository(
-        self, repository: SQLAlchemyProjectMembershipRepository
-    ) -> ProjectMembershipRepository:
-        return repository
-
-    @provide(provides=ListProjectMembersReader)
-    def project_members_reader(
-        self, repository: SQLAlchemyProjectMembershipRepository
-    ) -> ListProjectMembersReader:
-        return repository
-
     @provide(provides=HubAccountDeactivation)
     def account_deactivation(
-        self, memberships: ProjectMembershipRepository
+        self,
+        memberships: ProjectMembershipRepository,
+        organizations: OrganizationRepository,
     ) -> HubAccountDeactivation:
-        return ProjectAccountDeactivation(memberships)
+        return ProjectAccountDeactivation(memberships, organizations)
 
 
 def make_api_container(

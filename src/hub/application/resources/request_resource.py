@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import (
     ResourceOperationScheduler,
     ResourceRepository,
@@ -20,6 +21,7 @@ from hub.domain.errors import (
     ResourceQuotaUnconfigured,
     ResourceScopeMismatch,
 )
+from hub.domain.projects.environment import EnvironmentLifetime
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import OperationStatus, ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
@@ -70,12 +72,14 @@ class RequestResourceHandler:
     def __init__(
         self,
         repository: ResourceRepository,
+        projects: ProjectRepository,
         scheduler: ResourceOperationScheduler,
         catalog: ApprovedResourceCatalog,
         installation_id: UUID | None,
         principal: AuthenticatedPrincipal,
     ) -> None:
         self.repository = repository
+        self.projects = projects
         self.scheduler = scheduler
         self.catalog = catalog
         self.installation_id = installation_id
@@ -107,6 +111,24 @@ class RequestResourceHandler:
                 kind="unavailable",
             )
         target = self.catalog.require_target(request.target_id)
+        project = await self.projects.get(command.project_id)
+        environment = (
+            None
+            if project is None
+            else next(
+                (item for item in project.environments if item.id == request.environment_id), None
+            )
+        )
+        if environment is None:
+            raise HubApplicationError(
+                "environment_not_found", "Environment was not found", kind="not_found"
+            )
+        if environment.lifetime is not EnvironmentLifetime.EPHEMERAL:
+            raise HubApplicationError(
+                "persistent_resource_lease_unsupported",
+                "Leased resources cannot be attached to a persistent environment",
+                kind="conflict",
+            )
         await self.repository.initialize_target_quota(target.id, target.capacity)
         now = await self.repository.current_time()
         if isinstance(option, VirtualMachineOption):

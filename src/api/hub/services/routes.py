@@ -1,0 +1,99 @@
+"""Manage deployable services associated with connected repositories."""
+
+from uuid import UUID
+
+from dishka.integrations.fastapi import FromDishka, inject
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict
+
+from api.core.dependencies import ProjectCredentials
+from api.core.errors import error_responses, raise_application_error
+from hub.application.services.create_service import (
+    CreateServiceCommand,
+    ServiceResult,
+)
+from hub.application.services.get_service import GetServiceQuery
+from hub.application.services.list_services import ListServicesQuery
+from hub.application.services.update_service import UpdateServiceCommand
+from hub.contracts import HubFacade
+from hub.domain.delivery.specification import DeploymentSpecification
+
+router = APIRouter(tags=["services"])
+
+
+class ServiceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_repository_id: UUID
+    specification: DeploymentSpecification
+
+
+@router.post(
+    "/projects/{project_id}/services",
+    response_model=ServiceResult,
+    status_code=201,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+)
+@inject
+async def create_service(
+    project_id: UUID,
+    body: ServiceBody,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> ServiceResult:
+    command = CreateServiceCommand(
+        project_id=project_id,
+        source_repository_id=body.source_repository_id,
+        specification=body.specification,
+    )
+    result = await module.execute(command)
+    return result.on_match(lambda value: value, raise_application_error)
+
+
+@router.put(
+    "/projects/{project_id}/services/{service_id}",
+    response_model=ServiceResult,
+    responses=error_responses(400, 401, 403, 404, 409, 422, 503),
+)
+@inject
+async def update_service(
+    project_id: UUID,
+    service_id: UUID,
+    body: ServiceBody,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> ServiceResult:
+    command = UpdateServiceCommand(
+        project_id=project_id,
+        service_id=service_id,
+        source_repository_id=body.source_repository_id,
+        specification=body.specification,
+    )
+    result = await module.execute(command)
+    return result.on_match(lambda value: value, raise_application_error)
+
+
+@router.get("/projects/{project_id}/services", response_model=list[ServiceResult])
+@inject
+async def list_services(
+    project_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> list[ServiceResult]:
+    result = await module.query(ListServicesQuery(project_id=project_id))
+    return result.on_match(lambda value: list(value.items), raise_application_error)
+
+
+@router.get(
+    "/projects/{project_id}/services/{service_id}",
+    response_model=ServiceResult,
+    responses=error_responses(401, 403, 404, 422, 503),
+)
+@inject
+async def get_service(
+    project_id: UUID,
+    service_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> ServiceResult:
+    result = await module.query(GetServiceQuery(project_id=project_id, service_id=service_id))
+    return result.on_match(lambda value: value, raise_application_error)

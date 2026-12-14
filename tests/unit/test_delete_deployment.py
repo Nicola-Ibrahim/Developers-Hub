@@ -23,6 +23,7 @@ class DeploymentStub:
     status: DeploymentStatus
     project_id: UUID
     environment_id: UUID
+    project_environment_id: UUID | None = None
     generation: int = 1
     version: int = 0
 

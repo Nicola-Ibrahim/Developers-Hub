@@ -30,10 +30,36 @@ class DeploymentRow(Base):
         ),
         CheckConstraint("generation >= 1 AND version >= 0 AND attempts >= 0", name="lifecycle"),
         CheckConstraint(
-            "(status <> 'deploying' AND claim_token IS NULL AND claim_expires_at IS NULL) OR "
+            "(execution_strategy = 'customer_github_actions' AND claim_token IS NULL "
+            "AND claim_expires_at IS NULL) OR (execution_strategy = 'hub_managed' AND "
+            "((status <> 'deploying' AND claim_token IS NULL AND claim_expires_at IS NULL) OR "
             "(claim_token IS NOT NULL AND claim_expires_at IS NOT NULL AND "
-            "status IN ('deploying','verifying','deleting'))",
+            "status IN ('deploying','verifying','deleting'))))",
             name="worker_claim",
+        ),
+        CheckConstraint(
+            "execution_strategy IN ('hub_managed','customer_github_actions')",
+            name="execution_strategy",
+        ),
+        CheckConstraint(
+            "(execution_strategy = 'hub_managed' AND project_environment_id IS NULL "
+            "AND external_workflow_run_id IS NULL AND next_observation_at IS NULL) OR "
+            "(execution_strategy = 'customer_github_actions' AND environment_id IS NULL "
+            "AND project_environment_id IS NOT NULL AND "
+            "(external_workflow_run_id IS NULL OR external_workflow_run_id ~ '^[0-9]{1,20}$'))",
+            name="execution_strategy_state",
+        ),
+        CheckConstraint(
+            "(environment_id IS NOT NULL AND project_environment_id IS NULL) OR "
+            "(environment_id IS NULL AND project_environment_id IS NOT NULL)",
+            name="environment_reference",
+        ),
+        CheckConstraint(
+            "next_observation_at IS NULL OR "
+            "(execution_strategy = 'customer_github_actions' "
+            "AND status IN ('deploying','verifying') AND started_at IS NOT NULL "
+            "AND next_observation_at >= started_at)",
+            name="external_observation_schedule",
         ),
         CheckConstraint(
             "claim_expires_at IS NULL OR claim_expires_at > created_at",
@@ -99,12 +125,21 @@ class DeploymentRow(Base):
             name="fk_deployment_environment",
         ),
         ForeignKeyConstraint(
+            ["project_id", "project_environment_id"],
+            ["project_environments.project_id", "project_environments.id"],
+            ondelete="RESTRICT",
+            name="fk_deployment_project_environment",
+        ),
+        ForeignKeyConstraint(
             ["project_id", "repository_id", "build_id"],
             ["builds.project_id", "builds.repository_id", "builds.id"],
             ondelete="RESTRICT",
             name="fk_deployment_build",
         ),
         UniqueConstraint("project_id", "environment_id", "id", name="uq_deployment_environment"),
+        UniqueConstraint(
+            "project_id", "project_environment_id", "id", name="uq_deployment_project_environment"
+        ),
         Index("ix_deployments_project_created", "project_id", "created_at"),
         Index("ix_deployments_environment_status", "environment_id", "status"),
         Index("ix_deployments_target_status", "target_id", "status"),
@@ -112,7 +147,8 @@ class DeploymentRow(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"))
-    environment_id: Mapped[UUID] = mapped_column()
+    environment_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    project_environment_id: Mapped[UUID | None] = mapped_column(nullable=True)
     repository_id: Mapped[UUID] = mapped_column(ForeignKey("connected_repositories.id"))
     build_id: Mapped[UUID] = mapped_column(ForeignKey("builds.id"))
     target_id: Mapped[str] = mapped_column(String(100))
@@ -135,6 +171,9 @@ class DeploymentRow(Base):
     endpoint_url: Mapped[str | None] = mapped_column(String(2048))
     routing_reference: Mapped[str | None] = mapped_column(String(200))
     failure_code: Mapped[str | None] = mapped_column(String(80))
+    execution_strategy: Mapped[str] = mapped_column(String(32), default="hub_managed")
+    external_workflow_run_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    next_observation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DeploymentExecutionLogRow(Base):

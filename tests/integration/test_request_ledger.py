@@ -1,18 +1,20 @@
 """PostgreSQL integration checks for atomic request acceptance and project scoping."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from conftest import add_test_organization
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.projects.create_project import (
-    CreateProjectCommand,
-    CreateProjectHandler,
+from hub.application.projects.register_project import (
+    RegisterProjectCommand,
+    RegisterProjectHandler,
 )
 from hub.application.resources.catalog import (
     PostgresOption,
@@ -23,15 +25,24 @@ from hub.application.resources.request_resource import (  # noqa: E501
     ResourceRequestInput,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.errors import LeaseViolation, ResourceQuotaExceeded, ResourceQuotaUnconfigured
-from hub.domain.projects.environment import EnvironmentName
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.errors import (
+    DomainError,
+    LeaseViolation,
+    ResourceQuotaExceeded,
+    ResourceQuotaUnconfigured,
+)
+from hub.domain.projects.environment import (
+    EnvironmentDomain,
+    EnvironmentLifetime,
+    EnvironmentName,
+)
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration
 from hub.domain.resources.idempotency import IdempotencyKey
 from hub.domain.resources.operation import ResourceOperation
 from hub.domain.resources.resource import Resource, ResourceName
 from hub.domain.resources.specification import DatabaseSpecification
-from hub.infra.persistence.models.project import ProjectRow, TeamRow
+from hub.infra.persistence.models.project import ProjectRow
 from hub.infra.persistence.models.resources import (
     IdempotencyRecord,
     Operation,
@@ -54,17 +65,21 @@ from shared.outbox.model import OutboxMessage
 pytestmark = pytest.mark.postgres
 
 
-def seed_identity(engine, *, user_id=None, project_id=None, team_id=None, project_name="demo"):
-    user_id, project_id, team_id = user_id or uuid4(), project_id or uuid4(), team_id or uuid4()
+def seed_identity(engine, *, user_id=None, project_id=None, project_name="demo"):
+    user_id, project_id = user_id or uuid4(), project_id or uuid4()
     with Session(engine) as session, session.begin():
+        organization_id = add_test_organization(session, user_id, project_id)
         session.add_all(
             [
                 UserRow(id=user_id, username=f"user-{user_id}"),
-                ProjectRow(id=project_id, name=project_name),
-                TeamRow(id=team_id, name=f"team-{team_id}"),
+                ProjectRow(
+                    id=project_id,
+                    organization_id=organization_id,
+                    name=project_name,
+                ),
             ]
         )
-    return user_id, project_id, team_id
+    return user_id, project_id
 
 
 def access(user_id, project_id):
@@ -87,7 +102,7 @@ def option(*, cpu=500, memory=512 * 1024 * 1024, storage=1024 * 1024 * 1024):
 
 async def register(database, command):
     async with AsyncSession(database) as session, session.begin():
-        return await CreateProjectHandler(
+        return await RegisterProjectHandler(
             SQLAlchemyProjectRepository(session),
             SQLAlchemyResourceRepository(session),
             ProjectQuotaConfiguration(),
@@ -214,11 +229,13 @@ async def accept_lifecycle(repository, scheduler, user_id, project_id, lifecycle
     return operation
 
 
-def test_registration_is_idempotent_configurable_and_creates_only_project_quota(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+def test_registration_is_idempotent_and_creates_only_project_quota(postgres_engine):
+    user_id, project_id = seed_identity(postgres_engine)
     database = async_engine_for(postgres_engine)
-    registration = CreateProjectCommand(
-        name="demo", owning_team="platform", environments=("dev", "test")
+    registration = RegisterProjectCommand(
+        organization_id=project_id,
+        name="demo",
+        environments=("dev", "test"),
     )
     try:
         first = asyncio.run(register(database, registration))
@@ -229,9 +246,9 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
             asyncio.run(
                 register(
                     database,
-                    CreateProjectCommand(
+                    RegisterProjectCommand(
+                        organization_id=project_id,
                         name="demo",
-                        owning_team="platform",
                         environments=("dev",),
                     ),
                 )
@@ -245,39 +262,13 @@ def test_registration_is_idempotent_configurable_and_creates_only_project_quota(
         asyncio.run(database.dispose())
 
 
-def test_project_can_be_configured_once(postgres_engine):
-    _user_id, project_id, team_id = seed_identity(postgres_engine)
-    with Session(postgres_engine) as session, session.begin():
-        session.add(
-            ProjectRow(
-                id=project_id,
-                name="demo",
-                owning_team_id=None,
-                owning_team_name=None,
-                configured=False,
-            )
-        )
-    database = async_engine_for(postgres_engine)
-    try:
-        result = asyncio.run(
-            register(
-                database,
-                CreateProjectCommand(
-                    name="demo",
-                    owning_team="platform",
-                    environments=("dev",),
-                ),
-            )
-        )
-        assert result.configured
-    finally:
-        asyncio.run(database.dispose())
-
-
 def test_concurrent_project_registration_serializes_by_project_name(postgres_engine):
+    _user_id, project_id = seed_identity(postgres_engine)
     database = async_engine_for(postgres_engine)
-    command = CreateProjectCommand(
-        name="concurrent-demo", owning_team="platform", environments=("dev", "preview")
+    command = RegisterProjectCommand(
+        organization_id=project_id,
+        name="concurrent-demo",
+        environments=("dev", "preview"),
     )
 
     async def create_concurrently():
@@ -306,20 +297,22 @@ def test_concurrent_project_registration_serializes_by_project_name(postgres_eng
 
 
 def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_engine):
-    project_id, team_id = uuid4(), uuid4()
+    project_id = uuid4()
     database = async_engine_for(postgres_engine)
 
     async def update_project() -> None:
         try:
             async with AsyncSession(database) as session, session.begin():
-                session.add(TeamRow(id=team_id, name=f"team-{team_id}"))
+                from hub.infra.persistence.models.organizations import OrganizationRow
+
+                organization_id = uuid4()
+                session.add(OrganizationRow(id=organization_id, name="update-test"))
                 await session.flush()
                 repository = SQLAlchemyProjectRepository(session)
                 original = Project.register(
                     project_id=project_id,
+                    organization_id=organization_id,
                     name=ProjectName("before"),
-                    owning_team_id=team_id,
-                    owning_team_name=TeamName("platform"),
                     environment_names=(EnvironmentName("dev"), EnvironmentName("prod")),
                     environment_ids=(uuid4(), uuid4()),
                 )
@@ -329,6 +322,8 @@ def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_e
                 loaded = await repository.get(project_id)
                 assert loaded is not None
                 assert {item.maximum_lifetime_seconds for item in loaded.environments} == {86_400}
+                assert not await repository.save(replace(loaded, organization_id=uuid4()))
+                assert await repository.get(project_id) == loaded
                 assert await repository.save(loaded.rename(ProjectName("after")))
                 updated = await repository.get(project_id)
                 assert updated is not None
@@ -349,11 +344,33 @@ def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_e
                     )
                     == 3600
                 )
+                persistent_environment_id = updated.environments[1].id
+                persistent_policy = policy_loaded.set_environment_lifetime(
+                    environment_id=persistent_environment_id,
+                    lifetime=EnvironmentLifetime.PERSISTENT,
+                    maximum_lifetime_seconds=None,
+                )
+                assert await repository.save(persistent_policy)
+                persistent_loaded = await repository.get(project_id)
+                assert persistent_loaded is not None
+                persistent_environment = next(
+                    item
+                    for item in persistent_loaded.environments
+                    if item.id == persistent_environment_id
+                )
+                assert persistent_environment.lifetime is EnvironmentLifetime.PERSISTENT
+                assert persistent_environment.maximum_lifetime_seconds is None
+                with pytest.raises(DomainError, match="do not expire automatically"):
+                    persistent_environment.maximum_expiry(datetime.now(UTC))
+                with pytest.raises(DomainError, match="Unassign the customer server"):
+                    persistent_environment.assign_customer_server(
+                        server_id=uuid4(),
+                        domain=EnvironmentDomain("app.example.com"),
+                    ).set_lifetime(EnvironmentLifetime.EPHEMERAL)
                 missing = Project.register(
                     project_id=uuid4(),
+                    organization_id=organization_id,
                     name=ProjectName("missing"),
-                    owning_team_id=team_id,
-                    owning_team_name=TeamName("platform"),
                     environment_names=(EnvironmentName("dev"),),
                     environment_ids=(uuid4(),),
                 )
@@ -365,14 +382,14 @@ def test_project_update_preserves_environment_ids_and_does_not_upsert(postgres_e
 
 
 def test_resource_admission_applies_project_environment_lifetime(postgres_engine):
-    user_id, project_id, _ = seed_identity(postgres_engine, project_name="lifetime-policy")
+    user_id, project_id = seed_identity(postgres_engine, project_name="lifetime-policy")
     database = async_engine_for(postgres_engine)
     registration = asyncio.run(
         register(
             database,
-            CreateProjectCommand(
+            RegisterProjectCommand(
+                organization_id=project_id,
                 name="lifetime-policy",
-                owning_team="platform",
                 environments=("dev",),
             ),
         )
@@ -447,7 +464,7 @@ def test_resource_admission_applies_project_environment_lifetime(postgres_engine
 
 
 def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+    user_id, project_id = seed_identity(postgres_engine)
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -464,13 +481,11 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
         registration = asyncio.run(
             register(
                 database,
-                CreateProjectCommand(
+                RegisterProjectCommand(
+                    organization_id=project_id,
                     name="demo",
-                    owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
         environment_id = registration.environments[0].id
@@ -515,10 +530,8 @@ def test_duplicate_requests_replay_and_concurrent_duplicates_allocate_once(postg
 
 
 def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
-    _other_user, other_project_id, other_team_id = seed_identity(
-        postgres_engine, project_name="other"
-    )
+    user_id, project_id = seed_identity(postgres_engine)
+    _other_user, other_project_id = seed_identity(postgres_engine, project_name="other")
     with Session(postgres_engine) as session, session.begin():
         for project in (project_id, other_project_id):
             session.add(
@@ -547,18 +560,16 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
             asyncio.run(
                 register(
                     database,
-                    CreateProjectCommand(
+                    RegisterProjectCommand(
+                        organization_id=project,
                         name=name,
-                        owning_team="platform",
                         environments=("dev",),
                     ),
-                    project,
-                    team,
                 )
             )
-            for name, project, team in (
-                ("demo", project_id, team_id),
-                ("other", other_project_id, other_team_id),
+            for name, project in (
+                ("demo", project_id),
+                ("other", other_project_id),
             )
         ]
         accepted = asyncio.run(
@@ -602,7 +613,7 @@ def test_quota_boundary_counts_unreleased_reservations_and_scopes_reads(postgres
 
 
 def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+    user_id, project_id = seed_identity(postgres_engine)
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -619,13 +630,11 @@ def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
         registration = asyncio.run(
             register(
                 database,
-                CreateProjectCommand(
+                RegisterProjectCommand(
+                    organization_id=project_id,
                     name="demo",
-                    owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
         with Session(postgres_engine) as session, session.begin():
@@ -666,8 +675,8 @@ def test_concurrent_distinct_keys_respect_project_quota(postgres_engine):
 
 
 def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
-    first_user, first_project, first_team = seed_identity(postgres_engine)
-    second_user, second_project, second_team = seed_identity(postgres_engine, project_name="other")
+    first_user, first_project = seed_identity(postgres_engine)
+    second_user, second_project = seed_identity(postgres_engine, project_name="other")
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -685,18 +694,16 @@ def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
             asyncio.run(
                 register(
                     database,
-                    CreateProjectCommand(
+                    RegisterProjectCommand(
+                        organization_id=project,
                         name=name,
-                        owning_team="platform",
                         environments=("dev",),
                     ),
-                    project,
-                    team,
                 )
             )
-            for name, project, team in (
-                ("demo", first_project, first_team),
-                ("other", second_project, second_team),
+            for name, project in (
+                ("demo", first_project),
+                ("other", second_project),
             )
         ]
 
@@ -734,7 +741,7 @@ def test_concurrent_projects_respect_shared_target_quota(postgres_engine):
 
 
 def test_lease_starts_after_quota_lock_wait(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+    user_id, project_id = seed_identity(postgres_engine)
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -751,13 +758,11 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
         registration = asyncio.run(
             register(
                 database,
-                CreateProjectCommand(
+                RegisterProjectCommand(
+                    organization_id=project_id,
                     name="demo",
-                    owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
         environment_id = registration.environments[0].id
@@ -836,7 +841,7 @@ def test_lease_starts_after_quota_lock_wait(postgres_engine):
 
 
 def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+    user_id, project_id = seed_identity(postgres_engine)
     with Session(postgres_engine) as session, session.begin():
         session.add(
             QuotaBudget(
@@ -853,13 +858,11 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
         registration = asyncio.run(
             register(
                 database,
-                CreateProjectCommand(
+                RegisterProjectCommand(
+                    organization_id=project_id,
                     name="demo",
-                    owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
 
@@ -898,19 +901,17 @@ def test_acceptance_rolls_back_all_ledger_rows_with_outer_transaction(postgres_e
 
 
 def test_request_requires_registered_environment_and_target_quota(postgres_engine):
-    user_id, project_id, team_id = seed_identity(postgres_engine)
+    user_id, project_id = seed_identity(postgres_engine)
     database = async_engine_for(postgres_engine)
     try:
         registration = asyncio.run(
             register(
                 database,
-                CreateProjectCommand(
+                RegisterProjectCommand(
+                    organization_id=project_id,
                     name="demo",
-                    owning_team="platform",
                     environments=("dev",),
                 ),
-                project_id,
-                team_id,
             )
         )
         now = datetime.now(UTC)

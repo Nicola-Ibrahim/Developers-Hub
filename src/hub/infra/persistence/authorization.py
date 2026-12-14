@@ -15,6 +15,7 @@ from hub.infra.persistence.models.integrations import (
     RepositoryRow,
 )
 from hub.infra.persistence.models.resources import Operation, Resource
+from hub.infra.persistence.models.services import ServiceRow
 from shared.authorization.models import AuthorizationRequest
 
 
@@ -37,12 +38,24 @@ async def target_project_id(session: AsyncSession, command_or_query: object) -> 
             await session.scalar(select(Resource.project_id).where(Resource.id == resource_id)),
         )
     repository_id = getattr(command_or_query, "repository_id", None)
+    if not isinstance(repository_id, UUID):
+        repository_id = getattr(command_or_query, "source_repository_id", None)
     if isinstance(repository_id, UUID):
         return cast(
             UUID | None,
             await session.scalar(
                 select(RepositoryRow.project_id).where(RepositoryRow.id == repository_id)
             ),
+        )
+    service_id = getattr(command_or_query, "service_id", None)
+    if isinstance(service_id, UUID):
+        statement = select(ServiceRow.project_id).where(ServiceRow.id == service_id)
+        requested_project = getattr(command_or_query, "project_id", None)
+        if isinstance(requested_project, UUID):
+            statement = statement.where(ServiceRow.project_id == requested_project)
+        return cast(
+            UUID | None,
+            await session.scalar(statement),
         )
     connector_id = getattr(command_or_query, "connector_id", None)
     if isinstance(connector_id, UUID):

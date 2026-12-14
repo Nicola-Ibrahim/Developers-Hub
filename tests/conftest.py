@@ -68,6 +68,41 @@ def migration_config(connection):
     return config
 
 
+def add_test_organization(session, owner_id, organization_id=None):
+    """Seed one customer and its owner for direct persistence integration tests."""
+    from uuid import uuid4
+
+    from hub.infra.persistence.models.organizations import (
+        OrganizationMembershipRow,
+        OrganizationRow,
+    )
+
+    organization_id = organization_id or uuid4()
+    session.add(OrganizationRow(id=organization_id, name=f"test-{organization_id}"))
+    session.add(
+        OrganizationMembershipRow(
+            organization_id=organization_id,
+            user_id=owner_id,
+            role="owner",
+            active=True,
+        )
+    )
+    return organization_id
+
+
+def add_test_organization_member(session, organization_id, user_id, role="member"):
+    from hub.infra.persistence.models.organizations import OrganizationMembershipRow
+
+    session.add(
+        OrganizationMembershipRow(
+            organization_id=organization_id,
+            user_id=user_id,
+            role=role,
+            active=True,
+        )
+    )
+
+
 def validated_test_url(raw: str, environment: dict[str, str] | None = None) -> URL:
     """Validate the effective libpq destination, not just the URL authority."""
     environment = dict(os.environ) if environment is None else environment
@@ -113,6 +148,38 @@ def postgres_engine():
     try:
         with engine.begin() as connection:
             command.upgrade(migration_config(connection), "head")
+        yield engine
+    finally:
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+@pytest.fixture
+def pre_tenancy_postgres_engine():
+    """Disposable PostgreSQL schema migrated only to the pre-tenancy revision."""
+    raw = os.environ.get("PLATFORM_TEST_DATABASE_URL")
+    if not raw:
+        pytest.skip("Set PLATFORM_TEST_DATABASE_URL to an isolated devops_hub_test database")
+    try:
+        url = validated_test_url(raw)
+    except ValueError:
+        pytest.fail(
+            "Unsafe integration database configuration; use a local devops_hub_test database"
+        )
+    schema = "legacy_" + uuid4().hex
+    admin = create_engine(url, hide_parameters=True)
+    engine = create_engine(
+        url,
+        connect_args={"options": f"-csearch_path={schema}"},
+        hide_parameters=True,
+    )
+    with admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        with engine.begin() as connection:
+            command.upgrade(migration_config(connection), "e4b85c2a9170")
         yield engine
     finally:
         engine.dispose()

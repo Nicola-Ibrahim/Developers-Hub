@@ -176,6 +176,15 @@ test_repository_editor_can_request_managed_deployment if {
 	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.deployments.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1", "exists": true, "repository_role": "editor"}}
 }
 
+test_repository_editor_can_promote_a_ready_release if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.deployments.promote", "requested_project_id": "p1", "resource": {"kind": "deployment", "project_id": "p1", "exists": true, "repository_role": "editor"}}
+}
+
+test_repository_viewer_cannot_promote_a_release if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.deployments.promote", "requested_project_id": "p1", "resource": {"kind": "deployment", "project_id": "p1", "exists": true, "repository_role": "viewer"}}
+	result == false
+}
+
 test_repository_viewer_cannot_request_managed_deployment if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.deployments.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1", "exists": true, "repository_role": "viewer"}}
 	not result

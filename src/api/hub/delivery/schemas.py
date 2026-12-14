@@ -39,6 +39,7 @@ class SourceRevisionView(Contract):
 
 
 class BuildRequest(Contract):
+    service_id: UUID | None = None
     source_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     dockerfile_path: str = Field(default="Dockerfile", min_length=1, max_length=255)
     build_context: str = Field(default=".", min_length=1, max_length=255)
@@ -51,7 +52,10 @@ class BuildAcceptedView(Contract):
     repository_id: UUID
     source_commit_sha: str
     status: Literal["queued"]
+    execution_strategy: Literal["hub_managed", "customer_github_actions"]
     generation: int
+    service_id: UUID | None = None
+    service_configuration_revision: int | None = None
 
 
 class BuildActionView(Contract):
@@ -93,6 +97,10 @@ class DeploymentEnvironmentVariable(Contract):
         if any(ord(character) < 32 or ord(character) == 127 for character in self.public_value):
             raise ValueError("Public environment values cannot contain control characters")
         return self
+
+
+class PromoteDeploymentRequest(Contract):
+    production_environment_id: UUID
 
 
 class DeploymentAcceptedView(Contract):
@@ -142,6 +150,9 @@ class BuildView(Contract):
     repository_id: UUID
     source_commit_sha: str
     status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    execution_strategy: Literal["hub_managed", "customer_github_actions"]
+    external_workflow_run_id: str | None
+    external_cancellation_pending: bool
     generation: int
     attempts: int
     created_at: datetime
@@ -149,12 +160,17 @@ class BuildView(Contract):
     completed_at: datetime | None
     failure_code: str | None
     artifact_digest: str | None
+    service_id: UUID | None = None
+    service_configuration_revision: int | None = None
 
 
 class WorkflowRunView(Contract):
     id: str
     workflow_id: str
     workflow_name: str
+    display_title: str | None = None
+    operation_id: UUID | None = None
+    build_id: UUID | None = None
     status: str
     conclusion: str | None
     event: str
@@ -174,6 +190,16 @@ class DeploymentView(Contract):
     web_url: str | None
     created_at: datetime
     updated_at: datetime
+    developers_hub: "GitHubDeploymentReferenceView | None" = None
+
+
+class GitHubDeploymentReferenceView(Contract):
+    operation_id: UUID
+    build_id: UUID
+    workflow_run_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    source_commit_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    configuration_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class WorkflowDispatchRequest(Contract):

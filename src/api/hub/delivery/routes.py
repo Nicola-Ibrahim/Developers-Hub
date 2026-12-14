@@ -23,6 +23,7 @@ from api.hub.delivery.schemas import (
     DeploymentRequest,
     DeploymentView,
     ManagedDeploymentView,
+    PromoteDeploymentRequest,
     PullRequestView,
     SourceRevisionView,
     WorkflowActionAccepted,
@@ -49,8 +50,12 @@ from hub.application.delivery.list_managed_deployments import ListManagedDeploym
 from hub.application.delivery.list_pull_requests import ListPullRequestsQuery
 from hub.application.delivery.list_workflow_runs import ListWorkflowRunsQuery
 from hub.application.delivery.list_workflows import ListWorkflowsQuery
+from hub.application.delivery.promote_deployment import PromoteDeploymentCommand
 from hub.application.delivery.request_build import RequestBuildCommand
 from hub.application.delivery.request_deployment import RequestDeploymentCommand
+from hub.application.delivery.request_persistent_deployment import (
+    RequestPersistentDeploymentCommand,
+)
 from hub.application.delivery.resolve_source_revision import ResolveSourceRevisionQuery
 from hub.application.delivery.retry_build import RetryBuildCommand
 from hub.application.delivery.retry_workflow import RetryWorkflowCommand
@@ -225,6 +230,62 @@ async def request_managed_deployment(
         repository_id=repository_id,
         build_id=build_id,
         **request.model_dump(),
+    )
+    result = await module.execute(command)
+    return result.on_match(
+        lambda value: DeploymentAcceptedView.model_validate(value.model_dump()),
+        raise_application_error,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/repositories/{repository_id}/services/{service_id}/builds/{build_id}/environments/{environment_id}/deployments",
+    response_model=DeploymentAcceptedView,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=error_responses(401, 403, 404, 409, 422, 503),
+)
+@inject
+async def request_persistent_deployment(
+    project_id: UUID,
+    repository_id: UUID,
+    service_id: UUID,
+    build_id: UUID,
+    environment_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> DeploymentAcceptedView:
+    command = RequestPersistentDeploymentCommand(
+        project_id=project_id,
+        repository_id=repository_id,
+        service_id=service_id,
+        build_id=build_id,
+        environment_id=environment_id,
+    )
+    result = await module.execute(command)
+    return result.on_match(
+        lambda value: DeploymentAcceptedView.model_validate(value.model_dump()),
+        raise_application_error,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/deployments/{deployment_id}/promote",
+    response_model=DeploymentAcceptedView,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=error_responses(401, 403, 404, 409, 422, 503),
+)
+@inject
+async def promote_deployment(
+    project_id: UUID,
+    deployment_id: UUID,
+    request: PromoteDeploymentRequest,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> DeploymentAcceptedView:
+    command = PromoteDeploymentCommand(
+        project_id=project_id,
+        deployment_id=deployment_id,
+        production_environment_id=request.production_environment_id,
     )
     result = await module.execute(command)
     return result.on_match(
@@ -410,6 +471,7 @@ async def request_build(
     command = RequestBuildCommand(
         project_id=project_id,
         repository_id=repository_id,
+        service_id=body.service_id,
         source_commit_sha=body.source_commit_sha,
         dockerfile_path=body.dockerfile_path,
         build_context=body.build_context,

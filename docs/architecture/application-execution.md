@@ -49,6 +49,8 @@ For mutating Hub requests, Identity validates the session and CSRF before dispat
 
 OPA supplies repository-list visibility as part of its decision: project administrators receive the full project scope, and developers receive only explicitly assigned repositories. The repository applies that scope in a project-scoped SQL query.
 
+`GET /api/v1/projects/{project_id}/summary` is a composed read model for the frontend. It combines the project and environment projection, services visible to the current user with their verified active releases, and durable hosting-onboarding progress. The query stays read-only and project-scoped; each repository supplies its own projection rather than the handler rebuilding aggregates.
+
 ## External GitHub operation
 
 GitHub-backed delivery and repository-discovery operations first authorize the request and load connector credentials in a short ACTION transaction. The ACTION scope closes before the provider call. Operations that persist provider-derived state open a new ACTION, recheck authorization, and persist the validated result. Mutating requests revalidate the browser session before provider I/O and again before local persistence. A provider effect already in flight may finish after a later revocation; new requests and not-yet-started local persistence are denied.

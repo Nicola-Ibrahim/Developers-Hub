@@ -8,6 +8,7 @@ allow if {
 	input.resource.kind == "system"
 	input.action in {
 		"identity.users.create",
+		"identity.beta_invitations.issue",
 		"identity.users.activate",
 		"identity.users.deactivate",
 		"identity.password_setup.start",

@@ -15,6 +15,18 @@ from hub.domain.integrations.access import RepositoryAccess
 from hub.domain.integrations.integration import ProviderIntegration
 from hub.domain.integrations.repository import Repository
 
+MAX_SOURCE_ARCHIVE_BYTES = 50_000_000
+MAX_SOURCE_IMPORT_CONTENT_BYTES = 50_000_000
+SourceArchiveWarning = Literal[
+    "environment_file",
+    "private_key_or_certificate",
+    "database_or_dump_file",
+    "credential_named_file",
+    "local_development_artifact",
+    "repository_metadata",
+    "ci_workflow",
+]
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderCredential:
@@ -43,6 +55,51 @@ class RepositoryProviderAccess:
     credential: ProviderCredential
 
 
+@dataclass(frozen=True, slots=True)
+class GitHubEnvironmentSecret:
+    name: str
+    value: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.name, str)
+            or not self.name.isascii()
+            or not self.name.replace("_", "A").isalnum()
+            or not self.name[0:1].isalpha()
+            or self.name.upper() != self.name
+            or len(self.name) > 100
+            or not isinstance(self.value, str)
+            or not self.value
+            or "\x00" in self.value
+        ):
+            raise ValueError("GitHub environment secret is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubDeploymentEnvironment:
+    name: Literal["development", "production"]
+    secrets: tuple[GitHubEnvironmentSecret, ...] = field(repr=False)
+    required_reviewer_ids: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if (
+            self.name not in {"development", "production"}
+            or not isinstance(self.secrets, tuple)
+            or not self.secrets
+            or any(not isinstance(item, GitHubEnvironmentSecret) for item in self.secrets)
+            or len({item.name for item in self.secrets}) != len(self.secrets)
+            or not isinstance(self.required_reviewer_ids, tuple)
+            or len(self.required_reviewer_ids) > 6
+            or any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+                for value in self.required_reviewer_ids
+            )
+            or len(set(self.required_reviewer_ids)) != len(self.required_reviewer_ids)
+            or (self.name == "production" and not self.required_reviewer_ids)
+        ):
+            raise ValueError("GitHub deployment environment configuration is invalid.")
+
+
 class GitHubRepository(BaseModel):
     """Validated repository information returned by GitHub's API."""
 
@@ -53,6 +110,39 @@ class GitHubRepository(BaseModel):
     web_url: str
     default_branch: str
     private: bool
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SourceArchiveFile:
+    path: str
+    size_bytes: int
+    sha256: str
+    warnings: tuple[SourceArchiveWarning, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SourceArchiveContent:
+    path: str
+    content: bytes = field(repr=False)
+    executable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SourceArchiveInspection:
+    sha256: str
+    expanded_size_bytes: int
+    files: tuple[SourceArchiveFile, ...]
+
+
+class SourceArchiveInspector(ABC):
+    @abstractmethod
+    def inspect(self, archive: bytes) -> SourceArchiveInspection: ...
+
+    @abstractmethod
+    def read_files(
+        self, archive: bytes, paths: frozenset[str]
+    ) -> tuple[SourceArchiveContent, ...]: ...
 
 
 class ProviderCredentialCipher(ABC):
@@ -170,6 +260,41 @@ class GitHubProvider(ABC):
     ) -> tuple[GitHubRepository, ...]: ...
 
     @abstractmethod
+    async def create_private_repository(
+        self,
+        credential: ProviderCredential,
+        account: str,
+        name: str,
+        description: str | None,
+    ) -> GitHubRepository: ...
+
+    @abstractmethod
+    async def import_private_repository(
+        self,
+        credential: ProviderCredential,
+        *,
+        account: str,
+        name: str,
+        description: str | None,
+        import_id: UUID,
+        archive_sha256: str,
+        files: tuple[SourceArchiveContent, ...],
+    ) -> GitHubRepository: ...
+
+    @abstractmethod
+    async def create_configuration_pull_request(
+        self,
+        credential: ProviderCredential,
+        *,
+        repository: str,
+        default_branch: str,
+        branch: str,
+        title: str,
+        body: str,
+        files: tuple[SourceArchiveContent, ...],
+    ) -> GitHubPullRequest: ...
+
+    @abstractmethod
     async def list_branches(
         self, credential: ProviderCredential, repository: str
     ) -> tuple[GitHubBranch, ...]: ...
@@ -183,6 +308,11 @@ class GitHubProvider(ABC):
     async def get_pull_request(
         self, credential: ProviderCredential, repository: str, number: int
     ) -> GitHubPullRequest: ...
+
+    @abstractmethod
+    async def get_pull_request_review_status(
+        self, credential: ProviderCredential, repository: str, number: int
+    ) -> GitHubPullRequestReviewStatus: ...
 
     @abstractmethod
     async def resolve_commit(
@@ -230,6 +360,23 @@ class GitHubProvider(ABC):
     ) -> None: ...
 
     @abstractmethod
+    async def configure_deployment_environment(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        environment: GitHubDeploymentEnvironment,
+    ) -> None: ...
+
+    @abstractmethod
+    async def delete_deployment_environment_secret(
+        self,
+        credential: ProviderCredential,
+        repository: str,
+        environment: str,
+        secret_name: str,
+    ) -> None: ...
+
+    @abstractmethod
     async def list_deployments(
         self, credential: ProviderCredential, repository: str
     ) -> tuple[GitHubDeployment, ...]: ...
@@ -251,6 +398,7 @@ if TYPE_CHECKING:
         GitHubCommit,
         GitHubDeployment,
         GitHubPullRequest,
+        GitHubPullRequestReviewStatus,
         GitHubSourceArchive,
         GitHubWorkflow,
         GitHubWorkflowRun,

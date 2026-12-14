@@ -1,0 +1,633 @@
+---
+- name: Configure the approved Developers-Hub Docker runtime
+  hosts: customer_vps
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars:
+    devhub_runtime_directory: /var/lib/developers-hub
+    devhub_runtime_marker: /var/lib/developers-hub/customer-runtime.json
+    devhub_deployment_username: developers-hub-deploy
+    devhub_deployment_home: /var/lib/developers-hub/deploy-home
+    devhub_services_directory: /var/lib/developers-hub/services
+    devhub_rootless_sysctl: /etc/sysctl.d/90-developers-hub-rootless-docker.conf
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=yes -o BatchMode=yes -o GlobalKnownHostsFile=/dev/null"
+    devhub_supported_distributions:
+      - debian
+      - ubuntu
+    devhub_architectures:
+      x86_64: amd64
+      aarch64: arm64
+    devhub_conflicting_packages:
+      - containerd
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-ce
+      - docker-ce-cli
+      - docker-ce-rootless-extras
+      - docker-compose-plugin
+      - docker.io
+      - moby-cli
+      - moby-containerd
+      - moby-engine
+      - podman
+      - podman-docker
+
+  pre_tasks:
+    - name: Inspect customer network listeners before configuring ingress and firewall rules
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import ipaddress
+            import json
+            import subprocess
+            import sys
+
+            allowed = {int(value) for value in sys.argv[1:]}
+            rows = []
+            for protocol, arguments in (
+                ("tcp", ["ss", "-H", "-ltn"]),
+                ("udp", ["ss", "-H", "-lun"]),
+            ):
+                output = subprocess.run(
+                    arguments, check=True, capture_output=True, text=True
+                ).stdout
+                rows.extend((protocol, row) for row in output.splitlines())
+            listeners = []
+            unmanaged = []
+            web_conflicts = []
+            for protocol, row in rows:
+                fields = row.split()
+                host, port = fields[3].rsplit(":", 1)
+                host = host.strip("[]")
+                try:
+                    loopback = ipaddress.ip_address(host).is_loopback
+                except ValueError:
+                    loopback = host == "localhost"
+                listener = {
+                    "host": host,
+                    "port": int(port),
+                    "protocol": protocol,
+                    "loopback": loopback,
+                }
+                listeners.append(listener)
+                if not loopback and not (
+                    protocol == "tcp" and int(port) in allowed
+                ):
+                    unmanaged.append(listener)
+                if protocol == "tcp" and int(port) in {80, 443}:
+                    web_conflicts.append(listener)
+            print(json.dumps({"listeners": listeners, "unmanaged": unmanaged,
+                              "web_conflicts": web_conflicts}))
+          - "{{ ansible_port | default(22) | string }}"
+          - "80"
+          - "443"
+      register: devhub_listener_inspection
+      changed_when: false
+
+    - name: Refuse to replace an existing customer reverse proxy
+      ansible.builtin.assert:
+        that:
+          - >-
+            (devhub_listener_inspection.stdout | from_json).web_conflicts | length == 0
+        fail_msg: "A customer process already listens on HTTP or HTTPS; review it before configuring this blueprint."
+
+    - name: Validate the generated deployment SSH key when present
+      ansible.builtin.assert:
+        that:
+          - >-
+            devhub_deployment_public_key is none or
+            devhub_deployment_public_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( .{1,100})?$')
+        fail_msg: "The generated deployment identity is invalid."
+
+    - name: Require a supported Debian-family operating system
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution | lower in devhub_supported_distributions
+          - >-
+            (ansible_facts.distribution | lower == 'debian' and
+            ansible_facts.distribution_major_version | int >= 12) or
+            (ansible_facts.distribution | lower == 'ubuntu' and
+            ansible_facts.distribution_version is version('22.04', '>='))
+          - ansible_facts.architecture in devhub_architectures
+          - ansible_user is defined
+          - ansible_user != 'root'
+        fail_msg: "This approved runtime supports non-root SSH access to Debian 12+ or Ubuntu 22.04+."
+
+    - name: Inspect the Developers-Hub ownership marker
+      ansible.builtin.stat:
+        path: "{{ devhub_runtime_marker }}"
+      register: devhub_runtime_marker_stat
+
+    - name: Inspect the runtime ownership directory
+      ansible.builtin.stat:
+        path: "{{ devhub_runtime_directory }}"
+      register: devhub_runtime_directory_stat
+
+    - name: Require an owned regular runtime directory
+      ansible.builtin.assert:
+        that:
+          - devhub_runtime_directory_stat.stat.exists
+          - devhub_runtime_directory_stat.stat.isdir
+          - not devhub_runtime_directory_stat.stat.islnk
+          - devhub_runtime_directory_stat.stat.uid == 0
+        fail_msg: "The Developers-Hub runtime directory is not a trusted directory."
+      when: devhub_runtime_marker_stat.stat.exists
+
+    - name: Require a root-owned regular runtime marker
+      ansible.builtin.assert:
+        that:
+          - not devhub_runtime_marker_stat.stat.islnk
+          - devhub_runtime_marker_stat.stat.isreg
+          - devhub_runtime_marker_stat.stat.uid == 0
+          - devhub_runtime_marker_stat.stat.mode == '0600'
+        fail_msg: "The Developers-Hub runtime marker is not a trusted regular file."
+      when: devhub_runtime_marker_stat.stat.exists
+
+    - name: Read the existing ownership marker
+      ansible.builtin.slurp:
+        src: "{{ devhub_runtime_marker }}"
+      register: devhub_runtime_marker_content
+      when: devhub_runtime_marker_stat.stat.exists
+
+    - name: Refuse to adopt an unknown runtime marker
+      ansible.builtin.assert:
+        that:
+          - (devhub_runtime_marker_content.content | b64decode | from_json).owner == 'developers-hub'
+          - (devhub_runtime_marker_content.content | b64decode | from_json).blueprint == 'docker-compose-v1'
+          - (devhub_runtime_marker_content.content | b64decode | from_json).state in ['configuring', 'configured']
+        fail_msg: "The runtime marker is not owned by the approved Developers-Hub blueprint."
+      when: devhub_runtime_marker_stat.stat.exists
+
+    - name: Refuse an unsafe migration from an older rootful Docker runtime
+      ansible.builtin.assert:
+        that:
+          - (devhub_runtime_marker_content.content | b64decode | from_json).execution == 'rootless'
+        fail_msg: "This server uses the older rootful Docker runtime; preserve its data and migrate it before reconfiguring."
+      when: devhub_runtime_marker_stat.stat.exists
+
+    - name: Refuse to adopt an existing unmarked runtime directory
+      ansible.builtin.assert:
+        that:
+          - not devhub_runtime_directory_stat.stat.exists
+        fail_msg: "An unowned Developers-Hub runtime directory already exists. No changes were made."
+      when: not devhub_runtime_marker_stat.stat.exists
+
+    - name: Inspect installed container runtime packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Inspect existing system services
+      ansible.builtin.service_facts:
+
+    - name: Refuse to overlap an independently managed firewall
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services.get('firewalld.service', {}).get('state', 'stopped') != 'running'
+          - ansible_facts.services.get('nftables.service', {}).get('state', 'stopped') != 'running'
+        fail_msg: "An active firewalld or nftables service requires customer firewall review."
+
+    - name: Inspect whether UFW already exists
+      ansible.builtin.stat:
+        path: /usr/sbin/ufw
+      register: devhub_ufw_binary
+
+    - name: Preserve the state of an existing UFW firewall
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/ufw
+          - status
+      register: devhub_ufw_status
+      changed_when: false
+      when: devhub_ufw_binary.stat.exists
+
+    - name: Record whether UFW is already active
+      ansible.builtin.set_fact:
+        devhub_ufw_was_active: >-
+          {{ devhub_ufw_binary.stat.exists and
+             'Status: active' in devhub_ufw_status.stdout }}
+
+    - name: Refuse to enable a new firewall over unrelated public listeners
+      ansible.builtin.assert:
+        that:
+          - >-
+            (devhub_listener_inspection.stdout | from_json).unmanaged | length == 0
+        fail_msg: "An unrelated public TCP listener exists; configure its firewall policy before continuing."
+      when: not devhub_ufw_was_active
+
+    - name: Inspect existing Docker daemon and customer configuration
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/bin/docker
+        - /usr/bin/dockerd
+        - /usr/local/bin/docker
+        - /usr/local/bin/dockerd
+        - /snap/bin/docker
+        - /etc/docker/daemon.json
+        - /var/lib/docker
+        - /var/snap/docker
+        - /etc/containers/storage.conf
+        - /lib/systemd/system/docker.service
+        - /lib/systemd/system/docker.socket
+        - /usr/lib/systemd/system/docker.service
+        - /usr/lib/systemd/system/docker.socket
+        - /etc/systemd/system/docker.service
+        - /etc/systemd/system/docker.socket
+      register: devhub_existing_docker_paths
+
+    - name: Refuse to adopt pre-existing Docker installations or configuration
+      ansible.builtin.assert:
+        that:
+          - >-
+            devhub_runtime_marker_stat.stat.exists or
+            (devhub_conflicting_packages | intersect(ansible_facts.packages.keys() | list) | length == 0)
+          - devhub_runtime_marker_stat.stat.exists or
+            (devhub_existing_docker_paths.results | selectattr('stat.exists') | list | length == 0)
+          - devhub_runtime_marker_stat.stat.exists or
+            ('docker.service' not in ansible_facts.services)
+        fail_msg: "Existing Docker packages, daemon files, or data were found without a Hub ownership marker. No changes were made."
+
+    - name: Create the runtime ownership marker before idempotent provisioning
+      ansible.builtin.file:
+        path: "{{ devhub_runtime_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: not devhub_runtime_marker_stat.stat.exists
+
+    - name: Write the initial runtime ownership marker before idempotent provisioning
+      ansible.builtin.copy:
+        dest: "{{ devhub_runtime_marker }}"
+        content: |
+          {"owner":"developers-hub","blueprint":"docker-compose-v1","execution":"rootless","state":"configuring"}
+        owner: root
+        group: root
+        mode: "0600"
+      when: not devhub_runtime_marker_stat.stat.exists
+
+  tasks:
+    - name: Install system prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - dbus-user-session
+          - fuse-overlayfs
+          - iptables
+          - slirp4netns
+          - uidmap
+          - ufw
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Set the default inbound policy on a new UFW firewall
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - default
+          - deny
+          - incoming
+      register: devhub_ufw_default_incoming
+      changed_when: "'Default incoming policy changed' in devhub_ufw_default_incoming.stdout"
+      when: not devhub_ufw_was_active
+
+    - name: Set the default outbound policy on a new UFW firewall
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - default
+          - allow
+          - outgoing
+      register: devhub_ufw_default_outgoing
+      changed_when: "'Default outgoing policy changed' in devhub_ufw_default_outgoing.stdout"
+      when: not devhub_ufw_was_active
+
+    - name: Allow the registered SSH management port through UFW
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - allow
+          - "{{ ansible_port | default(22) | int }}/tcp"
+      register: devhub_ufw_ssh_rule
+      changed_when: "'Rule added' in devhub_ufw_ssh_rule.stdout"
+      when: not devhub_ufw_was_active
+
+    - name: Allow public HTTP through UFW
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - allow
+          - 80/tcp
+      register: devhub_ufw_http_rule
+      changed_when: "'Rule added' in devhub_ufw_http_rule.stdout"
+
+    - name: Allow public HTTPS through UFW
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - allow
+          - 443/tcp
+      register: devhub_ufw_https_rule
+      changed_when: "'Rule added' in devhub_ufw_https_rule.stdout"
+
+    - name: Enable the configured UFW firewall
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - --force
+          - enable
+      register: devhub_ufw_enabled
+      changed_when: "'Firewall is active' in devhub_ufw_enabled.stdout"
+      when: not devhub_ufw_was_active
+
+    - name: Create the apt keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the official Docker repository key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+
+    - name: Configure the official Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ devhub_architectures[ansible_facts.architecture] }}
+          signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}
+          {{ ansible_facts.distribution_release }} stable
+        filename: docker
+        state: present
+        update_cache: true
+
+    - name: Install Docker Engine, Compose v2, and rootless runtime support
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - docker-ce-rootless-extras
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        allow_downgrade: false
+
+    - name: Verify the installed Compose plugin
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - version
+          - --short
+      register: devhub_compose_version
+      changed_when: false
+      failed_when: devhub_compose_version.rc != 0
+
+    - name: Ensure the unprivileged deployment account exists
+      ansible.builtin.user:
+        name: "{{ devhub_deployment_username }}"
+        home: "{{ devhub_deployment_home }}"
+        create_home: true
+        system: false
+        shell: /bin/bash
+        groups: []
+        append: false
+        password_lock: true
+        state: present
+      register: devhub_deployment_account
+
+    - name: Enable the unprivileged deployment user's systemd manager
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - enable-linger
+          - "{{ devhub_deployment_username }}"
+      changed_when: false
+
+    - name: Start the lingering deployment user's systemd manager
+      ansible.builtin.systemd_service:
+        name: "user@{{ devhub_deployment_account.uid }}.service"
+        state: started
+
+    - name: Wait for the deployment user's systemd bus
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ devhub_deployment_account.uid }}/bus"
+        state: present
+        timeout: 30
+
+    - name: Select unused subordinate UID and GID ranges for rootless Docker
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            import pathlib
+            import sys
+
+            name = sys.argv[1]
+            size = 65536
+            maximum = 2**32 - 1
+
+            def choose(path):
+                used = []
+                own = []
+                if pathlib.Path(path).exists():
+                    for row in pathlib.Path(path).read_text().splitlines():
+                        fields = row.split(":")
+                        if len(fields) != 3:
+                            continue
+                        owner, raw_start, raw_size = fields
+                        try:
+                            start, count = int(raw_start), int(raw_size)
+                        except ValueError:
+                            continue
+                        if count < 1 or start < 0 or start + count - 1 > maximum:
+                            continue
+                        used.append((start, start + count - 1))
+                        if owner == name and count >= size:
+                            own.append(start)
+                if own:
+                    return min(own), False
+                start = 100000
+                while start + size - 1 <= maximum:
+                    end = start + size - 1
+                    if all(end < lower or start > upper for lower, upper in used):
+                        return start, True
+                    start += size
+                raise RuntimeError("No unused subordinate ID range is available.")
+
+            uid_start, uid_add = choose("/etc/subuid")
+            gid_start, gid_add = choose("/etc/subgid")
+            print(json.dumps({"uid_start": uid_start, "uid_add": uid_add,
+                              "gid_start": gid_start, "gid_add": gid_add}))
+          - "{{ devhub_deployment_username }}"
+      register: devhub_subordinate_ranges
+      changed_when: false
+
+    - name: Parse the selected subordinate ID ranges
+      ansible.builtin.set_fact:
+        devhub_subordinate_ids: "{{ devhub_subordinate_ranges.stdout | from_json }}"
+
+    - name: Persist the deployment user's subordinate UID range
+      ansible.builtin.lineinfile:
+        path: /etc/subuid
+        line: "{{ devhub_deployment_username }}:{{ devhub_subordinate_ids.uid_start }}:65536"
+        regexp: >-
+          ^{{ devhub_deployment_username }}:{{ devhub_subordinate_ids.uid_start }}:65536$
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: devhub_subordinate_ids.uid_add
+
+    - name: Persist the deployment user's subordinate GID range
+      ansible.builtin.lineinfile:
+        path: /etc/subgid
+        line: "{{ devhub_deployment_username }}:{{ devhub_subordinate_ids.gid_start }}:65536"
+        regexp: >-
+          ^{{ devhub_deployment_username }}:{{ devhub_subordinate_ids.gid_start }}:65536$
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: devhub_subordinate_ids.gid_add
+
+    - name: Verify the deployment user's subordinate UID range
+      ansible.builtin.command:
+        argv:
+          - getent
+          - subuid
+          - "{{ devhub_deployment_username }}"
+      register: devhub_deployment_subuid
+      changed_when: false
+      failed_when: false
+
+    - name: Verify the deployment user's subordinate GID range
+      ansible.builtin.command:
+        argv:
+          - getent
+          - subgid
+          - "{{ devhub_deployment_username }}"
+      register: devhub_deployment_subgid
+      changed_when: false
+      failed_when: false
+
+    - name: Require subordinate ID ranges for the rootless Docker user namespace
+      ansible.builtin.assert:
+        that:
+          - devhub_deployment_subuid.stdout.split(':')[-1] | int >= 65536
+          - devhub_deployment_subgid.stdout.split(':')[-1] | int >= 65536
+        fail_msg: "The deployment account has no subordinate UID/GID ranges for rootless Docker."
+
+    - name: Allow unprivileged processes to bind the blueprint's HTTPS ingress ports
+      ansible.builtin.copy:
+        dest: "{{ devhub_rootless_sysctl }}"
+        content: "net.ipv4.ip_unprivileged_port_start = 0\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the current unprivileged port threshold
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - -n
+          - net.ipv4.ip_unprivileged_port_start
+      register: devhub_unprivileged_port_threshold
+      changed_when: false
+
+    - name: Apply the rootless HTTPS ingress port threshold
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - -w
+          - net.ipv4.ip_unprivileged_port_start=0
+      register: devhub_unprivileged_port_threshold_update
+      changed_when: devhub_unprivileged_port_threshold.stdout != '0'
+      when: devhub_unprivileged_port_threshold.stdout != '0'
+
+    - name: Install and start the rootless Docker user service
+      ansible.builtin.command:
+        argv:
+          - dockerd-rootless-setuptool.sh
+          - install
+          - --force
+      become_user: "{{ devhub_deployment_username }}"
+      environment:
+        HOME: "{{ devhub_deployment_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ devhub_deployment_account.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: >-
+          unix:path=/run/user/{{ devhub_deployment_account.uid }}/bus
+      register: devhub_rootless_docker_setup
+      changed_when: "'Installed' in devhub_rootless_docker_setup.stdout"
+      failed_when: devhub_rootless_docker_setup.rc != 0
+
+    - name: Verify the deployment user's Docker daemon is rootless
+      ansible.builtin.command:
+        argv:
+          - docker
+          - info
+      become_user: "{{ devhub_deployment_username }}"
+      environment:
+        HOME: "{{ devhub_deployment_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ devhub_deployment_account.uid }}"
+        DOCKER_HOST: "unix:///run/user/{{ devhub_deployment_account.uid }}/docker.sock"
+      register: devhub_rootless_docker_info
+      changed_when: false
+      failed_when: "'rootless' not in devhub_rootless_docker_info.stdout"
+
+    - name: Stop and disable the unused rootful Docker service
+      ansible.builtin.service:
+        name: docker
+        state: stopped
+        enabled: false
+
+    - name: Create the dedicated deployment account SSH directory
+      ansible.builtin.file:
+        path: "{{ devhub_deployment_home }}/.ssh"
+        state: directory
+        owner: "{{ devhub_deployment_username }}"
+        group: "{{ devhub_deployment_username }}"
+        mode: "0700"
+      when: devhub_deployment_public_key is not none
+
+    - name: Install the approved deployment key on the dedicated deployment account
+      ansible.builtin.copy:
+        dest: "{{ devhub_deployment_home }}/.ssh/authorized_keys"
+        content: "{{ devhub_deployment_public_key }}\n"
+        owner: "{{ devhub_deployment_username }}"
+        group: "{{ devhub_deployment_username }}"
+        mode: "0600"
+      when: devhub_deployment_public_key is not none
+
+    - name: Create the customer application directory owned by the deployment identity
+      ansible.builtin.file:
+        path: "{{ devhub_services_directory }}"
+        state: directory
+        owner: "{{ devhub_deployment_username }}"
+        group: "{{ devhub_deployment_username }}"
+        mode: "0750"
+
+    - name: Mark the approved runtime as configured
+      ansible.builtin.copy:
+        dest: "{{ devhub_runtime_marker }}"
+        content: |
+          {"owner":"developers-hub","blueprint":"docker-compose-v1","execution":"rootless","state":"configured"}
+        owner: root
+        group: root
+        mode: "0600"

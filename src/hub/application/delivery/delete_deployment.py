@@ -52,6 +52,12 @@ class DeleteDeploymentHandler:
             raise HubApplicationError(
                 "deployment_not_found", "Deployment was not found", kind="not_found"
             )
+        if deployment.project_environment_id is not None or deployment.environment_id is None:
+            raise HubApplicationError(
+                "persistent_release_delete_requires_explicit_action",
+                "Persistent releases require a separately authorized destructive operation",
+                kind="conflict",
+            )
         environment = await self._environments.get(
             project_id=deployment.project_id,
             instance_id=deployment.environment_id,

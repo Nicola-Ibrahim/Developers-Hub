@@ -156,11 +156,14 @@ class SQLAlchemyDeploymentRepository(DeploymentRepository, DeploymentReader, Dep
         )
         if not isinstance(source_commit_sha, str):
             raise ValueError("Persisted deployment source revision is malformed.")
+        environment_id = row.environment_id or row.project_environment_id
+        if environment_id is None:
+            raise ValueError("Persisted deployment environment is missing.")
         return ManagedDeploymentResult(
             id=row.id,
             project_id=row.project_id,
             repository_id=row.repository_id,
-            environment_id=row.environment_id,
+            environment_id=environment_id,
             build_id=row.build_id,
             source_commit_sha=source_commit_sha,
             status=DeploymentStatus(row.status),
@@ -206,6 +209,10 @@ class SQLAlchemyDeploymentRepository(DeploymentRepository, DeploymentReader, Dep
                 "deletion_requested_at",
                 "deleted_at",
                 "provider_reference",
+                "project_environment_id",
+                "execution_strategy",
+                "external_workflow_run_id",
+                "next_observation_at",
                 "claim_token",
                 "claim_expires_at",
                 "endpoint_url",

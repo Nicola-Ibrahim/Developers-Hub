@@ -51,7 +51,7 @@ from hub.domain.environments.instance import EnvironmentInstance, EnvironmentIns
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.projects.environment import EnvironmentName
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.resource import Resource, ResourceEndpoint, ResourceName, ResourceStatus
 from hub.domain.resources.specification import DatabaseSpecification
@@ -108,9 +108,8 @@ class PreviewScenario:
         )
         self.project = Project.register(
             project_id=self.project_id,
+            organization_id=uuid4(),
             name=ProjectName("preview-project"),
-            owning_team_id=uuid4(),
-            owning_team_name=TeamName("developers"),
             environment_names=(EnvironmentName("preview"),),
             environment_ids=(self.definition_id,),
         )
@@ -128,6 +127,10 @@ class PreviewScenario:
     def observed_at(self) -> datetime:
         self.clock_ticks += 1
         return self.now + timedelta(seconds=self.clock_ticks)
+
+    async def lock_environment_definition(self, *, project_id, environment_id):
+        assert project_id == self.project_id
+        assert environment_id == self.definition_id
 
     async def get(self, project_id, **identifiers):
         if not identifiers:

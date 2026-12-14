@@ -19,6 +19,11 @@ from identity.application.interfaces.sessions import SessionRepository
 from identity.application.interfaces.users import UserCredentials
 from identity.application.sessions.revoke_session import RevokeSessionCommand
 from identity.application.shared.errors import IdentityUnavailable
+from identity.application.users.beta_invitations import (
+    AcceptBetaInvitationCommand,
+    AcceptBetaInvitationHandler,
+    AcceptBetaInvitationResult,
+)
 from identity.application.users.change_password import (
     ChangePasswordCommand,
     ChangePasswordHandler,
@@ -142,6 +147,8 @@ class IdentityFacade(IdentityFacadeContract):
                     return Result.ok(cast(ResultT, await self._login(command)))
                 if isinstance(command, CompletePasswordSetupCommand):
                     return Result.ok(cast(ResultT, await self._complete_password_setup(command)))
+                if isinstance(command, AcceptBetaInvitationCommand):
+                    return Result.ok(cast(ResultT, await self._accept_beta_invitation(command)))
                 raise AuthorizationDenied()
             if mode != "protected":
                 raise AuthorizationDenied()
@@ -366,6 +373,15 @@ class IdentityFacade(IdentityFacadeContract):
             unit = await action.get(SqlAlchemyUnitOfWork)
             await self._run_uow(unit, lambda: handler.persist(command, prepared))
         return CompletePasswordSetupResult()
+
+    async def _accept_beta_invitation(
+        self, command: AcceptBetaInvitationCommand
+    ) -> AcceptBetaInvitationResult:
+        async with self._container(scope=Scope.ACTION) as action:
+            handler = await action.get(AcceptBetaInvitationHandler)
+            encoded = await handler.prepare(command)
+            unit = await action.get(SqlAlchemyUnitOfWork)
+            return await self._run_uow(unit, lambda: handler.persist(command, encoded))
 
     @staticmethod
     async def _run_uow(

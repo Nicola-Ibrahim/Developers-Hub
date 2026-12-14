@@ -19,6 +19,10 @@ from hub.domain.projects.membership import (
     ProjectMembershipState,
     ProjectRole,
 )
+from hub.infra.persistence.models.organizations import (
+    OrganizationMembershipRow,
+    OrganizationRow,
+)
 from hub.infra.persistence.models.project import (
     ProjectMembershipRow,
     ProjectRow,
@@ -42,9 +46,17 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository, ListPro
     async def _active_admin_count(self, project_id: UUID) -> int:
         admin_ids = tuple(
             await self._session.scalars(
-                select(ProjectMembershipRow.user_id).where(
+                select(ProjectMembershipRow.user_id)
+                .join(ProjectRow, ProjectRow.id == ProjectMembershipRow.project_id)
+                .join(
+                    OrganizationMembershipRow,
+                    (OrganizationMembershipRow.organization_id == ProjectRow.organization_id)
+                    & (OrganizationMembershipRow.user_id == ProjectMembershipRow.user_id),
+                )
+                .where(
                     ProjectMembershipRow.project_id == project_id,
                     ProjectMembershipRow.role == ProjectRole.ADMIN.value,
+                    OrganizationMembershipRow.active.is_(True),
                 )
             )
         )
@@ -136,10 +148,16 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository, ListPro
             with_for_update=True,
         )
         if row is None:
+            organization_id = await self._session.scalar(
+                select(ProjectRow.organization_id).where(ProjectRow.id == membership.project_id)
+            )
+            if organization_id is None:
+                return
             self._session.add(
                 ProjectMembershipRow(
                     user_id=membership.user_id,
                     project_id=membership.project_id,
+                    organization_id=organization_id,
                     role=membership.role.value,
                 )
             )
@@ -165,8 +183,19 @@ class SQLAlchemyProjectMembershipRepository(ProjectMembershipRepository, ListPro
     async def list_project_members(self, *, project_id: UUID) -> ListProjectMembersResult:
         memberships = tuple(
             await self._session.execute(
-                select(ProjectMembershipRow.user_id, ProjectMembershipRow.role).where(
-                    ProjectMembershipRow.project_id == project_id
+                select(ProjectMembershipRow.user_id, ProjectMembershipRow.role)
+                .join(ProjectRow, ProjectRow.id == ProjectMembershipRow.project_id)
+                .join(
+                    OrganizationMembershipRow,
+                    (OrganizationMembershipRow.organization_id == ProjectRow.organization_id)
+                    & (OrganizationMembershipRow.user_id == ProjectMembershipRow.user_id),
+                )
+                .where(
+                    ProjectMembershipRow.project_id == project_id,
+                    OrganizationMembershipRow.active.is_(True),
+                    OrganizationMembershipRow.organization_id.in_(
+                        select(OrganizationRow.id).where(OrganizationRow.active.is_(True))
+                    ),
                 )
             )
         )

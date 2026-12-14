@@ -3,15 +3,33 @@
 from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.delivery import BuildTaskScheduler, DeploymentTaskScheduler
 from hub.application.interfaces.environments import PullRequestPreviewCleanupScheduler
+from hub.application.interfaces.infrastructure import (
+    ServerConfigurationScheduler,
+    ServerVerificationScheduler,
+    TerraformRunScheduler,
+)
 from hub.application.interfaces.resources import ResourceOperationScheduler
 from hub.application.shared.errors import ledger_unavailable
+from hub.domain.delivery.build import BuildExecutionStrategy
+from hub.domain.delivery.deployment import DeploymentExecutionStrategy
+from hub.domain.infrastructure.terraform_stack import TerraformRunStage
+from hub.infra.persistence.models.build import BuildRow
+from hub.infra.persistence.models.deployments import DeploymentRow
 from hub.infra.task_topics import (
     BUILD_EXECUTION,
+    CUSTOMER_BUILD_CANCELLATION,
+    CUSTOMER_BUILD_EXECUTION,
+    CUSTOMER_DEPLOYMENT_EXECUTION,
+    CUSTOMER_TERRAFORM_APPLY,
+    CUSTOMER_TERRAFORM_PLAN,
+    CUSTOMER_VPS_CONFIGURATION,
+    CUSTOMER_VPS_VERIFICATION,
     DEPLOYMENT_EXECUTION,
     PREVIEW_DEPLOYMENT,
     PULL_REQUEST_PREVIEW_CLEANUP,
@@ -31,14 +49,152 @@ async def enqueue_resource_operation(
     )
 
 
-async def enqueue_build_execution(
-    session: AsyncSession, build_id: UUID, generation: int, available_at: datetime
+async def enqueue_server_verification(
+    session: AsyncSession,
+    operation_id: UUID,
+    available_at: datetime,
+    *,
+    generation: int = 0,
 ) -> None:
     await OutboxRepository().enqueue(
         session,
-        BUILD_EXECUTION,
+        CUSTOMER_VPS_VERIFICATION,
+        {"operation_id": str(operation_id)},
+        message_id=uuid5(
+            NAMESPACE_URL, f"developers-hub:vps-verification:{operation_id}:{generation}"
+        ),
+        available_at=available_at,
+    )
+
+
+async def enqueue_server_configuration(
+    session: AsyncSession,
+    operation_id: UUID,
+    available_at: datetime,
+    *,
+    generation: int = 0,
+) -> None:
+    await OutboxRepository().enqueue(
+        session,
+        CUSTOMER_VPS_CONFIGURATION,
+        {"operation_id": str(operation_id)},
+        message_id=uuid5(
+            NAMESPACE_URL, f"developers-hub:vps-configuration:{operation_id}:{generation}"
+        ),
+        available_at=available_at,
+    )
+
+
+async def enqueue_terraform_run(
+    session: AsyncSession,
+    run_id: UUID,
+    *,
+    stage: TerraformRunStage,
+    dispatch_generation: int,
+    available_at: datetime,
+) -> None:
+    topic = CUSTOMER_TERRAFORM_PLAN if stage is TerraformRunStage.PLAN else CUSTOMER_TERRAFORM_APPLY
+    await OutboxRepository().enqueue(
+        session,
+        topic,
+        {"run_id": str(run_id)},
+        message_id=uuid5(
+            NAMESPACE_URL,
+            f"developers-hub:terraform:{run_id}:{stage.value}:{dispatch_generation}",
+        ),
+        available_at=available_at,
+    )
+
+
+class SqlAlchemyTerraformRunScheduler(TerraformRunScheduler):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def schedule(
+        self,
+        run_id: UUID,
+        *,
+        stage: TerraformRunStage,
+        dispatch_generation: int,
+        available_at: datetime,
+    ) -> None:
+        await enqueue_terraform_run(
+            self._session,
+            run_id,
+            stage=stage,
+            dispatch_generation=dispatch_generation,
+            available_at=available_at,
+        )
+
+
+async def enqueue_build_execution(
+    session: AsyncSession, build_id: UUID, generation: int, available_at: datetime
+) -> None:
+    strategy = await session.scalar(
+        select(BuildRow.execution_strategy).where(
+            BuildRow.id == build_id,
+            BuildRow.generation == generation,
+        )
+    )
+    if strategy is None:
+        raise ValueError("Build execution must be persisted before it can be scheduled")
+    topic = (
+        CUSTOMER_BUILD_EXECUTION
+        if strategy == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value
+        else BUILD_EXECUTION
+    )
+    await OutboxRepository().enqueue(
+        session,
+        topic,
         {"build_id": str(build_id), "generation": generation},
         message_id=uuid5(NAMESPACE_URL, f"developers-hub:build:{build_id}:{generation}"),
+        available_at=available_at,
+    )
+
+
+async def enqueue_customer_build_observation(
+    session: AsyncSession,
+    build_id: UUID,
+    generation: int,
+    version: int,
+    available_at: datetime,
+) -> None:
+    await OutboxRepository().enqueue(
+        session,
+        CUSTOMER_BUILD_EXECUTION,
+        {"build_id": str(build_id), "generation": generation, "version": version},
+        message_id=uuid5(
+            NAMESPACE_URL,
+            f"developers-hub:customer-build-observation:{build_id}:{generation}:{version}",
+        ),
+        available_at=available_at,
+    )
+
+
+async def enqueue_customer_build_cancellation(
+    session: AsyncSession, build_id: UUID, generation: int, available_at: datetime
+) -> None:
+    row = await session.execute(
+        select(BuildRow.status, BuildRow.execution_strategy, BuildRow.started_at).where(
+            BuildRow.id == build_id,
+            BuildRow.generation == generation,
+        )
+    )
+    state = row.one_or_none()
+    if (
+        state is None
+        or state.status != "cancelled"
+        or state.execution_strategy != BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value
+        or state.started_at is None
+    ):
+        raise ValueError("Only a started customer workflow build can be cancelled externally")
+    await OutboxRepository().enqueue(
+        session,
+        CUSTOMER_BUILD_CANCELLATION,
+        {"build_id": str(build_id), "generation": generation},
+        message_id=uuid5(
+            NAMESPACE_URL, f"developers-hub:customer-build-cancel:{build_id}:{generation}"
+        ),
         available_at=available_at,
     )
 
@@ -46,11 +202,43 @@ async def enqueue_build_execution(
 async def enqueue_deployment_execution(
     session: AsyncSession, deployment_id: UUID, generation: int, available_at: datetime
 ) -> None:
+    strategy = await session.scalar(
+        select(DeploymentRow.execution_strategy).where(
+            DeploymentRow.id == deployment_id,
+            DeploymentRow.generation == generation,
+        )
+    )
+    if strategy is None:
+        raise ValueError("Deployment must be persisted before it can be scheduled")
+    topic = (
+        CUSTOMER_DEPLOYMENT_EXECUTION
+        if strategy == DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value
+        else DEPLOYMENT_EXECUTION
+    )
     await OutboxRepository().enqueue(
         session,
-        DEPLOYMENT_EXECUTION,
+        topic,
         {"deployment_id": str(deployment_id), "generation": generation},
         message_id=uuid5(NAMESPACE_URL, f"developers-hub:deployment:{deployment_id}:{generation}"),
+        available_at=available_at,
+    )
+
+
+async def enqueue_customer_deployment_observation(
+    session: AsyncSession,
+    deployment_id: UUID,
+    generation: int,
+    version: int,
+    available_at: datetime,
+) -> None:
+    await OutboxRepository().enqueue(
+        session,
+        CUSTOMER_DEPLOYMENT_EXECUTION,
+        {"deployment_id": str(deployment_id), "generation": generation, "version": version},
+        message_id=uuid5(
+            NAMESPACE_URL,
+            f"developers-hub:customer-deployment-observation:{deployment_id}:{generation}:{version}",
+        ),
         available_at=available_at,
     )
 
@@ -114,6 +302,32 @@ class SqlAlchemyResourceOperationScheduler(ResourceOperationScheduler):
             raise ledger_unavailable() from error
 
 
+class SqlAlchemyServerVerificationScheduler(ServerVerificationScheduler):
+    """Schedule VPS identity verification in the caller's ACTION transaction."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def schedule(self, operation_id: UUID, *, available_at: datetime) -> None:
+        try:
+            await enqueue_server_verification(self._session, operation_id, available_at)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+
+class SqlAlchemyServerConfigurationScheduler(ServerConfigurationScheduler):
+    """Schedule VPS runtime configuration in the caller's ACTION transaction."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def schedule(self, operation_id: UUID, *, available_at: datetime) -> None:
+        try:
+            await enqueue_server_configuration(self._session, operation_id, available_at)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+
 class SqlAlchemyBuildTaskScheduler(BuildTaskScheduler):
     """Schedule an immutable build generation in the caller's ACTION transaction."""
 
@@ -123,6 +337,16 @@ class SqlAlchemyBuildTaskScheduler(BuildTaskScheduler):
     async def schedule(self, build_id: UUID, generation: int, *, available_at: datetime) -> None:
         try:
             await enqueue_build_execution(self._session, build_id, generation, available_at)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def schedule_external_cancellation(
+        self, build_id: UUID, generation: int, *, available_at: datetime
+    ) -> None:
+        try:
+            await enqueue_customer_build_cancellation(
+                self._session, build_id, generation, available_at
+            )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 

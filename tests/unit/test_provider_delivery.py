@@ -12,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from nacl.public import PrivateKey, SealedBox
 
 from hub.application.delivery.get_pull_request import (
     GetPullRequestHandler,
@@ -37,9 +38,13 @@ from hub.application.interfaces.delivery import (
     GitHubSourceArchive,
 )
 from hub.application.interfaces.integrations import (
+    GitHubDeploymentEnvironment,
+    GitHubEnvironmentSecret,
+    GitHubRepository,
     ProviderCredential,
     ProviderCredentialError,
     RepositoryProviderAccess,
+    SourceArchiveContent,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.source_revision import SourceRevision
@@ -142,7 +147,11 @@ def test_github_app_installation_exchange_signs_jwt_and_caches_short_lived_token
     def handle(request):
         requests.append(request)
         if request.url.path == "/app/installations/456":
-            return httpx.Response(200, json={"account": {"login": "example-org"}}, request=request)
+            return httpx.Response(
+                200,
+                json={"account": {"login": "example-org", "type": "Organization"}},
+                request=request,
+            )
         return httpx.Response(
             201, json={"token": "short-lived", "expires_at": expires_at}, request=request
         )
@@ -224,6 +233,231 @@ def test_github_app_lists_only_repositories_available_to_its_installation(monkey
     assert requested[0].headers["Authorization"] == "Bearer installation-token"
 
 
+def test_github_private_repository_creation_requests_private_authenticated_user_repo(monkeypatch):
+    requested = []
+
+    def handle(request):
+        requested.append(request)
+        return httpx.Response(
+            201,
+            json={
+                "id": 1234,
+                "full_name": "customer/api",
+                "html_url": "https://github.com/customer/api",
+                "default_branch": "main",
+                "private": True,
+            },
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handle)
+    real_client = httpx.AsyncClient
+
+    def client_factory(*args, **kwargs):
+        return real_client(*args, **kwargs, transport=transport)
+
+    monkeypatch.setattr("hub.infra.github.httpx.AsyncClient", client_factory)
+    adapter = GitHubProviderAdapter()
+    repository = asyncio.run(
+        adapter.create_private_repository(
+            ProviderCredential(access_token="authorized-token"),
+            "customer",
+            "api",
+            "API service",
+        )
+    )
+
+    assert repository.private is True
+    assert repository.provider_repository_id == "1234"
+    assert requested[0].method == "POST"
+    assert requested[0].url.path == "/user/repos"
+    assert json.loads(requested[0].read()) == {
+        "name": "api",
+        "private": True,
+        "description": "API service",
+    }
+    assert requested[0].headers["Authorization"] == "Bearer authorized-token"
+
+
+def test_github_app_installation_creates_repository_in_its_organization(monkeypatch):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    requests = []
+    expires_at = (datetime.now(UTC) + timedelta(minutes=45)).isoformat()
+
+    def handle(request):
+        requests.append(request)
+        if request.url.path == "/app/installations/456":
+            return httpx.Response(
+                200,
+                json={"account": {"login": "example-org", "type": "Organization"}},
+                request=request,
+            )
+        if request.url.path == "/app/installations/456/access_tokens":
+            return httpx.Response(
+                201,
+                json={"token": "short-lived", "expires_at": expires_at},
+                request=request,
+            )
+        if request.url.path == "/orgs/example-org/repos":
+            return httpx.Response(
+                201,
+                json={
+                    "id": 1234,
+                    "full_name": "example-org/api",
+                    "html_url": "https://github.com/example-org/api",
+                    "default_branch": "main",
+                    "private": True,
+                },
+                request=request,
+            )
+        return httpx.Response(404, request=request)
+
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle)
+
+    def client_factory(*args, **kwargs):
+        return real_client(*args, **kwargs, transport=transport)
+
+    monkeypatch.setattr("hub.infra.github.httpx.AsyncClient", client_factory)
+    adapter = GitHubProviderAdapter("https://api.github.test", app_id="123", app_private_key=pem)
+
+    repository = asyncio.run(
+        adapter.create_private_repository(
+            ProviderCredential(installation_id=456),
+            "example-org",
+            "api",
+            "API service",
+        )
+    )
+
+    assert repository.slug == "example-org/api"
+    assert [request.url.path for request in requests] == [
+        "/app/installations/456",
+        "/app/installations/456/access_tokens",
+        "/orgs/example-org/repos",
+    ]
+
+
+def test_github_source_import_creates_private_repository_and_commits_archive_once(monkeypatch):
+    from uuid import uuid4
+
+    adapter = GitHubProviderAdapter()
+    credential = ProviderCredential(access_token="authorized-token")
+    import_id = uuid4()
+    archive_sha256 = "a" * 64
+    requested = []
+
+    async def list_repositories(_credential):
+        return ()
+
+    async def request(_credential, method, path, *, params=None, json=None, expected=None):
+        requested.append((method, path, json))
+        if path == "/user/repos":
+            return {
+                "id": 123,
+                "full_name": "customer/sample",
+                "html_url": "https://github.com/customer/sample",
+                "default_branch": "main",
+                "private": True,
+                "description": json["description"],
+            }
+        if path.endswith("/contents/.developers-hub/source-import.json"):
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        if path.endswith("/branches/main"):
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        if path.endswith("/git/blobs"):
+            return {"sha": "b" * 40}
+        if path.endswith("/git/trees"):
+            assert len(json["tree"]) == 2
+            return {"sha": "c" * 40}
+        if path.endswith("/git/commits"):
+            assert json["parents"] == []
+            return {"sha": "d" * 40}
+        return {}
+
+    monkeypatch.setattr(adapter, "list_repositories", list_repositories)
+    monkeypatch.setattr(adapter, "_request", request)
+
+    repository = asyncio.run(
+        adapter.import_private_repository(
+            credential,
+            account="customer",
+            name="sample",
+            description="Imported sample",
+            import_id=import_id,
+            archive_sha256=archive_sha256,
+            files=(SourceArchiveContent("main.py", b"print('safe')"),),
+        )
+    )
+
+    assert repository.private
+    assert repository.slug == "customer/sample"
+    assert [method for method, _, _ in requested].count("POST") == 6
+    assert requested[-1][0:2] == ("PATCH", "/repos/customer/sample")
+    create_payload = requested[0][2]
+    assert create_payload["private"] is True
+    assert create_payload["auto_init"] is False
+    assert f"{import_id}:{archive_sha256}" in create_payload["description"]
+
+
+def test_github_source_import_retry_recovers_only_matching_import_marker(monkeypatch):
+    from uuid import uuid4
+
+    adapter = GitHubProviderAdapter()
+    import_id = uuid4()
+    archive_sha256 = "a" * 64
+    repository = GitHubRepository(
+        provider_repository_id="123",
+        slug="customer/sample",
+        web_url="https://github.com/customer/sample",
+        default_branch="main",
+        private=True,
+        description=f"[developers-hub-import:{import_id}:{archive_sha256}]",
+    )
+    requested = []
+
+    async def list_repositories(_credential):
+        return (repository,)
+
+    async def request(_credential, method, path, **_kwargs):
+        requested.append((method, path))
+        return {
+            "content": base64.b64encode(
+                json.dumps({"import_id": str(import_id), "archive_sha256": archive_sha256}).encode()
+            ).decode(),
+            "encoding": "base64",
+        }
+
+    monkeypatch.setattr(adapter, "list_repositories", list_repositories)
+    monkeypatch.setattr(adapter, "_request", request)
+
+    imported = asyncio.run(
+        adapter.import_private_repository(
+            ProviderCredential(access_token="authorized-token"),
+            account="customer",
+            name="sample",
+            description=None,
+            import_id=import_id,
+            archive_sha256=archive_sha256,
+            files=(SourceArchiveContent("main.py", b"print('safe')"),),
+        )
+    )
+
+    assert imported == repository
+    assert requested == [
+        ("GET", "/repos/customer/sample/contents/.developers-hub/source-import.json")
+    ]
+
+
 def test_github_installation_repository_discovery_reads_beyond_the_first_page(monkeypatch):
     requested_pages = []
 
@@ -301,11 +535,13 @@ def test_github_repository_discovery_rejects_malformed_entries_instead_of_return
 
 def test_github_provider_models_are_parsed_inside_infrastructure_adapter():
     now = "2026-01-02T03:04:00Z"
+    operation_id, build_id = uuid4(), uuid4()
     run = GitHubProviderAdapter._workflow_run(
         {
             "id": 5,
             "workflow_id": 4,
             "name": "CI",
+            "display_title": f"Developers-Hub build {operation_id} {build_id}",
             "status": "completed",
             "conclusion": "success",
             "event": "push",
@@ -316,6 +552,8 @@ def test_github_provider_models_are_parsed_inside_infrastructure_adapter():
             "updated_at": now,
         }
     )
+    assert run.operation_id == operation_id
+    assert run.build_id == build_id
     deployment = GitHubProviderAdapter._deployment(
         {
             "id": 6,
@@ -323,6 +561,17 @@ def test_github_provider_models_are_parsed_inside_infrastructure_adapter():
             "ref": "main",
             "sha": "abc123",
             "created_at": now,
+            "payload": {
+                "developers_hub": {
+                    "operation_id": str(operation_id),
+                    "build_id": str(build_id),
+                    "workflow_run_id": "5",
+                    "source_commit_sha": "a" * 40,
+                    "configuration_digest": "b" * 64,
+                    "configuration_commit_sha": "c" * 40,
+                    "image_digest": "sha256:" + "c" * 64,
+                }
+            },
         },
         {
             "state": "success",
@@ -333,12 +582,137 @@ def test_github_provider_models_are_parsed_inside_infrastructure_adapter():
 
     assert run.id == "5" and run.status == "completed" and run.conclusion == "success"
     assert deployment.id == "6" and deployment.environment == "production"
+    assert deployment.developers_hub is not None
+    assert deployment.developers_hub.operation_id == operation_id
+    assert deployment.developers_hub.build_id == build_id
+    assert deployment.developers_hub.workflow_run_id == "5"
+    assert deployment.developers_hub.image_digest == "sha256:" + "c" * 64
     assert run.web_url != deployment.web_url
+
+
+def test_github_deployment_rejects_malformed_developers_hub_reference():
+    with pytest.raises(HubApplicationError):
+        GitHubProviderAdapter._deployment(
+            {
+                "id": 6,
+                "environment": "production",
+                "ref": "main",
+                "sha": "a" * 40,
+                "created_at": "2026-01-02T03:04:00Z",
+                "payload": {"developers_hub": {"operation_id": "invalid"}},
+            },
+            {},
+        )
+
+
+def test_github_deployment_keeps_failed_build_reference_without_an_image_digest():
+    operation_id = uuid4()
+    build_id = uuid4()
+    deployment = GitHubProviderAdapter._deployment(
+        {
+            "id": 7,
+            "environment": "developers-hub-build",
+            "ref": "a" * 40,
+            "sha": "a" * 40,
+            "payload": {
+                "developers_hub": {
+                    "operation_id": str(operation_id),
+                    "build_id": str(build_id),
+                    "source_commit_sha": "a" * 40,
+                    "configuration_digest": "b" * 64,
+                    "configuration_commit_sha": "c" * 40,
+                }
+            },
+            "created_at": datetime.now(UTC).isoformat(),
+        },
+        {"state": "failure", "created_at": datetime.now(UTC).isoformat()},
+    )
+
+    assert deployment.state == "failure"
+    assert deployment.developers_hub is not None
+    assert deployment.developers_hub.operation_id == operation_id
+    assert deployment.developers_hub.build_id == build_id
+    assert deployment.developers_hub.image_digest is None
+
+
+def test_github_adapter_parses_customer_deployment_run_and_outcome_correlation():
+    operation_id, deployment_id, build_id, environment_id = (uuid4() for _ in range(4))
+    now = datetime.now(UTC).isoformat()
+    run = GitHubProviderAdapter._workflow_run(
+        {
+            "id": 800,
+            "workflow_id": 4,
+            "name": "Developers-Hub deploy",
+            "display_title": f"Developers-Hub deploy {operation_id} {deployment_id}",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_sha": "d" * 40,
+            "html_url": "https://github.com/o/r/actions/runs/800",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    deployment = GitHubProviderAdapter._deployment(
+        {
+            "id": 801,
+            "environment": "developers-hub-deployment",
+            "ref": "a" * 40,
+            "sha": "a" * 40,
+            "created_at": now,
+            "payload": {
+                "developers_hub": {
+                    "operation_id": str(operation_id),
+                    "deployment_id": str(deployment_id),
+                    "build_id": str(build_id),
+                    "workflow_run_id": "800",
+                    "environment_id": str(environment_id),
+                    "image_digest": "sha256:" + "e" * 64,
+                    "endpoint_url": "https://api.example.com",
+                    "source_commit_sha": "a" * 40,
+                    "configuration_digest": "b" * 64,
+                    "configuration_commit_sha": "c" * 40,
+                }
+            },
+        },
+        {"state": "success", "created_at": now},
+    )
+
+    assert run.operation_id == operation_id
+    assert run.deployment_id == deployment_id
+    assert run.build_id is None
+    assert deployment.customer_deployment is not None
+    assert deployment.customer_deployment.deployment_id == deployment_id
+    assert deployment.customer_deployment.environment_id == environment_id
+    assert deployment.customer_deployment.configuration_commit_sha == "c" * 40
 
 
 def test_github_provider_rejects_malformed_workflow_run_identifiers():
     with pytest.raises(HubApplicationError):
         GitHubProviderAdapter._workflow_run({"id": "5/../../admin"})
+
+
+def test_github_workflow_run_ignores_untrusted_or_malformed_correlation_titles():
+    run = GitHubProviderAdapter._workflow_run(
+        {
+            "id": 5,
+            "workflow_id": 4,
+            "name": "CI",
+            "display_title": "Developers-Hub build not-a-uuid also-not-a-uuid",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_sha": "a" * 40,
+            "html_url": "https://github.com/o/r/actions/runs/5",
+            "created_at": "2026-01-02T03:04:00Z",
+            "updated_at": "2026-01-02T03:04:00Z",
+        }
+    )
+
+    assert run.operation_id is None
+    assert run.build_id is None
 
 
 def test_github_pull_request_parser_requires_exact_commit_sha():
@@ -362,6 +736,262 @@ def test_github_pull_request_parser_requires_exact_commit_sha():
     row["head"] = {"ref": "feature/one", "sha": "main"}
     with pytest.raises(HubApplicationError):
         GitHubProviderAdapter._pull_request(row)
+
+
+def test_github_configuration_pull_request_adds_files_only_when_paths_are_new(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    requests = []
+    base_sha, base_tree_sha = "a" * 40, "b" * 40
+    commit_sha, generated_tree_sha, blob_sha = "c" * 40, "d" * 40, "e" * 40
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((method, path, params, json))
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": base_sha}}
+        if path.endswith(f"/git/commits/{base_sha}"):
+            return {"tree": {"sha": base_tree_sha}}
+        if path.endswith(f"/git/trees/{base_tree_sha}"):
+            return {"truncated": False, "tree": []}
+        if path.endswith("/pulls") and method == "GET":
+            return []
+        if path.endswith("/git/blobs"):
+            return {"sha": blob_sha}
+        if path.endswith("/git/trees") and method == "POST":
+            return {"sha": generated_tree_sha}
+        if path.endswith("/git/commits") and method == "POST":
+            return {"sha": commit_sha}
+        if path.endswith("/git/refs") and method == "POST":
+            return {}
+        if path.endswith("/pulls") and method == "POST":
+            return {
+                "number": 7,
+                "title": "Add hosting configuration",
+                "state": "open",
+                "head": {"ref": "developers-hub/config-0123456789abcdef", "sha": commit_sha},
+                "html_url": "https://github.com/acme/api/pull/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        if path.endswith("/git/ref/heads/developers-hub/config-0123456789abcdef"):
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        raise AssertionError((method, path, params, json))
+
+    monkeypatch.setattr(adapter, "_request", request)
+    pull_request = asyncio.run(
+        adapter.create_configuration_pull_request(
+            ProviderCredential(access_token="token"),
+            repository="acme/api",
+            default_branch="main",
+            branch="developers-hub/config-0123456789abcdef",
+            title="Add hosting configuration",
+            body="Review generated hosting configuration.",
+            files=(SourceArchiveContent("hub.yaml", b"format_version: 1\n"),),
+        )
+    )
+
+    assert pull_request.number == 7
+    created_tree = next(request[3] for request in requests if request[1].endswith("/git/trees"))
+    assert created_tree == {
+        "base_tree": base_tree_sha,
+        "tree": [{"path": "hub.yaml", "mode": "100644", "type": "blob", "sha": blob_sha}],
+    }
+    assert any(request[1].endswith("/git/refs") and request[0] == "POST" for request in requests)
+
+
+def test_github_configuration_pull_request_proposes_existing_paths_on_review_branch(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    base_sha, base_tree_sha = "a" * 40, "b" * 40
+    commit_sha, generated_tree_sha, blob_sha = "c" * 40, "d" * 40, "e" * 40
+    requests = []
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((method, path, params, json))
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": base_sha}}
+        if path.endswith(f"/git/commits/{base_sha}"):
+            return {"tree": {"sha": base_tree_sha}}
+        if path.endswith(f"/git/trees/{base_tree_sha}"):
+            return {
+                "truncated": False,
+                "tree": [{"path": "hub.yaml", "type": "blob", "sha": "f" * 40}],
+            }
+        if path.endswith("/pulls") and method == "GET":
+            return []
+        if path.endswith("/git/ref/heads/developers-hub/config-0123456789abcdef"):
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        if path.endswith("/git/blobs"):
+            return {"sha": blob_sha}
+        if path.endswith("/git/trees") and method == "POST":
+            return {"sha": generated_tree_sha}
+        if path.endswith("/git/commits") and method == "POST":
+            return {"sha": commit_sha}
+        if path.endswith("/git/refs") and method == "POST":
+            return {}
+        if path.endswith("/pulls") and method == "POST":
+            return {
+                "number": 8,
+                "title": "Update hosting configuration",
+                "state": "open",
+                "head": {"ref": "developers-hub/config-0123456789abcdef", "sha": commit_sha},
+                "html_url": "https://github.com/acme/api/pull/8",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        raise AssertionError((method, path, params, json))
+
+    monkeypatch.setattr(adapter, "_request", request)
+    pull_request = asyncio.run(
+        adapter.create_configuration_pull_request(
+            ProviderCredential(access_token="token"),
+            repository="acme/api",
+            default_branch="main",
+            branch="developers-hub/config-0123456789abcdef",
+            title="Update hosting configuration",
+            body="Review generated hosting configuration.",
+            files=(SourceArchiveContent("hub.yaml", b"proposed value"),),
+        )
+    )
+
+    assert pull_request.number == 8
+    created_tree = next(request[3] for request in requests if request[1].endswith("/git/trees"))
+    assert created_tree == {
+        "base_tree": base_tree_sha,
+        "tree": [{"path": "hub.yaml", "mode": "100644", "type": "blob", "sha": blob_sha}],
+    }
+    created_ref = next(request[3] for request in requests if request[1].endswith("/git/refs"))
+    assert created_ref == {
+        "ref": "refs/heads/developers-hub/config-0123456789abcdef",
+        "sha": commit_sha,
+    }
+    assert not any(method == "PATCH" for method, *_ in requests)
+
+
+def test_github_configuration_pull_request_retry_verifies_existing_branch_contents(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    base_sha, base_tree_sha = "a" * 40, "b" * 40
+    branch_sha, branch_tree_sha, blob_sha = "c" * 40, "d" * 40, "e" * 40
+    content = b"format_version: 1\n"
+    encoded = base64.b64encode(content).decode("ascii")
+    writes = []
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": base_sha}}
+        if path.endswith(f"/git/commits/{base_sha}"):
+            return {"tree": {"sha": base_tree_sha}}
+        if path.endswith(f"/git/trees/{base_tree_sha}"):
+            return {
+                "truncated": False,
+                "tree": [{"path": "hub.yaml", "type": "blob", "sha": "f" * 40}],
+            }
+        if path.endswith("/pulls") and method == "GET":
+            return [
+                {
+                    "number": 7,
+                    "title": "Add hosting configuration",
+                    "state": "open",
+                    "head": {
+                        "ref": "developers-hub/config-0123456789abcdef",
+                        "sha": branch_sha,
+                    },
+                    "html_url": "https://github.com/acme/api/pull/7",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                }
+            ]
+        if path.endswith("/git/ref/heads/developers-hub/config-0123456789abcdef"):
+            return {"object": {"sha": branch_sha}}
+        if path.endswith(f"/git/commits/{branch_sha}"):
+            return {"tree": {"sha": branch_tree_sha}, "parents": [{"sha": base_sha}]}
+        if path.endswith(f"/git/trees/{branch_tree_sha}"):
+            return {
+                "truncated": False,
+                "tree": [{"path": "hub.yaml", "type": "blob", "sha": blob_sha}],
+            }
+        if path.endswith(f"/compare/{base_sha}...{branch_sha}"):
+            return {
+                "total_commits": 1,
+                "files": [{"filename": "hub.yaml", "status": "modified"}],
+            }
+        if path.endswith(f"/git/blobs/{blob_sha}"):
+            return {"content": encoded, "encoding": "base64"}
+        if method != "GET":
+            writes.append((method, path))
+        raise AssertionError((method, path, params, json))
+
+    monkeypatch.setattr(adapter, "_request", request)
+    pull_request = asyncio.run(
+        adapter.create_configuration_pull_request(
+            ProviderCredential(access_token="token"),
+            repository="acme/api",
+            default_branch="main",
+            branch="developers-hub/config-0123456789abcdef",
+            title="Add hosting configuration",
+            body="Review generated hosting configuration.",
+            files=(SourceArchiveContent("hub.yaml", content),),
+        )
+    )
+
+    assert pull_request.number == 7
+    assert writes == []
+
+
+def test_github_pull_request_status_counts_only_latest_approvals_for_current_head(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    head_sha = "a" * 40
+    requests = []
+
+    def review(login, state, commit_id, submitted_at="2026-01-01T00:00:00Z"):
+        return {
+            "user": {"login": login},
+            "state": state,
+            "commit_id": commit_id,
+            "submitted_at": submitted_at,
+        }
+
+    first_page = [review(f"reviewer-{index}", "COMMENTED", head_sha) for index in range(100)]
+    second_page = [
+        review("alice", "APPROVED", head_sha),
+        review("bob", "APPROVED", "b" * 40),
+        review("alice", "CHANGES_REQUESTED", head_sha),
+        review("carol", "APPROVED", head_sha),
+    ]
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((path, params))
+        if path.endswith("/pulls/7"):
+            return {
+                "number": 7,
+                "title": "Add hosting configuration",
+                "state": "open",
+                "head": {"ref": "developers-hub/config-0123456789abcdef", "sha": head_sha},
+                "base": {"ref": "main"},
+                "merged": False,
+                "html_url": "https://github.com/acme/api/pull/7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            }
+        if path.endswith("/pulls/7/reviews"):
+            return first_page if params["page"] == 1 else second_page
+        raise AssertionError((method, path, params, json))
+
+    monkeypatch.setattr(adapter, "_request", request)
+    status = asyncio.run(
+        adapter.get_pull_request_review_status(
+            ProviderCredential(access_token="token"), "acme/api", 7
+        )
+    )
+
+    assert status.number == 7
+    assert status.merged is False
+    assert status.base_branch == "main"
+    assert status.head_commit_sha == head_sha
+    assert status.approved_review_count == 1
+    assert requests[-1][1] == {"per_page": 100, "page": 2}
 
 
 def test_github_branch_listing_parses_only_valid_immutable_heads(monkeypatch):
@@ -927,3 +1557,131 @@ def test_resolve_source_revision_rejects_malformed_git_ref_before_provider_call(
     query = ResolveSourceRevisionQuery(project_id=uuid4(), repository_id=uuid4(), ref=ref)
     with pytest.raises(HubApplicationError, match="Source reference is invalid"):
         asyncio.run(handler.prepare_external(query))
+
+
+def test_github_deployment_environment_secret_uses_libsodium_sealed_box(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    secret_key = PrivateKey.generate()
+    public_key = base64.b64encode(bytes(secret_key.public_key)).decode("ascii")
+    requests = []
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((method, path, json))
+        if method == "GET" and path.endswith("/environments/production"):
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        if path.endswith("/secrets/public-key"):
+            return {"key_id": "key-1", "key": public_key}
+        return {}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    environment = GitHubDeploymentEnvironment(
+        name="production",
+        required_reviewer_ids=(1234,),
+        secrets=(GitHubEnvironmentSecret("DEPLOY_SSH_PRIVATE_KEY", "private-key"),),
+    )
+
+    asyncio.run(
+        adapter.configure_deployment_environment(
+            ProviderCredential(access_token="credential"), "owner/repo", environment
+        )
+    )
+
+    environment_write = next(
+        item for item in requests if item[0] == "PUT" and "/environments/" in item[1]
+    )
+    assert environment_write[2] == {
+        "wait_timer": 0,
+        "prevent_self_review": True,
+        "reviewers": [{"type": "User", "id": 1234}],
+    }
+    secret_write = next(item for item in requests if item[0] == "PUT" and "/secrets/" in item[1])
+    encrypted_value = base64.b64decode(secret_write[2]["encrypted_value"])
+    assert SealedBox(secret_key).decrypt(encrypted_value) == b"private-key"
+    assert "private-key" not in repr(requests)
+
+
+def test_github_deployment_environment_preserves_existing_review_and_branch_protection(
+    monkeypatch,
+):
+    adapter = GitHubProviderAdapter()
+    secret_key = PrivateKey.generate()
+    public_key = base64.b64encode(bytes(secret_key.public_key)).decode("ascii")
+    requests = []
+    existing = {
+        "protection_rules": [
+            {"type": "wait_timer", "wait_timer": 15},
+            {
+                "type": "required_reviewers",
+                "prevent_self_review": False,
+                "reviewers": [
+                    {"type": "User", "reviewer": {"id": 10}},
+                    {"type": "Team", "reviewer": {"id": 20}},
+                ],
+            },
+        ],
+        "deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False},
+    }
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((method, path, json))
+        if method == "GET" and path.endswith("/environments/production"):
+            return existing
+        if path.endswith("/secrets/public-key"):
+            return {"key_id": "key-1", "key": public_key}
+        return {}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    environment = GitHubDeploymentEnvironment(
+        name="production",
+        required_reviewer_ids=(30,),
+        secrets=(GitHubEnvironmentSecret("DEPLOY_SSH_PRIVATE_KEY", "private-key"),),
+    )
+
+    asyncio.run(
+        adapter.configure_deployment_environment(
+            ProviderCredential(access_token="credential"), "owner/repo", environment
+        )
+    )
+
+    environment_write = next(
+        item for item in requests if item[0] == "PUT" and "/environments/" in item[1]
+    )
+    assert environment_write[2] == {
+        "wait_timer": 15,
+        "prevent_self_review": True,
+        "reviewers": [
+            {"type": "User", "id": 10},
+            {"type": "Team", "id": 20},
+            {"type": "User", "id": 30},
+        ],
+        "deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False},
+    }
+
+
+def test_github_deployment_environment_secret_removal_is_idempotent(monkeypatch):
+    adapter = GitHubProviderAdapter()
+    requests = []
+
+    async def request(credential, method, path, *, params=None, json=None, expected=None):
+        requests.append((method, path, expected))
+        return {}
+
+    monkeypatch.setattr(adapter, "_request", request)
+    asyncio.run(
+        adapter.delete_deployment_environment_secret(
+            ProviderCredential(access_token="credential"),
+            "owner/repo",
+            "production",
+            "DEPLOY_SSH_PRIVATE_KEY",
+        )
+    )
+
+    assert requests == [
+        (
+            "DELETE",
+            "/repos/owner/repo/environments/production/secrets/DEPLOY_SSH_PRIVATE_KEY",
+            {204, 404},
+        )
+    ]

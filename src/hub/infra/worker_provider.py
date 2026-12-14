@@ -7,11 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend_settings import BackendSettings
 from hub.application.delivery.process_build import BuildWorkerHandler
+from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
 from hub.application.delivery.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
     BuildSourceProvider,
     ContainerDeploymentProvider,
+    CustomerWorkflowBuildProvider,
+    CustomerWorkflowDeploymentProvider,
     DeploymentEffectGuard,
     DeploymentExecutionQueue,
     DeploymentRuntimeEnvironmentReader,
@@ -39,6 +43,8 @@ from hub.domain.resources.target import (
 )
 from hub.infra.delivery.docker_container_runtime import DockerContainerRuntime
 from hub.infra.delivery.docker_image_builder import DockerImageBuilder
+from hub.infra.delivery.github_actions_build import GitHubActionsBuildProvider
+from hub.infra.delivery.github_actions_deployment import GitHubActionsDeploymentProvider
 from hub.infra.delivery.github_build_source import GitHubBuildSourceProvider
 from hub.infra.delivery.registry_auth import (
     AwsEcrRegistryAuthenticator,
@@ -275,6 +281,24 @@ class ResourceWorkerProvider(Provider):
     ) -> BuildSourceProvider:
         return GitHubBuildSourceProvider(sessions, cipher, github)
 
+    @provide(scope=Scope.APP, provides=CustomerWorkflowBuildProvider)
+    def customer_workflow_build_provider(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        cipher: ProviderCredentialCipher | None,
+        github: GitHubProvider,
+    ) -> GitHubActionsBuildProvider:
+        return GitHubActionsBuildProvider(sessions, cipher, github)
+
+    @provide(scope=Scope.APP, provides=CustomerWorkflowDeploymentProvider)
+    def customer_workflow_deployment_provider(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        cipher: ProviderCredentialCipher | None,
+        github: GitHubProvider,
+    ) -> GitHubActionsDeploymentProvider:
+        return GitHubActionsDeploymentProvider(sessions, cipher, github)
+
     @provide(scope=Scope.REQUEST)
     def build_worker_handler(
         self,
@@ -293,6 +317,14 @@ class ResourceWorkerProvider(Provider):
         )
 
     @provide(scope=Scope.REQUEST)
+    def customer_workflow_build_worker(
+        self,
+        queue: BuildExecutionQueue,
+        provider: CustomerWorkflowBuildProvider,
+    ) -> CustomerWorkflowBuildWorker:
+        return CustomerWorkflowBuildWorker(queue, provider)
+
+    @provide(scope=Scope.REQUEST)
     def deployment_worker_handler(
         self,
         queue: DeploymentExecutionQueue,
@@ -304,6 +336,14 @@ class ResourceWorkerProvider(Provider):
         return DeploymentWorkerHandler(
             queue, provider, retry_policy, effect_guard, runtime_environment
         )
+
+    @provide(scope=Scope.REQUEST)
+    def customer_workflow_deployment_worker(
+        self,
+        queue: DeploymentExecutionQueue,
+        provider: CustomerWorkflowDeploymentProvider,
+    ) -> CustomerWorkflowDeploymentWorker:
+        return CustomerWorkflowDeploymentWorker(queue, provider)
 
     @provide(scope=Scope.APP)
     def image_builder(self, settings: BackendSettings) -> Iterator[ImageBuilder | None]:

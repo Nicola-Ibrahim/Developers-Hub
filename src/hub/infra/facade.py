@@ -7,6 +7,8 @@ from uuid import UUID
 from dishka import AsyncContainer, Scope
 
 from hub.application.integrations.list_repositories import ListRepositoriesQuery
+from hub.application.projects.get_project_summary import GetProjectSummaryQuery
+from hub.application.services.list_services import ListServicesQuery
 from hub.application.shared.errors import HubApplicationError, ledger_unavailable
 from hub.application.shared.external_execution import (
     ExternalCall,
@@ -293,6 +295,26 @@ class HubFacade(HubFacadeContract):
             return cast(
                 Command[ResultT] | Query[ResultT],
                 ListRepositoriesQuery(
+                    project_id=operation.project_id,
+                    visibility=decision.visibility,
+                ),
+            )
+        if isinstance(operation, ListServicesQuery):
+            if decision.visibility is None:
+                raise AuthorizationDenied()
+            return cast(
+                Command[ResultT] | Query[ResultT],
+                ListServicesQuery(
+                    project_id=operation.project_id,
+                    visibility=decision.visibility,
+                ),
+            )
+        if isinstance(operation, GetProjectSummaryQuery):
+            if decision.visibility is None:
+                raise AuthorizationDenied()
+            return cast(
+                Command[ResultT] | Query[ResultT],
+                GetProjectSummaryQuery(
                     project_id=operation.project_id,
                     visibility=decision.visibility,
                 ),

@@ -14,6 +14,7 @@ from api.identity.authentication.credentials import (
 )
 from api.identity.authentication.login_rate_limit import login_request_rate_limiter
 from api.identity.authentication.schemas import (
+    BetaInvitationAcceptanceRequest,
     LoginRequest,
     LoginResponse,
     LogoutAllResponse,
@@ -23,10 +24,34 @@ from api.settings.config import BrowserCookiePolicy
 from identity.application.authentication.login import LoginCommand
 from identity.application.authentication.logout import LogoutCommand
 from identity.application.sessions.revoke_all_sessions import RevokeAllSessionsCommand
+from identity.application.users.beta_invitations import (
+    AcceptBetaInvitationCommand,
+    AcceptBetaInvitationResult,
+)
 from identity.contracts import IdentityFacade
 
 standalone_router = APIRouter()
 router = APIRouter()
+
+
+@standalone_router.post(
+    "/auth/beta-invitations/accept",
+    tags=["identity"],
+    responses=error_responses(400, 401, 409, 422, 429, 503),
+)
+@inject
+async def accept_beta_invitation(
+    body: BetaInvitationAcceptanceRequest,
+    request: Request,
+    module: FromDishka[IdentityFacade],
+) -> AcceptBetaInvitationResult:
+    peer = request.client.host if request.client is not None else None
+    with login_request_rate_limiter.admit(peer) as allowed:
+        if not allowed:
+            raise APIError(429, "login_rate_limited", "Too many requests. Try again later.")
+        command = AcceptBetaInvitationCommand(secret=body.secret, password=body.password)
+        result = await module.execute(command)
+    return result.on_match(lambda value: value, raise_application_error)
 
 
 @standalone_router.post(

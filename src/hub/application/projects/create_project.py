@@ -1,135 +1,106 @@
-"""Register an approved project and its environments."""
+"""Create a tenant-owned project and its initial project administrator."""
 
 from typing import ClassVar
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.projects import ProjectRepository
+from hub.application.interfaces.onboarding import ProjectOnboardingRepository
+from hub.application.interfaces.organizations import OrganizationRepository
+from hub.application.interfaces.projects import ProjectMembershipRepository, ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
-from hub.domain.projects.project import Project, ProjectName, TeamName
+from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.projects.membership import ProjectMembership, ProjectRole
+from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
+from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Command, command_handler
-
-
-class EnvironmentResult(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    name: str
-    maximum_lifetime_seconds: int
 
 
 class CreateProjectResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
     project_id: UUID
+    organization_id: UUID
     name: str
-    owning_team_id: UUID | None
-    owning_team_name: str | None
-    configured: bool
-    environments: tuple[EnvironmentResult, ...]
 
 
 class CreateProjectCommand(BaseModel, Command[CreateProjectResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
-        action="projects.create", resource="project", mode="internal"
+        action="projects.create_customer", resource="organization"
     )
-
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    name: str
-    owning_team: str
-    environments: tuple[str, ...]
+    organization_id: UUID
+    name: str = Field(min_length=1, max_length=100)
 
 
 @command_handler(CreateProjectCommand)
 class CreateProjectHandler:
     def __init__(
         self,
-        repository: ProjectRepository,
+        projects: ProjectRepository,
+        organizations: OrganizationRepository,
+        memberships: ProjectMembershipRepository,
         resources: ResourceRepository,
+        onboardings: ProjectOnboardingRepository,
         quota_policy: ProjectQuotaConfiguration,
+        principal: AuthenticatedPrincipal,
     ) -> None:
-        self.repository, self.resources = repository, resources
-        self.quota_policy = quota_policy
+        self._projects = projects
+        self._organizations = organizations
+        self._memberships = memberships
+        self._resources = resources
+        self._onboardings = onboardings
+        self._quota_policy = quota_policy
+        self._principal = principal
 
     async def execute(self, command: CreateProjectCommand) -> CreateProjectResult:
+        organization = await self._organizations.get_for_update(command.organization_id)
+        if organization is None or not organization.active:
+            raise HubApplicationError(
+                "organization_not_found", "Organization not found", kind="not_found"
+            )
         try:
-            name = ProjectName(command.name)
-            team_name = TeamName(command.owning_team)
-            environment_names = Project.validate_environment_names(command.environments)
+            organization.require_project_slot(
+                current_projects=await self._projects.count_for_organization(organization.id)
+            )
         except DomainError as error:
             raise HubApplicationError(
-                "invalid_registration", "Invalid project registration", kind="invalid"
+                "organization_project_limit",
+                "The organization cannot create another project",
+                kind="conflict",
             ) from error
-
-        await self.repository.lock_registration(name.value)
-        current = await self.repository.get_by_name(name.value)
-        if current is not None and current.configured:
-            try:
-                matches = current.matches_registration(
-                    name=name,
-                    owning_team_name=team_name,
-                    environment_names=environment_names,
-                )
-            except DomainError as error:
-                raise HubApplicationError(
-                    "project_already_configured",
-                    "Project is already configured with different settings",
-                    kind="conflict",
-                ) from error
-            if not matches:
-                raise HubApplicationError(
-                    "project_already_configured",
-                    "Project is already configured with different settings",
-                    kind="conflict",
-                )
-            project = current
-        else:
-            team_id = await self.repository.ensure_team(team_name.value)
-            project = Project.register(
-                project_id=uuid4() if current is None else current.id,
-                name=name,
-                owning_team_id=team_id,
-                owning_team_name=team_name,
-                environment_names=environment_names,
-                environment_ids=tuple(uuid4() for _ in environment_names),
-            )
-            if current is None:
-                await self.repository.add(project)
-            else:
-                try:
-                    project = current.configure(project)
-                except DomainError as error:
-                    raise HubApplicationError(
-                        "project_already_configured",
-                        "Project is already configured with different settings",
-                        kind="conflict",
-                    ) from error
-                if not await self.repository.save(project):
-                    raise HubApplicationError(
-                        "project_registration_failed",
-                        "Project could not be updated",
-                        kind="conflict",
-                    )
-        await self.resources.initialize_project_quota(
-            project.id, self.quota_policy.default_capacity
+        project = Project.create(
+            project_id=uuid4(),
+            organization_id=command.organization_id,
+            name=ProjectName(command.name),
         )
+        await self._projects.lock_registration(command.organization_id, project.name.value)
+        current = await self._projects.get_by_name(command.organization_id, project.name.value)
+        if current is not None:
+            raise HubApplicationError("project_exists", "Project already exists", kind="conflict")
+        await self._projects.add(project)
+        await self._memberships.save_membership(
+            ProjectMembership(self._principal.user_id, project.id, ProjectRole.ADMIN)
+        )
+        await self._resources.initialize_project_quota(
+            project.id, self._quota_policy.default_capacity
+        )
+        if not await self._onboardings.add(
+            ProjectOnboarding.start(
+                onboarding_id=uuid4(),
+                project_id=project.id,
+                organization_id=project.organization_id,
+            )
+        ):
+            raise HubApplicationError(
+                "project_onboarding_conflict",
+                "Project onboarding could not be initialized",
+                kind="conflict",
+            )
         return CreateProjectResult(
             project_id=project.id,
+            organization_id=project.organization_id,
             name=project.name.value,
-            owning_team_id=project.owning_team_id,
-            owning_team_name=(project.owning_team_name.value if project.owning_team_name else None),
-            configured=project.configured,
-            environments=tuple(
-                EnvironmentResult(
-                    id=environment.id,
-                    name=environment.name.value,
-                    maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
-                )
-                for environment in project.environments
-            ),
         )

@@ -9,9 +9,10 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from hub.domain.delivery.artifact import OciImageArtifact
-from hub.domain.delivery.build import Build
+from hub.domain.delivery.build import Build, BuildExecutionStrategy
 from hub.domain.delivery.specification import ApplicationResources, DeploymentSpecification
 from hub.domain.errors import DomainError, ResourceQuotaExceeded, TransitionViolation
+from hub.domain.projects.environment import Environment, EnvironmentLifetime
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import InfrastructureTarget, TargetCapability
 
@@ -35,6 +36,11 @@ class DeploymentStatus(StrEnum):
     CANCELLED = "cancelled"
     DELETING = "deleting"
     DELETED = "deleted"
+
+
+class DeploymentExecutionStrategy(StrEnum):
+    HUB_MANAGED = "hub_managed"
+    CUSTOMER_GITHUB_ACTIONS = "customer_github_actions"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +168,7 @@ class ApplicationEndpoint:
 class Deployment:
     id: UUID
     project_id: UUID
-    environment_id: UUID
+    environment_id: UUID | None
     repository_id: UUID
     build_id: UUID
     artifact: OciImageArtifact
@@ -184,6 +190,10 @@ class Deployment:
     failure_code: str | None = None
     claim_token: UUID | None = None
     claim_expires_at: datetime | None = None
+    project_environment_id: UUID | None = None
+    execution_strategy: DeploymentExecutionStrategy = DeploymentExecutionStrategy.HUB_MANAGED
+    external_workflow_run_id: str | None = None
+    next_observation_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -191,12 +201,32 @@ class Deployment:
             for value in (
                 self.id,
                 self.project_id,
-                self.environment_id,
                 self.repository_id,
                 self.build_id,
             )
         ):
             raise DomainError("Deployment identities must be UUIDs.")
+        if (self.environment_id is None) == (self.project_environment_id is None) or any(
+            value is not None and not isinstance(value, UUID)
+            for value in (self.environment_id, self.project_environment_id)
+        ):
+            raise DomainError("Deployment must belong to one project or temporary environment.")
+        if not isinstance(self.execution_strategy, DeploymentExecutionStrategy):
+            raise DomainError("Deployment execution strategy is invalid.")
+        if self.execution_strategy is DeploymentExecutionStrategy.HUB_MANAGED:
+            if self.project_environment_id is not None or self.external_workflow_run_id is not None:
+                raise DomainError("Hub-managed deployments cannot carry customer workflow state.")
+        elif self.project_environment_id is None:
+            raise DomainError("Customer workflow deployments require a persistent environment.")
+        if self.external_workflow_run_id is not None and (
+            not isinstance(self.external_workflow_run_id, str)
+            or not re.fullmatch(r"[0-9]{1,20}", self.external_workflow_run_id)
+        ):
+            raise DomainError("External deployment workflow identity is invalid.")
+        if self.next_observation_at is not None:
+            _aware(self.next_observation_at, "next provider observation time")
+            if self.started_at is None or self.next_observation_at < self.started_at:
+                raise DomainError("Deployment observation cannot precede provider execution.")
         if not isinstance(self.specification, DeploymentSpecification):
             raise DomainError("Deployment specification is invalid.")
         if (
@@ -322,6 +352,191 @@ class Deployment:
             created_at=now,
         )
 
+    @classmethod
+    def request_customer_workflow(
+        cls,
+        *,
+        deployment_id: UUID,
+        environment: Environment,
+        build: Build,
+        now: datetime,
+    ) -> "Deployment":
+        """Request a persistent release using the immutable successful service build."""
+        if (
+            not isinstance(environment, Environment)
+            or environment.lifetime is not EnvironmentLifetime.PERSISTENT
+            or environment.customer_server_id is None
+            or environment.domain is None
+        ):
+            raise DomainError("Customer workflow deployment requires an assigned persistent env.")
+        if (
+            not isinstance(build, Build)
+            or build.execution_strategy is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or build.deployable_artifact is None
+            or build.service_id is None
+            or build.service_configuration is None
+            or build.project_id != environment.project_id
+            or build.service_configuration.preview_enabled
+        ):
+            raise DomainError("Persistent deployment requires a successful customer service build.")
+        _aware(now, "creation time")
+        return cls(
+            id=deployment_id,
+            project_id=build.project_id,
+            environment_id=None,
+            project_environment_id=environment.id,
+            repository_id=build.repository_id,
+            build_id=build.id,
+            artifact=build.deployable_artifact,
+            target_id=build.service_configuration.target_id,
+            specification=build.service_configuration,
+            status=DeploymentStatus.REQUESTED,
+            generation=1,
+            version=0,
+            attempts=0,
+            created_at=now,
+            execution_strategy=DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS,
+        )
+
+    def start_external(self, *, generation: int, now: datetime) -> "Deployment":
+        self._require_generation(generation)
+        _aware(now, "external workflow start time")
+        if (
+            self.execution_strategy is not DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or self.status is not DeploymentStatus.REQUESTED
+        ):
+            raise TransitionViolation(
+                "Only a requested customer workflow deployment can start externally."
+            )
+        return replace(
+            self,
+            status=DeploymentStatus.DEPLOYING,
+            version=self.version + 1,
+            attempts=self.attempts + 1,
+            started_at=now,
+            provider_reference=f"github-actions:{self.id}:{generation}",
+            claim_token=None,
+            claim_expires_at=None,
+            external_workflow_run_id=None,
+            next_observation_at=now,
+            failure_code=None,
+        )
+
+    def record_external_workflow_run(self, *, run_id: str) -> "Deployment":
+        self._require_customer_workflow()
+        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9]{1,20}", run_id):
+            raise DomainError("External deployment workflow identity is invalid.")
+        if self.external_workflow_run_id == run_id:
+            return self
+        return replace(self, version=self.version + 1, external_workflow_run_id=run_id)
+
+    def continue_external_observation(self, *, next_observation_at: datetime) -> "Deployment":
+        self._require_customer_workflow()
+        _aware(next_observation_at, "next provider observation time")
+        if (
+            self.status not in {DeploymentStatus.DEPLOYING, DeploymentStatus.VERIFYING}
+            or self.started_at is None
+            or next_observation_at < self.started_at
+        ):
+            raise TransitionViolation("Deployment is not awaiting an external observation.")
+        return replace(
+            self,
+            version=self.version + 1,
+            next_observation_at=next_observation_at,
+        )
+
+    def record_external_endpoint(
+        self,
+        *,
+        endpoint: ApplicationEndpoint,
+        now: datetime,
+        next_observation_at: datetime,
+    ) -> "Deployment":
+        self._require_customer_workflow()
+        _aware(now, "endpoint observation time")
+        _aware(next_observation_at, "next provider observation time")
+        if (
+            self.status is not DeploymentStatus.DEPLOYING
+            or self.external_workflow_run_id is None
+            or self.started_at is None
+            or now < self.started_at
+            or next_observation_at < now
+            or not isinstance(endpoint, ApplicationEndpoint)
+        ):
+            raise TransitionViolation("External deployment endpoint observation is invalid.")
+        return replace(
+            self,
+            status=DeploymentStatus.VERIFYING,
+            version=self.version + 1,
+            endpoint=endpoint,
+            endpoint_observed_at=now,
+            next_observation_at=next_observation_at,
+        )
+
+    def verify_external_health(self, *, healthy: bool, now: datetime) -> "Deployment":
+        self._require_customer_workflow()
+        _aware(now, "external health observation time")
+        if (
+            self.status is not DeploymentStatus.VERIFYING
+            or self.started_at is None
+            or self.endpoint_observed_at is None
+            or now < self.endpoint_observed_at
+            or not isinstance(healthy, bool)
+        ):
+            raise TransitionViolation("External deployment health observation is invalid.")
+        if not healthy:
+            return replace(
+                self,
+                status=DeploymentStatus.FAILED,
+                version=self.version + 1,
+                completed_at=now,
+                endpoint=None,
+                endpoint_observed_at=None,
+                ready_at=None,
+                next_observation_at=None,
+                failure_code="health_check_failed",
+            )
+        return replace(
+            self,
+            status=DeploymentStatus.READY,
+            version=self.version + 1,
+            ready_at=now,
+            next_observation_at=None,
+            failure_code=None,
+        )
+
+    def fail_external(self, *, failure_code: str, now: datetime) -> "Deployment":
+        self._require_customer_workflow()
+        _aware(now, "external failure time")
+        if (
+            self.status not in {DeploymentStatus.DEPLOYING, DeploymentStatus.VERIFYING}
+            or self.started_at is None
+            or now < max(value for value in (self.started_at, self.endpoint_observed_at) if value)
+            or not isinstance(failure_code, str)
+            or not _FAILURE_CODE.fullmatch(failure_code)
+        ):
+            raise TransitionViolation("External deployment cannot accept this failure result.")
+        return replace(
+            self,
+            status=DeploymentStatus.FAILED,
+            version=self.version + 1,
+            completed_at=now,
+            endpoint=None,
+            endpoint_observed_at=None,
+            ready_at=None,
+            next_observation_at=None,
+            failure_code=failure_code,
+            claim_token=None,
+            claim_expires_at=None,
+        )
+
+    def _require_customer_workflow(self) -> None:
+        if (
+            self.execution_strategy is not DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or self.project_environment_id is None
+        ):
+            raise TransitionViolation("Deployment is not owned by a customer workflow.")
+
     @property
     def public_endpoint(self) -> ApplicationEndpoint | None:
         return self.endpoint if self.status is DeploymentStatus.READY else None
@@ -340,6 +555,7 @@ class Deployment:
         self._validate_claim_input(claim_token, claim_expires_at, now)
         if (
             self.status is not DeploymentStatus.REQUESTED
+            or self.execution_strategy is not DeploymentExecutionStrategy.HUB_MANAGED
             or not isinstance(provider_reference, str)
             or not provider_reference.strip()
             or provider_reference != provider_reference.strip()
@@ -490,6 +706,7 @@ class Deployment:
             endpoint=None,
             endpoint_observed_at=None,
             ready_at=None,
+            next_observation_at=None,
             failure_code=None,
             claim_token=None,
             claim_expires_at=None,
@@ -517,6 +734,8 @@ class Deployment:
             ready_at=None,
             completed_at=None,
             provider_reference=None,
+            external_workflow_run_id=None,
+            next_observation_at=None,
             endpoint=None,
             failure_code=None,
             deletion_requested_at=None,
@@ -526,6 +745,10 @@ class Deployment:
 
     def request_deletion(self, *, now: datetime) -> "Deployment":
         _aware(now, "deletion request time")
+        if self.project_environment_id is not None:
+            raise TransitionViolation(
+                "Persistent environment releases require an explicit destructive operation."
+            )
         if self.status is DeploymentStatus.DELETED:
             return self
         if self.status is DeploymentStatus.DELETING:
@@ -584,6 +807,10 @@ class Deployment:
         self, *, generation: int, claim_token: UUID, claim_expires_at: datetime, now: datetime
     ) -> "Deployment":
         self._require_generation(generation)
+        if self.execution_strategy is not DeploymentExecutionStrategy.HUB_MANAGED:
+            raise TransitionViolation(
+                "Customer workflow deployments do not use worker cleanup claims."
+            )
         _aware(now, "cleanup claim time")
         self._validate_claim_input(claim_token, claim_expires_at, now)
         if self.status is not DeploymentStatus.DELETING or (
@@ -601,6 +828,10 @@ class Deployment:
         self, *, generation: int, claim_token: UUID, claim_expires_at: datetime, now: datetime
     ) -> "Deployment":
         self._require_generation(generation)
+        if self.execution_strategy is not DeploymentExecutionStrategy.HUB_MANAGED:
+            raise TransitionViolation(
+                "Customer workflow deployments do not use long-lived worker claims."
+            )
         _aware(now, "claim recovery time")
         self._validate_claim_input(claim_token, claim_expires_at, now)
         if (
@@ -678,6 +909,8 @@ class Deployment:
                     self.deletion_requested_at,
                     self.deleted_at,
                     self.provider_reference,
+                    self.external_workflow_run_id,
+                    self.next_observation_at,
                     self.endpoint,
                     self.failure_code,
                 )
@@ -688,8 +921,14 @@ class Deployment:
                 self.attempts < 1
                 or self.started_at is None
                 or self.provider_reference is None
-                or self.claim_token is None
-                or self.claim_expires_at is None
+                or (
+                    self.execution_strategy is DeploymentExecutionStrategy.HUB_MANAGED
+                    and (self.claim_token is None or self.claim_expires_at is None)
+                )
+                or (
+                    self.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                    and (self.claim_token is not None or self.next_observation_at is None)
+                )
                 or any(
                     value is not None
                     for value in (
@@ -713,6 +952,14 @@ class Deployment:
                     value is not None
                     for value in (self.ready_at, self.completed_at, self.failure_code)
                 )
+                or (
+                    self.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                    and (
+                        self.external_workflow_run_id is None
+                        or self.next_observation_at is None
+                        or self.claim_token is not None
+                    )
+                )
             ):
                 raise DomainError("A deployment requires an endpoint before health verification.")
         elif self.status is DeploymentStatus.READY:
@@ -727,6 +974,11 @@ class Deployment:
                 or self.failure_code is not None
                 or self.claim_token is not None
                 or self.claim_expires_at is not None
+                or self.next_observation_at is not None
+                or (
+                    self.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                    and self.external_workflow_run_id is None
+                )
             ):
                 raise DomainError("A deployment cannot be ready before provider health succeeds.")
         elif self.status is DeploymentStatus.FAILED:
@@ -743,6 +995,7 @@ class Deployment:
                 or self.failure_code is None
                 or self.claim_token is not None
                 or self.claim_expires_at is not None
+                or self.next_observation_at is not None
                 or (self.started_at is None and self.provider_reference is not None)
                 or (self.started_at is not None and self.provider_reference is None)
             ):

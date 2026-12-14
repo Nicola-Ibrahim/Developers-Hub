@@ -236,6 +236,8 @@ class EnvironmentInstance:
             raise DomainError("Environment definition is invalid.")
         if definition.project_id != project_id:
             raise DomainError("Environment definition must belong to the requested project.")
+        if definition.maximum_lifetime_seconds is None:
+            raise DomainError("Persistent environments cannot create expiring preview instances.")
         if not isinstance(resources, tuple) or not isinstance(deployments, tuple):
             raise DomainError("Environment dependencies must be immutable tuples.")
         dependencies = (*resources, *deployments)

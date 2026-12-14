@@ -14,8 +14,15 @@ from hub.application.interfaces.delivery import (
     DeploymentTransitionCandidate,
 )
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.delivery.deployment import Deployment, DeploymentStatus
+from hub.domain.delivery.deployment import (
+    Deployment,
+    DeploymentExecutionStrategy,
+    DeploymentStatus,
+)
 from hub.domain.environments.instance import EnvironmentInstance
+from hub.domain.errors import DomainError
+from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.services.active_release import ActiveServiceRelease
 from hub.infra.persistence.deployment_mapping import (
     deployment_from_row,
     deployment_row_from_state,
@@ -24,6 +31,7 @@ from hub.infra.persistence.environment_mapping import (
     apply_environment_instance_state,
     environment_instance_from_rows,
 )
+from hub.infra.persistence.models.build import BuildRow
 from hub.infra.persistence.models.deployments import (
     DeploymentExecutionLogRow,
     DeploymentRow,
@@ -33,6 +41,9 @@ from hub.infra.persistence.models.environments import (
     EnvironmentInstanceResourceRow,
     EnvironmentInstanceRow,
 )
+from hub.infra.persistence.models.onboarding import ProjectOnboardingRow
+from hub.infra.persistence.models.services import ActiveServiceReleaseRow
+from hub.infra.persistence.onboarding_mapping import onboarding_from_row
 from hub.infra.persistence.outbox import enqueue_deployment_execution
 
 
@@ -51,6 +62,8 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                     .where(
                         DeploymentRow.id == deployment_id,
                         DeploymentRow.generation == generation,
+                        DeploymentRow.execution_strategy
+                        == DeploymentExecutionStrategy.HUB_MANAGED.value,
                         or_(
                             and_(
                                 DeploymentRow.status == DeploymentStatus.REQUESTED.value,
@@ -250,6 +263,8 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                 rows = await session.execute(
                     select(DeploymentRow.id, DeploymentRow.generation)
                     .where(
+                        DeploymentRow.execution_strategy
+                        == DeploymentExecutionStrategy.HUB_MANAGED.value,
                         or_(
                             and_(
                                 DeploymentRow.status == DeploymentStatus.REQUESTED.value,
@@ -268,7 +283,206 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                                     DeploymentRow.claim_expires_at <= now,
                                 ),
                             ),
+                        ),
+                    )
+                    .order_by(DeploymentRow.created_at, DeploymentRow.id)
+                    .limit(batch_size)
+                )
+                return tuple((deployment_id, int(generation)) for deployment_id, generation in rows)
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def external_candidate(
+        self, *, deployment_id: UUID, generation: int
+    ) -> DeploymentTransitionCandidate | None:
+        try:
+            async with self._sessions() as session, session.begin():
+                row = await session.scalar(
+                    select(DeploymentRow)
+                    .where(
+                        DeploymentRow.id == deployment_id,
+                        DeploymentRow.generation == generation,
+                        DeploymentRow.execution_strategy
+                        == DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        DeploymentRow.status.in_(
+                            (
+                                DeploymentStatus.REQUESTED.value,
+                                DeploymentStatus.DEPLOYING.value,
+                                DeploymentStatus.VERIFYING.value,
+                            )
+                        ),
+                    )
+                    .with_for_update(skip_locked=True)
+                )
+                if row is None:
+                    return None
+                build_service_id = await session.scalar(
+                    select(BuildRow.service_id).where(
+                        BuildRow.project_id == row.project_id,
+                        BuildRow.repository_id == row.repository_id,
+                        BuildRow.id == row.build_id,
+                    )
+                )
+                onboarding_row = await session.scalar(
+                    select(ProjectOnboardingRow).where(
+                        ProjectOnboardingRow.project_id == row.project_id
+                    )
+                )
+                return DeploymentTransitionCandidate(
+                    deployment_from_row(row),
+                    await self._database_now(session),
+                    service_id=build_service_id,
+                    onboarding=(
+                        None if onboarding_row is None else onboarding_from_row(onboarding_row)
+                    ),
+                )
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def persist_external_transition(
+        self,
+        *,
+        expected: DeploymentTransitionCandidate,
+        deployment: Deployment,
+        next_observation_at: datetime | None,
+        active_release: ActiveServiceRelease | None = None,
+        onboarding: ProjectOnboarding | None = None,
+    ) -> bool:
+        try:
+            async with self._sessions() as session, session.begin():
+                onboarding_row = None
+                if onboarding is not None:
+                    expected_onboarding = expected.onboarding
+                    if (
+                        expected_onboarding is None
+                        or deployment.status is not DeploymentStatus.READY
+                        or deployment.project_environment_id is None
+                        or deployment.ready_at is None
+                    ):
+                        return False
+                    try:
+                        expected_update = expected_onboarding.record_production_deployment(
+                            deployment_id=deployment.id,
+                            environment_id=deployment.project_environment_id,
+                            completed_at=deployment.ready_at,
                         )
+                    except DomainError:
+                        return False
+                    if onboarding != expected_update:
+                        return False
+                    onboarding_row = await session.scalar(
+                        select(ProjectOnboardingRow)
+                        .where(ProjectOnboardingRow.project_id == expected_onboarding.project_id)
+                        .with_for_update()
+                    )
+                    if (
+                        onboarding_row is None
+                        or onboarding_from_row(onboarding_row) != expected_onboarding
+                    ):
+                        return False
+                row = await session.scalar(
+                    select(DeploymentRow)
+                    .where(
+                        DeploymentRow.project_id == expected.deployment.project_id,
+                        DeploymentRow.id == expected.deployment.id,
+                        DeploymentRow.generation == expected.deployment.generation,
+                        DeploymentRow.execution_strategy
+                        == DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                    )
+                    .with_for_update()
+                )
+                if row is None or deployment_from_row(row) != expected.deployment:
+                    return False
+                if deployment.version <= expected.deployment.version:
+                    return False
+                active = deployment.status in {
+                    DeploymentStatus.DEPLOYING,
+                    DeploymentStatus.VERIFYING,
+                }
+                if active != (next_observation_at is not None):
+                    return False
+                if deployment.status is DeploymentStatus.READY:
+                    if (
+                        active_release is None
+                        or expected.service_id is None
+                        or active_release.service_id != expected.service_id
+                        or active_release.project_id != deployment.project_id
+                        or active_release.environment_id != deployment.project_environment_id
+                        or active_release.deployment_id != deployment.id
+                    ):
+                        return False
+                elif active_release is not None:
+                    return False
+                if next_observation_at is not None and (
+                    next_observation_at.tzinfo is None
+                    or next_observation_at.utcoffset() is None
+                    or next_observation_at <= expected.observed_at
+                ):
+                    return False
+                self._apply(deployment, row)
+                row.external_workflow_run_id = deployment.external_workflow_run_id
+                row.next_observation_at = next_observation_at
+                await session.flush()
+                if active_release is not None:
+                    from sqlalchemy.dialects.postgresql import insert
+
+                    statement = insert(ActiveServiceReleaseRow).values(
+                        project_id=active_release.project_id,
+                        service_id=active_release.service_id,
+                        environment_id=active_release.environment_id,
+                        deployment_id=active_release.deployment_id,
+                        activated_at=active_release.activated_at,
+                    )
+                    await session.execute(
+                        statement.on_conflict_do_update(
+                            index_elements=(
+                                ActiveServiceReleaseRow.project_id,
+                                ActiveServiceReleaseRow.service_id,
+                                ActiveServiceReleaseRow.environment_id,
+                            ),
+                            set_={
+                                "deployment_id": statement.excluded.deployment_id,
+                                "activated_at": statement.excluded.activated_at,
+                            },
+                        )
+                    )
+                if onboarding_row is not None:
+                    assert onboarding is not None
+                    onboarding_row.revision = onboarding.revision
+                    onboarding_row.completed_at = onboarding.completed_at
+                    onboarding_row.completion_deployment_id = onboarding.completion_deployment_id
+                if next_observation_at is not None:
+                    from hub.infra.persistence.outbox import enqueue_customer_deployment_observation
+
+                    await enqueue_customer_deployment_observation(
+                        session,
+                        deployment.id,
+                        deployment.generation,
+                        deployment.version,
+                        next_observation_at,
+                    )
+                return True
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def recoverable_external_deployments(
+        self, limit: int = 100
+    ) -> tuple[tuple[UUID, int], ...]:
+        batch_size = min(max(limit, 1), 500)
+        try:
+            async with self._sessions() as session:
+                rows = await session.execute(
+                    select(DeploymentRow.id, DeploymentRow.generation)
+                    .where(
+                        DeploymentRow.execution_strategy
+                        == DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value,
+                        DeploymentRow.status.in_(
+                            (
+                                DeploymentStatus.REQUESTED.value,
+                                DeploymentStatus.DEPLOYING.value,
+                                DeploymentStatus.VERIFYING.value,
+                            )
+                        ),
                     )
                     .order_by(DeploymentRow.created_at, DeploymentRow.id)
                     .limit(batch_size)
@@ -323,8 +537,6 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
         updated = deployment_row_from_state(deployment)
         for field in (
             "status",
-            "build_id",
-            "build_ready",
             "generation",
             "version",
             "attempts",
@@ -335,6 +547,8 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
             "deletion_requested_at",
             "deleted_at",
             "provider_reference",
+            "external_workflow_run_id",
+            "next_observation_at",
             "claim_token",
             "claim_expires_at",
             "endpoint_url",

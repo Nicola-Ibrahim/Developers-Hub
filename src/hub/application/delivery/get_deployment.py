@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.integrations.repository_provider_access import get_repository_provider_access
+from hub.application.interfaces.delivery import GitHubDeploymentReference
 from hub.application.interfaces.integrations import (
     GitHubProvider,
     IntegrationRepository,
@@ -24,6 +25,7 @@ class GetProviderDeploymentResult(BaseModel):
     web_url: str | None
     created_at: datetime
     updated_at: datetime
+    developers_hub: GitHubDeploymentReference | None = None
 
 
 class GetProviderDeploymentQuery(BaseModel, Query[GetProviderDeploymentResult]):
@@ -65,6 +67,7 @@ class GetProviderDeploymentHandler:
                 web_url=row.web_url,
                 created_at=row.created_at,
                 updated_at=row.updated_at,
+                developers_hub=row.developers_hub,
             )
 
         return ExternalCall(invoke)

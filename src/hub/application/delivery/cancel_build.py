@@ -5,10 +5,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.delivery import BuildRepository
+from hub.application.interfaces.delivery import BuildRepository, BuildTaskScheduler
 from hub.application.interfaces.environments import EnvironmentInstanceRepository
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.delivery.build import BuildStatus
+from hub.domain.delivery.build import BuildExecutionStrategy, BuildStatus
 from hub.domain.environments.instance import EnvironmentInstanceStatus
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
@@ -38,9 +38,11 @@ class CancelBuildHandler:
         self,
         repository: BuildRepository,
         environments: EnvironmentInstanceRepository,
+        scheduler: BuildTaskScheduler,
     ) -> None:
         self._repository = repository
         self._environments = environments
+        self._scheduler = scheduler
 
     async def execute(self, command: CancelBuildCommand) -> BuildCancelled:
         build = await self._repository.get(
@@ -59,6 +61,15 @@ class CancelBuildHandler:
         if not await self._repository.save(cancelled):
             raise HubApplicationError(
                 "build_changed", "Build state changed; retry the operation", kind="conflict"
+            )
+        if (
+            build.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            and build.started_at is not None
+        ):
+            await self._scheduler.schedule_external_cancellation(
+                cancelled.id,
+                cancelled.generation,
+                available_at=now,
             )
         environment = await self._environments.get_for_build(
             project_id=build.project_id, build_id=build.id

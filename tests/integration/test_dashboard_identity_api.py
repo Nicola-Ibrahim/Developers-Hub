@@ -5,6 +5,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import add_test_organization_member
 from dishka import Provider, Scope, provide
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -17,11 +18,10 @@ from api.composition import make_api_container
 from api.settings.config import APISettings
 from backend_settings import BackendSettings
 from hub.application.resources.catalog import ListCatalogQuery
-from hub.infra.persistence.models.project import ProjectMembershipRow
+from hub.infra.persistence.models.project import ProjectMembershipRow, ProjectRow
 from identity.application.profile.update_profile import UpdateProfileCommand
 from identity.infra.persistence.models.user import UserRow
 from identity.infra.security.passwords import Argon2idPasswordHasher
-from identity.infra.persistence.models.user import UserRow
 from shared.authorization.dispatch import authorization_action_for
 from shared.authorization.interfaces import AuthorizationDecisionPort, AuthorizationUnavailable
 from shared.authorization.models import AuthorizationDecision
@@ -174,6 +174,9 @@ def test_concurrent_admin_demotion_retains_one_active_project_admin(postgres_eng
     second_admin_id = uuid.uuid4()
     second_name = f"operator-{second_admin_id}"
     with Session(postgres_engine) as session, session.begin():
+        project = session.get(ProjectRow, project_id)
+        assert project is not None
+        add_test_organization_member(session, project.organization_id, second_admin_id, "admin")
         session.add(
             UserRow(
                 id=second_admin_id,
@@ -187,6 +190,7 @@ def test_concurrent_admin_demotion_retains_one_active_project_admin(postgres_eng
             ProjectMembershipRow(
                 user_id=second_admin_id,
                 project_id=project_id,
+                organization_id=project.organization_id,
                 role="admin",
             )
         )

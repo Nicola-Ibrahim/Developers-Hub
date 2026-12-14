@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.projects import ProjectRepository
-from hub.application.shared.errors import resource_not_found
+from hub.application.shared.errors import HubApplicationError, resource_not_found
 from hub.domain.projects.project import ProjectName
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
@@ -14,17 +14,16 @@ class EnvironmentResult(BaseModel):
 
     id: UUID
     name: str
-    maximum_lifetime_seconds: int
+    lifetime: str = "ephemeral"
+    maximum_lifetime_seconds: int | None
 
 
 class UpdateProjectResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     project_id: UUID
+    organization_id: UUID
     name: str
-    owning_team_id: UUID | None
-    owning_team_name: str | None
-    configured: bool
     environments: tuple[EnvironmentResult, ...]
 
 
@@ -48,18 +47,25 @@ class UpdateProjectHandler:
         if current is None:
             raise resource_not_found()
         project = current.rename(ProjectName(command.name))
+        await self.repository.lock_registration(project.organization_id, project.name.value)
+        conflicting = await self.repository.get_by_name(project.organization_id, project.name.value)
+        if conflicting is not None and conflicting.id != project.id:
+            raise HubApplicationError(
+                "project_name_conflict",
+                "Project name already exists in this organization",
+                kind="conflict",
+            )
         if not await self.repository.save(project):
             raise resource_not_found()
         return UpdateProjectResult(
             project_id=project.id,
+            organization_id=project.organization_id,
             name=project.name.value,
-            owning_team_id=project.owning_team_id,
-            owning_team_name=(project.owning_team_name.value if project.owning_team_name else None),
-            configured=project.configured,
             environments=tuple(
                 EnvironmentResult(
                     id=environment.id,
                     name=environment.name.value,
+                    lifetime=environment.lifetime.value,
                     maximum_lifetime_seconds=environment.maximum_lifetime_seconds,
                 )
                 for environment in project.environments

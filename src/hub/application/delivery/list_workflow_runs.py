@@ -19,6 +19,9 @@ class WorkflowRunResult(BaseModel):
     id: str
     workflow_id: str
     workflow_name: str
+    display_title: str | None = None
+    operation_id: UUID | None = None
+    build_id: UUID | None = None
     status: str
     conclusion: str | None
     event: str
@@ -69,6 +72,9 @@ class ListWorkflowRunsHandler:
                         id=row.id,
                         workflow_id=row.workflow_id,
                         workflow_name=row.workflow_name,
+                        display_title=row.display_title,
+                        operation_id=row.operation_id,
+                        build_id=row.build_id,
                         status=row.status,
                         conclusion=row.conclusion,
                         event=row.event,

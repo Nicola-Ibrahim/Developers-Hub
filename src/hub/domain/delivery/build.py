@@ -10,6 +10,7 @@ from uuid import UUID
 
 from hub.domain.delivery.artifact import OciImageArtifact
 from hub.domain.delivery.source_revision import SourceRevision
+from hub.domain.delivery.specification import DeploymentSpecification
 from hub.domain.errors import DomainError, ResourceQuotaExceeded, TransitionViolation
 from hub.domain.resources.target import InfrastructureTarget, TargetCapability
 
@@ -36,7 +37,12 @@ def _validate_repository_path(value: str, field: str, *, allow_dot: bool = False
 
 
 def build_configuration_digest(
-    *, dockerfile_path: str, build_context: str, architecture: str
+    *,
+    dockerfile_path: str,
+    build_context: str,
+    architecture: str,
+    service_id: UUID | None = None,
+    service_configuration_revision: int | None = None,
 ) -> str:
     _validate_repository_path(dockerfile_path, "Dockerfile path")
     _validate_repository_path(build_context, "build context", allow_dot=True)
@@ -44,16 +50,25 @@ def build_configuration_digest(
         raise DomainError("Build Dockerfile must be inside its build context.")
     if not isinstance(architecture, str) or architecture not in _SUPPORTED_ARCHITECTURES:
         raise DomainError("Build architecture is unsupported.")
-    canonical = json.dumps(
-        {
-            "architecture": architecture,
-            "build_context": build_context,
-            "dockerfile_path": dockerfile_path,
-            "version": 1,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    if (service_id is None) != (service_configuration_revision is None):
+        raise DomainError("Build service configuration identity is incomplete.")
+    configuration: dict[str, object] = {
+        "architecture": architecture,
+        "build_context": build_context,
+        "dockerfile_path": dockerfile_path,
+        "version": 1,
+    }
+    if service_id is not None:
+        if (
+            not isinstance(service_id, UUID)
+            or isinstance(service_configuration_revision, bool)
+            or not isinstance(service_configuration_revision, int)
+            or service_configuration_revision < 1
+        ):
+            raise DomainError("Build service configuration identity is invalid.")
+        configuration["service_id"] = str(service_id)
+        configuration["service_configuration_revision"] = service_configuration_revision
+    canonical = json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
@@ -68,6 +83,11 @@ class BuildStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class BuildExecutionStrategy(StrEnum):
+    HUB_MANAGED = "hub_managed"
+    CUSTOMER_GITHUB_ACTIONS = "customer_github_actions"
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +169,12 @@ class Build:
     failure_code: str | None = None
     dockerfile_path: str = "Dockerfile"
     build_context: str = "."
+    service_id: UUID | None = None
+    service_configuration_revision: int | None = None
+    service_configuration: DeploymentSpecification | None = None
+    execution_strategy: BuildExecutionStrategy = BuildExecutionStrategy.HUB_MANAGED
+    external_workflow_run_id: str | None = None
+    external_cancel_confirmed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -161,6 +187,26 @@ class Build:
             raise DomainError("Build target identity is invalid.")
         if not isinstance(self.source_revision, SourceRevision):
             raise DomainError("Build source revision is invalid.")
+        service_snapshot_present = (
+            self.service_id is not None
+            and self.service_configuration_revision is not None
+            and self.service_configuration is not None
+        )
+        if self.service_id is None and (
+            self.service_configuration_revision is not None
+            or self.service_configuration is not None
+        ):
+            raise DomainError("Build service configuration snapshot is incomplete.")
+        if self.service_id is not None:
+            if not isinstance(self.service_id, UUID) or not service_snapshot_present:
+                raise DomainError("Build service configuration snapshot is incomplete.")
+            if (
+                isinstance(self.service_configuration_revision, bool)
+                or not isinstance(self.service_configuration_revision, int)
+                or self.service_configuration_revision < 1
+                or not isinstance(self.service_configuration, DeploymentSpecification)
+            ):
+                raise DomainError("Build service configuration snapshot is invalid.")
         if not isinstance(self.configuration_digest, str) or not _CONFIGURATION_DIGEST.fullmatch(
             self.configuration_digest
         ):
@@ -178,6 +224,27 @@ class Build:
             raise DomainError("Build Dockerfile must be inside its build context.")
         if not isinstance(self.status, BuildStatus):
             raise DomainError("Build status is invalid.")
+        if not isinstance(self.execution_strategy, BuildExecutionStrategy):
+            raise DomainError("Build execution strategy is invalid.")
+        if self.execution_strategy is BuildExecutionStrategy.HUB_MANAGED:
+            if self.target_id == "github-actions" or self.external_workflow_run_id is not None:
+                raise DomainError("Hub-managed builds cannot carry GitHub Actions state.")
+        elif self.target_id != "github-actions":
+            raise DomainError("Customer workflow builds require the GitHub Actions target.")
+        if self.external_workflow_run_id is not None and (
+            not isinstance(self.external_workflow_run_id, str)
+            or not re.fullmatch(r"[0-9]{1,20}", self.external_workflow_run_id)
+        ):
+            raise DomainError("External workflow run identity is invalid.")
+        if self.external_cancel_confirmed_at is not None:
+            _aware(self.external_cancel_confirmed_at, "external cancellation confirmation time")
+            if (
+                self.status is not BuildStatus.CANCELLED
+                or self.execution_strategy is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                or self.completed_at is None
+                or self.external_cancel_confirmed_at < self.completed_at
+            ):
+                raise DomainError("External cancellation confirmation is invalid.")
         if (
             isinstance(self.generation, bool)
             or not isinstance(self.generation, int)
@@ -233,6 +300,9 @@ class Build:
         now: datetime,
         dockerfile_path: str = "Dockerfile",
         build_context: str = ".",
+        service_id: UUID | None = None,
+        service_configuration_revision: int | None = None,
+        service_configuration: DeploymentSpecification | None = None,
     ) -> "Build":
         if not isinstance(target, InfrastructureTarget):
             raise DomainError("Build infrastructure target is invalid.")
@@ -241,6 +311,8 @@ class Build:
             dockerfile_path=dockerfile_path,
             build_context=build_context,
             architecture=architecture,
+            service_id=service_id,
+            service_configuration_revision=service_configuration_revision,
         )
         return cls(
             id=build_id,
@@ -257,6 +329,56 @@ class Build:
             created_at=now,
             dockerfile_path=dockerfile_path,
             build_context=build_context,
+            service_id=service_id,
+            service_configuration_revision=service_configuration_revision,
+            service_configuration=service_configuration,
+        )
+
+    @classmethod
+    def accept_customer_workflow(
+        cls,
+        *,
+        build_id: UUID,
+        project_id: UUID,
+        repository_id: UUID,
+        source_revision: SourceRevision,
+        architecture: str,
+        now: datetime,
+        dockerfile_path: str,
+        build_context: str,
+        service_id: UUID,
+        service_configuration_revision: int,
+        service_configuration: DeploymentSpecification,
+    ) -> "Build":
+        """Accept a service build that will execute through the customer-owned workflow."""
+        if not isinstance(service_configuration, DeploymentSpecification):
+            raise DomainError("Customer workflow builds require a service configuration snapshot.")
+        configuration_digest = build_configuration_digest(
+            dockerfile_path=dockerfile_path,
+            build_context=build_context,
+            architecture=architecture,
+            service_id=service_id,
+            service_configuration_revision=service_configuration_revision,
+        )
+        return cls(
+            id=build_id,
+            project_id=project_id,
+            repository_id=repository_id,
+            target_id="github-actions",
+            source_revision=source_revision,
+            configuration_digest=configuration_digest,
+            architecture=architecture,
+            status=BuildStatus.QUEUED,
+            generation=1,
+            version=0,
+            attempts=0,
+            created_at=now,
+            dockerfile_path=dockerfile_path,
+            build_context=build_context,
+            service_id=service_id,
+            service_configuration_revision=service_configuration_revision,
+            service_configuration=service_configuration,
+            execution_strategy=BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS,
         )
 
     @property
@@ -296,6 +418,124 @@ class Build:
             claim_token=claim_token,
             claim_expires_at=claim_expires_at,
             failure_code=None,
+        )
+
+    def start_external(self, *, generation: int, now: datetime) -> "Build":
+        self._require_generation(generation)
+        _aware(now, "external workflow start time")
+        if (
+            self.execution_strategy is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or self.status is not BuildStatus.QUEUED
+        ):
+            raise TransitionViolation("Only a queued customer workflow build can start externally.")
+        return replace(
+            self,
+            status=BuildStatus.RUNNING,
+            version=self.version + 1,
+            attempts=self.attempts + 1,
+            started_at=now,
+            completed_at=None,
+            provider_reference=f"github-actions:{self.id}:{generation}",
+            claim_token=None,
+            claim_expires_at=None,
+            external_workflow_run_id=None,
+            failure_code=None,
+        )
+
+    def record_external_workflow_run(self, *, run_id: str) -> "Build":
+        self._require_external_execution()
+        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9]{1,20}", run_id):
+            raise DomainError("External workflow run identity is invalid.")
+        if self.external_workflow_run_id == run_id:
+            return self
+        return replace(
+            self,
+            version=self.version + 1,
+            external_workflow_run_id=run_id,
+        )
+
+    def continue_external_observation(self) -> "Build":
+        self._require_external_execution()
+        return replace(self, version=self.version + 1)
+
+    def succeed_external(
+        self,
+        *,
+        artifact: OciImageArtifact,
+        now: datetime,
+        workflow_run_id: str | None = None,
+    ) -> "Build":
+        self._require_external_execution()
+        observed_run_id = workflow_run_id or self.external_workflow_run_id
+        if observed_run_id is None:
+            raise TransitionViolation("An unobserved workflow cannot complete a customer build.")
+        if workflow_run_id is not None and not re.fullmatch(r"[0-9]{1,20}", workflow_run_id):
+            raise DomainError("External workflow run identity is invalid.")
+        if (
+            self.external_workflow_run_id is not None
+            and workflow_run_id is not None
+            and workflow_run_id != self.external_workflow_run_id
+        ):
+            raise TransitionViolation("A different workflow run cannot complete this build.")
+        _aware(now, "external build completion time")
+        if not self._artifact_matches(artifact, completed_at=now):
+            raise DomainError("External build artifact does not match the accepted build inputs.")
+        return replace(
+            self,
+            status=BuildStatus.SUCCEEDED,
+            version=self.version + 1,
+            completed_at=now,
+            artifact=artifact,
+            failure_code=None,
+            external_workflow_run_id=observed_run_id,
+        )
+
+    def fail_external(
+        self,
+        *,
+        failure_code: str,
+        now: datetime,
+        workflow_run_id: str | None = None,
+    ) -> "Build":
+        self._require_external_execution()
+        observed_run_id = workflow_run_id or self.external_workflow_run_id
+        if observed_run_id is None:
+            raise TransitionViolation("An unobserved workflow cannot fail a customer build.")
+        if workflow_run_id is not None and not re.fullmatch(r"[0-9]{1,20}", workflow_run_id):
+            raise DomainError("External workflow run identity is invalid.")
+        if (
+            self.external_workflow_run_id is not None
+            and workflow_run_id is not None
+            and workflow_run_id != self.external_workflow_run_id
+        ):
+            raise TransitionViolation("A different workflow run cannot fail this build.")
+        _aware(now, "external build completion time")
+        if not isinstance(failure_code, str) or not _FAILURE_CODE.fullmatch(failure_code):
+            raise DomainError("Build failure code is invalid.")
+        return replace(
+            self,
+            status=BuildStatus.FAILED,
+            version=self.version + 1,
+            completed_at=now,
+            artifact=None,
+            failure_code=failure_code,
+            external_workflow_run_id=observed_run_id,
+        )
+
+    def fail_external_dispatch(self, *, failure_code: str, now: datetime) -> "Build":
+        self._require_external_execution()
+        if self.external_workflow_run_id is not None:
+            raise TransitionViolation("A confirmed workflow must use its observed outcome.")
+        _aware(now, "external dispatch failure time")
+        if not isinstance(failure_code, str) or not _FAILURE_CODE.fullmatch(failure_code):
+            raise DomainError("Build failure code is invalid.")
+        return replace(
+            self,
+            status=BuildStatus.FAILED,
+            version=self.version + 1,
+            completed_at=now,
+            artifact=None,
+            failure_code=failure_code,
         )
 
     def reclaim(
@@ -386,6 +626,24 @@ class Build:
             failure_code=None,
         )
 
+    def confirm_external_cancellation(self, *, now: datetime) -> "Build":
+        _aware(now, "external cancellation confirmation time")
+        if (
+            self.status is not BuildStatus.CANCELLED
+            or self.execution_strategy is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or self.started_at is None
+            or self.completed_at is None
+            or now < self.completed_at
+        ):
+            raise TransitionViolation("Build is not awaiting external cancellation confirmation.")
+        if self.external_cancel_confirmed_at is not None:
+            return self
+        return replace(
+            self,
+            version=self.version + 1,
+            external_cancel_confirmed_at=now,
+        )
+
     def retry(self, *, now: datetime, max_attempts: int) -> "Build":
         _aware(now, "retry time")
         if (
@@ -396,6 +654,15 @@ class Build:
             or self.attempts >= max_attempts
         ):
             raise TransitionViolation("Build is not eligible for retry.")
+        if (
+            self.status is BuildStatus.CANCELLED
+            and self.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            and self.started_at is not None
+            and self.external_cancel_confirmed_at is None
+        ):
+            raise TransitionViolation(
+                "A customer workflow build cannot be retried before cancellation is confirmed."
+            )
         if self.completed_at is not None and now < self.completed_at:
             raise DomainError("Build cannot be retried before its previous attempt ends.")
         return replace(
@@ -410,6 +677,8 @@ class Build:
             claim_expires_at=None,
             artifact=None,
             failure_code=None,
+            external_workflow_run_id=None,
+            external_cancel_confirmed_at=None,
         )
 
     def _require_generation(self, generation: int) -> None:
@@ -432,6 +701,14 @@ class Build:
         ):
             raise TransitionViolation("Build result does not own an active worker claim.")
 
+    def _require_external_execution(self) -> None:
+        if (
+            self.execution_strategy is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            or self.status is not BuildStatus.RUNNING
+            or self.provider_reference != f"github-actions:{self.id}:{self.generation}"
+        ):
+            raise TransitionViolation("Build does not have an active customer workflow execution.")
+
     def _validate_lifecycle(self) -> None:
         if self.status is BuildStatus.QUEUED:
             if (
@@ -440,6 +717,7 @@ class Build:
                 or self.failure_code
                 or self.claim_token is not None
                 or self.claim_expires_at is not None
+                or self.external_workflow_run_id is not None
             ):
                 raise DomainError("A queued build cannot have a terminal outcome.")
             if self.attempts == 0:
@@ -448,17 +726,30 @@ class Build:
             elif self.started_at is not None or self.provider_reference is not None:
                 raise DomainError("A retried build must clear its previous execution state.")
         elif self.status is BuildStatus.RUNNING:
+            customer_execution = (
+                self.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+            )
             if (
                 self.attempts < 1
                 or self.started_at is None
                 or self.completed_at is not None
                 or self.provider_reference is None
-                or self.claim_token is None
-                or self.claim_expires_at is None
+                or (
+                    customer_execution
+                    and (self.claim_token is not None or self.claim_expires_at is not None)
+                )
+                or (
+                    not customer_execution
+                    and (self.claim_token is None or self.claim_expires_at is None)
+                )
                 or self.artifact is not None
                 or self.failure_code is not None
+                or (
+                    customer_execution
+                    and self.provider_reference != f"github-actions:{self.id}:{self.generation}"
+                )
             ):
-                raise DomainError("A running build requires an active provider attempt.")
+                raise DomainError("A running build requires a valid provider execution state.")
         elif self.status is BuildStatus.SUCCEEDED:
             if (
                 self.attempts < 1
@@ -469,6 +760,10 @@ class Build:
                 or self.failure_code is not None
                 or self.claim_token is not None
                 or self.claim_expires_at is not None
+                or (
+                    self.execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                    and self.external_workflow_run_id is None
+                )
                 or not self._artifact_matches(self.artifact, completed_at=self.completed_at)
             ):
                 raise DomainError("A successful build requires its immutable artifact.")
@@ -495,6 +790,14 @@ class Build:
                 or (
                     self.started_at is not None
                     and (self.provider_reference is None or self.attempts < 1)
+                )
+                or (
+                    self.external_cancel_confirmed_at is not None
+                    and (
+                        self.execution_strategy
+                        is not BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
+                        or self.started_at is None
+                    )
                 )
             ):
                 raise DomainError("A cancelled build requires a terminal time and no artifact.")

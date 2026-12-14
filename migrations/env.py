@@ -42,6 +42,15 @@ def run_migrations_offline() -> None:
 
 
 def _run_with_connection(connection: Connection) -> None:
+    settings = _database_settings()
+    config.attributes.setdefault(
+        "legacy_organization",
+        {
+            "id": settings.legacy_organization_id,
+            "name": settings.legacy_organization_name,
+            "owner_user_id": settings.legacy_organization_owner_user_id,
+        },
+    )
     context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
     with context.begin_transaction():
         context.run_migrations()
