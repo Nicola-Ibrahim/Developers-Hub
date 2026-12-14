@@ -1509,8 +1509,15 @@
             "type": "string"
           },
           "target_id": {
-            "title": "Target Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
           }
         },
         "required": [
@@ -1523,8 +1530,7 @@
           "dependencies",
           "environment",
           "preview_enabled",
-          "preview_lifetime_hours",
-          "target_id"
+          "preview_lifetime_hours"
         ],
         "title": "DeploymentSpecification",
         "type": "object"
@@ -3366,6 +3372,29 @@
             ],
             "title": "Service Id"
           },
+          "source_commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Commit Sha"
+          },
+          "source_preparation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Preparation Id"
+          },
           "stage": {
             "$ref": "#/components/schemas/ProjectOnboardingStage"
           }
@@ -3374,6 +3403,8 @@
           "project_id",
           "stage",
           "revision",
+          "source_preparation_id",
+          "source_commit_sha",
           "blueprint_id",
           "blueprint_version",
           "service_id",
@@ -4146,12 +4177,18 @@
             "format": "uuid",
             "title": "Service Id",
             "type": "string"
+          },
+          "source_preparation_id": {
+            "format": "uuid",
+            "title": "Source Preparation Id",
+            "type": "string"
           }
         },
         "required": [
           "blueprint_id",
           "blueprint_version",
           "service_id",
+          "source_preparation_id",
           "development_environment_id",
           "production_environment_id",
           "development_server_id",
@@ -4223,6 +4260,15 @@
             "title": "Service Id",
             "type": "string"
           },
+          "source_commit_sha": {
+            "title": "Source Commit Sha",
+            "type": "string"
+          },
+          "source_preparation_id": {
+            "format": "uuid",
+            "title": "Source Preparation Id",
+            "type": "string"
+          },
           "stage": {
             "$ref": "#/components/schemas/ProjectOnboardingStage"
           }
@@ -4231,6 +4277,8 @@
           "project_id",
           "stage",
           "revision",
+          "source_preparation_id",
+          "source_commit_sha",
           "blueprint_id",
           "blueprint_version",
           "service_id",
@@ -4676,6 +4724,274 @@
         "title": "SourceImportReviewResult",
         "type": "object"
       },
+      "SourceInspectionView": {
+        "additionalProperties": false,
+        "properties": {
+          "application_module": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Module"
+          },
+          "application_type": {
+            "title": "Application Type",
+            "type": "string"
+          },
+          "archive_sha256": {
+            "title": "Archive Sha256",
+            "type": "string"
+          },
+          "ci_workflow_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ci Workflow Paths",
+            "type": "array"
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "dependency_manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Manifest Path"
+          },
+          "dependency_manifest_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dependency Manifest Paths",
+            "type": "array"
+          },
+          "deployment_configuration_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deployment Configuration Paths",
+            "type": "array"
+          },
+          "detected_frameworks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Detected Frameworks",
+            "type": "array"
+          },
+          "dockerfile_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dockerfile Paths",
+            "type": "array"
+          },
+          "expanded_size_bytes": {
+            "title": "Expanded Size Bytes",
+            "type": "integer"
+          },
+          "manifest_scan_limited": {
+            "title": "Manifest Scan Limited",
+            "type": "boolean"
+          },
+          "path_lists_truncated": {
+            "title": "Path Lists Truncated",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commit_sha",
+          "archive_sha256",
+          "expanded_size_bytes",
+          "application_type",
+          "detected_frameworks",
+          "dockerfile_paths",
+          "dependency_manifest_paths",
+          "ci_workflow_paths",
+          "deployment_configuration_paths",
+          "warnings",
+          "path_lists_truncated",
+          "manifest_scan_limited",
+          "application_module",
+          "dependency_manifest_path"
+        ],
+        "title": "SourceInspectionView",
+        "type": "object"
+      },
+      "SourcePreparationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "application_module": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set module:app explicitly when static FastAPI entry-point detection is ambiguous.",
+            "title": "Application Module"
+          },
+          "dependency_manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set a repository-relative manifest path when the build manifest is ambiguous.",
+            "title": "Dependency Manifest Path"
+          },
+          "ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "title": "SourcePreparationRequest",
+        "type": "object"
+      },
+      "SourcePreparationView": {
+        "additionalProperties": false,
+        "properties": {
+          "application_module": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Module"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dependency_manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Manifest Path"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "inspection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceInspectionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation_id": {
+            "format": "uuid",
+            "title": "Preparation Id",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "repository_id": {
+            "format": "uuid",
+            "title": "Repository Id",
+            "type": "string"
+          },
+          "requested_ref": {
+            "title": "Requested Ref",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preparation_id",
+          "project_id",
+          "repository_id",
+          "requested_ref",
+          "status",
+          "generation",
+          "attempts",
+          "created_at",
+          "completed_at",
+          "failure_code",
+          "application_module",
+          "dependency_manifest_path",
+          "inspection"
+        ],
+        "title": "SourcePreparationView",
+        "type": "object"
+      },
       "SourceRevisionView": {
         "additionalProperties": false,
         "properties": {
@@ -5117,8 +5433,8 @@
     }
   },
   "info": {
-    "description": "Developer platform API for identity, projects, connected GitHub repositories, external delivery status, and durable resources.",
-    "title": "DevOps Hub API",
+    "description": "Ownlayer API for organization and project hosting, customer-owned infrastructure, and application delivery.",
+    "title": "Ownlayer API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
@@ -13399,6 +13715,119 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/repositories/{repository_id}/source-preparations": {
+      "post": {
+        "operationId": "request_source_preparation_api_v1_projects__project_id__repositories__repository_id__source_preparations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Repository Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourcePreparationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePreparationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Request Source Preparation",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/repositories/{repository_id}/source-revisions/resolve": {
       "get": {
         "operationId": "resolve_source_revision_api_v1_projects__project_id__repositories__repository_id__source_revisions_resolve_get",
@@ -15008,6 +15437,99 @@
         "summary": "Update Service",
         "tags": [
           "services"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/source-preparations/{preparation_id}": {
+      "get": {
+        "operationId": "get_source_preparation_api_v1_projects__project_id__source_preparations__preparation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "preparation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Preparation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePreparationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Source Preparation",
+        "tags": [
+          "integrations"
         ]
       }
     },

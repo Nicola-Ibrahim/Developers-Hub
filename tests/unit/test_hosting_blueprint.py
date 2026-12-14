@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -36,6 +37,7 @@ from hub.application.projects.create_project import (
     CreateProjectHandler,
 )
 from hub.application.shared.errors import HubApplicationError
+from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.delivery.specification import (
     ApplicationHealthCheck,
     ApplicationResources,
@@ -47,9 +49,10 @@ from hub.domain.delivery.specification import (
 from hub.domain.errors import DomainError
 from hub.domain.infrastructure.blueprint import (
     FASTAPI_VPS_POSTGRESQL,
+    FASTAPI_VPS_POSTGRESQL_V1_0,
+    FASTAPI_VPS_POSTGRESQL_V1_2,
     HostingBlueprintParameters,
 )
-from hub.domain.infrastructure.hosting_configuration import render_fastapi_vps_postgresql
 from hub.domain.infrastructure.server import CustomerVps, VpsInspection
 from hub.domain.infrastructure.server_configuration import (
     ServerConfigurationOperation,
@@ -57,6 +60,7 @@ from hub.domain.infrastructure.server_configuration import (
 )
 from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.integrations.source_preparation import SourceInspection, SourcePreparationStatus
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.organizations.organization import Organization
 from hub.domain.projects.environment import (
@@ -68,6 +72,10 @@ from hub.domain.projects.environment import (
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.domain.services.service import Service
+from hub.infra.hosting.renderer import (
+    FastApiVpsHostingConfigurationRenderer,
+    render_fastapi_vps_postgresql,
+)
 from hub.infra.persistence.onboarding_mapping import onboarding_from_row, onboarding_values
 from identity.contracts import AuthenticatedPrincipal
 
@@ -152,19 +160,23 @@ def test_fastapi_blueprint_renders_deterministic_customer_files_without_secrets(
         production_host_key_fingerprint=FINGERPRINT,
     )
 
-    generated = render_fastapi_vps_postgresql(service=service, parameters=parameters)
+    generated = render_fastapi_vps_postgresql(
+        service=service, parameters=parameters, source_inspection=_source_inspection()
+    )
     files = {item.path: item.content for item in generated}
 
     assert files == {
         item.path: item.content
-        for item in render_fastapi_vps_postgresql(service=service, parameters=parameters)
+        for item in render_fastapi_vps_postgresql(
+            service=service, parameters=parameters, source_inspection=_source_inspection()
+        )
     }
     assert files["deployment/compose.yaml"].count("postgres-data") == 2
     workflow = yaml.load(
         files[".github/workflows/developers-hub-build.yml"], Loader=yaml.BaseLoader
     )
     assert workflow["run-name"] == (
-        "Developers-Hub build ${{ inputs.operation_id }} ${{ inputs.build_id }}"
+        "Ownlayer build ${{ inputs.operation_id }} ${{ inputs.build_id }}"
     )
     assert workflow["permissions"] == {
         "contents": "read",
@@ -320,7 +332,7 @@ def test_fastapi_blueprint_renders_deterministic_customer_files_without_secrets(
     assert "<service-id>" not in operations_guide
     assert "RESTORE PRODUCTION DATABASE" in operations_guide
     assert "RESTORE DEVELOPMENT DATABASE" in operations_guide
-    assert "## Continue without Developers-Hub" in operations_guide
+    assert "## Continue without Ownlayer" in operations_guide
     assert "do not call Hub" in operations_guide
     assert "do not leave the Hub public key installed" in operations_guide
     assert "ssh-keygen -t ed25519 -N ''" in operations_guide
@@ -338,7 +350,7 @@ def test_fastapi_blueprint_renders_deterministic_customer_files_without_secrets(
     deployment_workflow_text = files[".github/workflows/developers-hub-deploy.yml"]
     deployment_workflow = yaml.load(deployment_workflow_text, Loader=yaml.BaseLoader)
     assert deployment_workflow["run-name"] == (
-        "Developers-Hub deploy ${{ inputs.operation_id }} ${{ inputs.deployment_id }}"
+        "Ownlayer deploy ${{ inputs.operation_id }} ${{ inputs.deployment_id }}"
     )
     assert deployment_workflow["permissions"] == {
         "contents": "read",
@@ -381,6 +393,204 @@ def test_fastapi_blueprint_renders_deterministic_customer_files_without_secrets(
     assert '"endpoint_url":$endpoint_url' in deployment_steps[-1]["run"]
     assert "deployments/$deployment_id/statuses" in deployment_steps[-1]["run"]
     assert "${IMAGE_REFERENCE:-api:local}" in files["deployment/compose.yaml"]
+
+
+def test_legacy_blueprint_keeps_its_original_generated_identity():
+    service = Service(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        1,
+        DeploymentSpecification(
+            service_name="api",
+            dockerfile="Dockerfile",
+            build_context=".",
+            port=8000,
+            health_check=ApplicationHealthCheck("/health"),
+            resources=ApplicationResources(cpu_millis=500, memory_bytes=1024**3),
+            dependencies=(),
+            environment=(),
+            preview_enabled=False,
+            preview_lifetime_hours=None,
+        ),
+    )
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL_V1_0,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(),
+    )
+
+    workflow = next(
+        item.content for item in files if item.path.endswith("developers-hub-build.yml")
+    )
+    assert workflow.startswith("name: Developers-Hub build")
+    app_config = next(item.content for item in files if item.path == "hub.yaml")
+    assert '"version": "1.0.0"' in app_config
+
+
+def test_blueprint_renderer_generates_only_a_missing_fastapi_dockerfile():
+    project_id, repository_id = uuid4(), uuid4()
+    service = _service(project_id, repository_id)
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(dockerfiles=()),
+    )
+
+    dockerfiles = [item for item in files if item.path == "Dockerfile"]
+    assert len(dockerfiles) == 1
+    assert '"main:app"' in dockerfiles[0].content
+    assert "pip install --no-cache-dir -r /app/requirements.txt" in dockerfiles[0].content
+
+
+def test_current_blueprint_uses_ownlayer_customer_configuration_names():
+    project_id, repository_id = uuid4(), uuid4()
+    service = _service(project_id, repository_id)
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL_V1_2,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(dockerfiles=()),
+    )
+    contents = {item.path: item.content for item in files}
+
+    assert ".github/workflows/developers-hub-build.yml" in contents
+    assert ".github/workflows/developers-hub-deploy.yml" in contents
+    assert contents[".github/workflows/developers-hub-build.yml"].startswith("name: Ownlayer build")
+    assert (
+        contents[".github/workflows/developers-hub-build.yml"].count(
+            '"environment":"developers-hub-build"'
+        )
+        == 1
+    )
+    assert (
+        contents[".github/workflows/developers-hub-deploy.yml"].count(
+            '"environment":"developers-hub-deployment"'
+        )
+        == 1
+    )
+    assert any("/var/lib/developers-hub/services/" in item.content for item in files)
+    assert any("developers-hub-deploy" in item.content for item in files)
+
+
+def test_previous_blueprint_keeps_legacy_paths_for_reproducibility():
+    project_id, repository_id = uuid4(), uuid4()
+    service = _service(project_id, repository_id)
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(dockerfiles=()),
+    )
+
+    assert any(item.path == ".github/workflows/developers-hub-build.yml" for item in files)
+    assert any("/var/lib/developers-hub/services/" in item.content for item in files)
+
+
+def test_blueprint_renderer_preserves_customer_dockerfile_without_generating_replacement():
+    project_id, repository_id = uuid4(), uuid4()
+    service = _service(project_id, repository_id)
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(dockerfiles=("Dockerfile",), module=None),
+    )
+
+    assert all(item.path != "Dockerfile" for item in files)
+
+
+def test_blueprint_renderer_leaves_detected_customer_delivery_files_out_of_the_proposal():
+    project_id, repository_id = uuid4(), uuid4()
+    service = _service(project_id, repository_id)
+    parameters = HostingBlueprintParameters(
+        service_id=service.id,
+        development_environment_id=uuid4(),
+        production_environment_id=uuid4(),
+        development_server_id=uuid4(),
+        production_server_id=uuid4(),
+        development_domain="dev.example.com",
+        production_domain="prod.example.com",
+        development_host_key_fingerprint=FINGERPRINT,
+        production_host_key_fingerprint=FINGERPRINT,
+    )
+
+    files = FastApiVpsHostingConfigurationRenderer().render(
+        blueprint=FASTAPI_VPS_POSTGRESQL,
+        service=service,
+        parameters=parameters,
+        source_inspection=_source_inspection(
+            workflows=(".github/workflows/developers-hub-build.yml",),
+            deployment_files=("deployment/compose.yaml", "hub.yaml"),
+        ),
+    )
+
+    paths = {item.path for item in files}
+    assert ".github/workflows/developers-hub-build.yml" not in paths
+    assert "deployment/compose.yaml" not in paths
+    assert "hub.yaml" not in paths
 
 
 def test_onboarding_accepts_an_immutable_versioned_blueprint_selection():
@@ -430,6 +640,14 @@ def test_blueprint_host_fingerprints_survive_onboarding_persistence_mapping():
     reconstructed = onboarding_from_row(SimpleNamespace(**persisted))
 
     assert reconstructed == onboarding
+
+    legacy = replace(onboarding, blueprint=FASTAPI_VPS_POSTGRESQL_V1_0)
+    reconstructed_legacy = onboarding_from_row(SimpleNamespace(**onboarding_values(legacy)))
+    assert reconstructed_legacy == legacy
+
+    current = replace(onboarding, blueprint=FASTAPI_VPS_POSTGRESQL_V1_2)
+    reconstructed_current = onboarding_from_row(SimpleNamespace(**onboarding_values(current)))
+    assert reconstructed_current == current
 
 
 def test_verified_production_completion_survives_onboarding_persistence_mapping():
@@ -622,6 +840,32 @@ def _service(project_id, repository_id):
     return Service(uuid4(), project_id, repository_id, 1, specification)
 
 
+def _source_inspection(
+    *,
+    dockerfiles=("Dockerfile",),
+    module="main:app",
+    manifest="requirements.txt",
+    workflows=(),
+    deployment_files=(),
+):
+    return SourceInspection(
+        source_revision=SourceRevision("a" * 40),
+        archive_sha256="b" * 64,
+        expanded_size_bytes=100,
+        application_type="fastapi",
+        detected_frameworks=("fastapi",),
+        dockerfile_paths=dockerfiles,
+        dependency_manifest_paths=("requirements.txt", "pyproject.toml"),
+        ci_workflow_paths=workflows,
+        deployment_configuration_paths=deployment_files,
+        warnings=(),
+        path_lists_truncated=False,
+        manifest_scan_limited=False,
+        application_module=module,
+        dependency_manifest_path=manifest,
+    )
+
+
 def _selection_fixture():
     project_id, organization_id, connector_id = uuid4(), uuid4(), uuid4()
     project = Project.create(
@@ -683,17 +927,26 @@ def _selection_fixture():
         return None if server is None else (server, b"encrypted", "test-key")
 
     server_repository.get_for_update.side_effect = get_server
+    source_preparation_id = uuid4()
+    source_preparations = AsyncMock()
+    source_preparations.get.return_value = SimpleNamespace(
+        id=source_preparation_id,
+        repository_id=source_repository_id,
+        status=SourcePreparationStatus.SUCCEEDED,
+        result=_source_inspection(),
+    )
     onboardings = AsyncMock()
     onboardings.get_for_update.return_value = onboarding
     onboardings.save.return_value = True
     handler = SelectHostingBlueprintHandler(
-        onboardings, projects, services, integrations, server_repository
+        onboardings, projects, services, integrations, server_repository, source_preparations
     )
     command = SelectHostingBlueprintCommand(
         project_id=project_id,
-        blueprint_id=FASTAPI_VPS_POSTGRESQL.id,
-        blueprint_version=FASTAPI_VPS_POSTGRESQL.version,
+        blueprint_id=FASTAPI_VPS_POSTGRESQL_V1_2.id,
+        blueprint_version=FASTAPI_VPS_POSTGRESQL_V1_2.version,
         service_id=service.id,
+        source_preparation_id=source_preparation_id,
         development_environment_id=development.id,
         production_environment_id=production.id,
         development_server_id=servers[0].id,
@@ -712,6 +965,8 @@ def test_select_blueprint_checks_service_environment_and_verified_server_ownersh
     assert result.project_id == command.project_id
     assert result.stage is ProjectOnboardingStage.BLUEPRINT_SELECTED
     assert result.revision == 1
+    assert result.source_preparation_id == command.source_preparation_id
+    assert result.source_commit_sha == "a" * 40
     assert result.development_server_id == servers[0].id
     assert result.production_server_id == servers[1].id
     updated_project = projects.save.await_args.args[0]
@@ -722,6 +977,32 @@ def test_select_blueprint_checks_service_environment_and_verified_server_ownersh
     assert environments["production"].domain == EnvironmentDomain("example.com")
     projects.save.assert_awaited_once()
     onboardings.save.assert_awaited_once()
+
+
+def test_select_blueprint_requires_customer_input_for_ambiguous_fastapi_entrypoint():
+    handler, command, onboardings, _, _ = _selection_fixture()
+    handler._source_preparations.get.return_value.result = _source_inspection(
+        dockerfiles=(), module=None
+    )
+
+    with pytest.raises(HubApplicationError) as failure:
+        asyncio.run(handler.execute(command))
+
+    assert failure.value.code == "application_module_required"
+    onboardings.save.assert_not_awaited()
+
+
+def test_select_blueprint_requires_customer_input_for_ambiguous_dependency_manifests():
+    handler, command, onboardings, _, _ = _selection_fixture()
+    handler._source_preparations.get.return_value.result = _source_inspection(
+        dockerfiles=(), manifest=None
+    )
+
+    with pytest.raises(HubApplicationError) as failure:
+        asyncio.run(handler.execute(command))
+
+    assert failure.value.code == "dependency_manifest_required"
+    onboardings.save.assert_not_awaited()
 
 
 def test_select_blueprint_rejects_reusing_one_server_for_both_environments():
@@ -765,10 +1046,13 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
         default_branch="main",
     )
     service = _service(project_id, repository_id)
+    source_preparation_id = uuid4()
     onboarding = ProjectOnboarding.start(
         onboarding_id=uuid4(), project_id=project_id, organization_id=organization_id
     ).select_blueprint(
         blueprint=FASTAPI_VPS_POSTGRESQL,
+        source_preparation_id=source_preparation_id,
+        source_commit_sha="a" * 40,
         parameters=HostingBlueprintParameters(
             service_id=service.id,
             development_environment_id=uuid4(),
@@ -798,6 +1082,12 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
         access_token="connector-token"
     )
     github = AsyncMock()
+    source_preparations = AsyncMock()
+    source_preparations.get.return_value = SimpleNamespace(
+        repository_id=repository_id,
+        status=SourcePreparationStatus.SUCCEEDED,
+        result=_source_inspection(),
+    )
 
     async def create_pull_request(*args, **kwargs):
         assert kwargs["default_branch"] == "main"
@@ -815,7 +1105,13 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
 
     github.create_configuration_pull_request.side_effect = create_pull_request
     handler = ProposeHostingConfigurationHandler(
-        onboardings, projects, services, integrations, github
+        onboardings,
+        projects,
+        services,
+        integrations,
+        github,
+        FastApiVpsHostingConfigurationRenderer(),
+        source_preparations,
     )
     command = ProposeHostingConfigurationCommand(project_id=project_id)
 

@@ -246,3 +246,30 @@ def test_relay_records_safe_retry_when_broker_publish_fails() -> None:
         assert sessions.created[1].executed == 1
 
     asyncio.run(run())
+
+
+def test_relay_times_out_publication_before_its_claim_lease_expires() -> None:
+    async def run() -> None:
+        message = _message()
+        sessions = _Sessions([message], complete=False)
+
+        class SlowPublisher:
+            async def publish(self, topic, payload, message_id) -> None:
+                await asyncio.sleep(0.1)
+
+        relay = OutboxRelay(
+            cast(async_sessionmaker[AsyncSession], sessions),
+            SlowPublisher(),
+            batch_size=10,
+            lease=timedelta(seconds=0.02),
+            retry_delay=timedelta(seconds=5),
+        )
+
+        result = await relay.publish_due()
+
+        assert result.claimed == 1
+        assert result.published == 0
+        assert result.failed == 1
+        assert sessions.created[1].executed == 1
+
+    asyncio.run(run())

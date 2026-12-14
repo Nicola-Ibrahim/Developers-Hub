@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL
+from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL_V1_2
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -37,7 +37,7 @@ class ListHostingBlueprintsQuery(BaseModel, Query[ListHostingBlueprintsResult]):
 class ListHostingBlueprintsHandler:
     async def execute(self, query: ListHostingBlueprintsQuery) -> ListHostingBlueprintsResult:
         del query
-        blueprint = FASTAPI_VPS_POSTGRESQL
+        blueprint = FASTAPI_VPS_POSTGRESQL_V1_2
         return ListHostingBlueprintsResult(
             items=(
                 HostingBlueprintResult(

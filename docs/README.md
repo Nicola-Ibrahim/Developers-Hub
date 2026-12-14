@@ -2,7 +2,7 @@
 
 [Project overview](../README.md)
 
-Developers-Hub is a modular monolith with two bounded contexts, a shared PostgreSQL control-plane database, and separately running background workers.
+Ownlayer is a Python modular monolith with Identity and Hub bounded contexts, a shared PostgreSQL control-plane database, and separately running background workers. Customers retain ownership of their source, infrastructure, deployment configuration and data.
 
 | View | Documentation |
 | --- | --- |
@@ -14,6 +14,7 @@ Developers-Hub is a modular monolith with two bounded contexts, a shared Postgre
 | Outbox, broker, workers and resource states | [Asynchronous processing](architecture/asynchronous-processing.md) |
 | Persistence relationships | [Data model](architecture/data-model.md) |
 | Docker and optional AWS hosting | [Deployment](infrastructure/deployment.md) |
+| Dedicated GitHub and non-production VPS acceptance | [Live hosting verification](infrastructure/live-hosting-verification.md) |
 | Customer-owned Terraform execution | [AWS Terraform stacks](infrastructure/customer-terraform.md) |
 | CI and release publishing | [CI/CD](infrastructure/ci-cd.md) |
 

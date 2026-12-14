@@ -141,7 +141,12 @@ class RequestBuildHandler:
                 now=now,
             )
         await self.repository.add(build)
-        await self.scheduler.schedule(build.id, build.generation, available_at=now)
+        await self.scheduler.schedule(
+            build.id,
+            build.generation,
+            execution_strategy=build.execution_strategy,
+            available_at=now,
+        )
         return AcceptedBuild(
             build_id=build.id,
             project_id=build.project_id,

@@ -16,6 +16,7 @@ from hub.infra.persistence.models.integrations import (
 )
 from hub.infra.persistence.models.resources import Operation, Resource
 from hub.infra.persistence.models.services import ServiceRow
+from hub.infra.persistence.models.source_preparation import SourcePreparationRow
 from shared.authorization.models import AuthorizationRequest
 
 
@@ -87,6 +88,16 @@ async def target_project_id(session: AsyncSession, command_or_query: object) -> 
                 .with_for_update(read=True)
             ),
         )
+    preparation_id = getattr(command_or_query, "preparation_id", None)
+    if isinstance(preparation_id, UUID):
+        return cast(
+            UUID | None,
+            await session.scalar(
+                select(SourcePreparationRow.project_id).where(
+                    SourcePreparationRow.id == preparation_id
+                )
+            ),
+        )
     return None
 
 
@@ -149,6 +160,15 @@ async def trusted_ownership_facts(
             )
             .with_for_update()
         )
+    preparation_id = getattr(command_or_query, "preparation_id", None)
+    if isinstance(preparation_id, UUID):
+        exists = await session.scalar(
+            select(SourcePreparationRow.id).where(
+                SourcePreparationRow.id == preparation_id,
+                SourcePreparationRow.project_id == project_id,
+            )
+        )
+        return replace(facts, target_exists=exists is not None)
         return replace(
             facts,
             owner_id=row.owner_id if row is not None else None,

@@ -10,6 +10,7 @@ from hub.application.delivery.process_build import BuildWorkerHandler
 from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
 from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
 from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.integrations.process_source_preparation import ProcessSourcePreparationHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
     BuildSourceProvider,
@@ -29,6 +30,7 @@ from hub.application.interfaces.provisioning import (
     ProvisioningQueue,
     ResourceCredentialCipher,
 )
+from hub.application.interfaces.source_preparation import SourcePreparationExecutionQueue
 from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
@@ -58,6 +60,9 @@ from hub.infra.persistence.repositories.build_queue import SQLAlchemyBuildExecut
 from hub.infra.persistence.repositories.deployment_queue import (
     SQLAlchemyDeploymentExecutionQueue,
 )
+from hub.infra.persistence.repositories.source_preparations import (
+    SQLAlchemySourcePreparationExecutionQueue,
+)
 from hub.infra.persistence.repositories.worker_queue import (
     PostgresDeploymentEffectGuard,
     PostgresResourceEffectGuard,
@@ -68,6 +73,7 @@ from hub.infra.provisioning.adapters.aws_rds_postgres import AwsRdsPostgresProvi
 from hub.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from hub.infra.security.credentials import SecureDatabaseCredentialGenerator
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
+from hub.infra.source_archive import ZipSourceArchiveInspector
 
 
 def _registry_authenticator(
@@ -166,6 +172,14 @@ class ResourceWorkerProvider(Provider):
         sessions: async_sessionmaker[AsyncSession],
     ) -> SQLAlchemyDeploymentExecutionQueue:
         return SQLAlchemyDeploymentExecutionQueue(sessions)
+
+    @provide(scope=Scope.APP, provides=SourcePreparationExecutionQueue)
+    def source_preparation_execution_queue(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        cipher: ProviderCredentialCipher | None,
+    ) -> SQLAlchemySourcePreparationExecutionQueue:
+        return SQLAlchemySourcePreparationExecutionQueue(sessions, cipher)
 
     @provide(scope=Scope.APP, provides=DeploymentRuntimeEnvironmentReader)
     def deployment_runtime_environment_reader(
@@ -344,6 +358,14 @@ class ResourceWorkerProvider(Provider):
         provider: CustomerWorkflowDeploymentProvider,
     ) -> CustomerWorkflowDeploymentWorker:
         return CustomerWorkflowDeploymentWorker(queue, provider)
+
+    @provide(scope=Scope.REQUEST)
+    def source_preparation_worker(
+        self,
+        queue: SourcePreparationExecutionQueue,
+        github: GitHubProvider,
+    ) -> ProcessSourcePreparationHandler:
+        return ProcessSourcePreparationHandler(queue, github, ZipSourceArchiveInspector())
 
     @provide(scope=Scope.APP)
     def image_builder(self, settings: BackendSettings) -> Iterator[ImageBuilder | None]:

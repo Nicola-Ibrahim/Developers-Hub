@@ -12,23 +12,105 @@ _SSH_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}\Z")
 
 
 @dataclass(frozen=True, slots=True)
+class ApplicationTemplate:
+    id: str
+    version: str
+    name: str
+
+    def __post_init__(self) -> None:
+        _validate_template_revision(self.id, self.version, self.name)
+
+
+@dataclass(frozen=True, slots=True)
+class InfrastructureTemplate:
+    id: str
+    version: str
+    name: str
+
+    def __post_init__(self) -> None:
+        _validate_template_revision(self.id, self.version, self.name)
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentConfiguration:
+    id: str
+    version: str
+    name: str
+
+    def __post_init__(self) -> None:
+        _validate_template_revision(self.id, self.version, self.name)
+
+
+@dataclass(frozen=True, slots=True)
 class HostingBlueprint:
     id: str
     version: str
     name: str
     description: str
+    application: ApplicationTemplate
+    infrastructure: InfrastructureTemplate
+    deployment: DeploymentConfiguration
 
     def __post_init__(self) -> None:
         if (
-            self.id != "fastapi-vps-postgresql"
-            or self.version != "1.0.0"
-            or self.name != "FastAPI on customer VPS with PostgreSQL"
+            not isinstance(self.id, str)
+            or not self.id
+            or not isinstance(self.version, str)
+            or not self.version
+            or not isinstance(self.name, str)
+            or not self.name
+            or not isinstance(self.description, str)
             or not self.description
+            or not isinstance(self.application, ApplicationTemplate)
+            or not isinstance(self.infrastructure, InfrastructureTemplate)
+            or not isinstance(self.deployment, DeploymentConfiguration)
         ):
             raise DomainError("Hosting blueprint is unsupported.")
 
 
-FASTAPI_VPS_POSTGRESQL = HostingBlueprint(
+def _validate_template_revision(identifier: str, version: str, name: str) -> None:
+    if (
+        not isinstance(identifier, str)
+        or not identifier
+        or not isinstance(version, str)
+        or not version
+        or not isinstance(name, str)
+        or not name
+    ):
+        raise DomainError("Hosting template identity is invalid.")
+
+
+FASTAPI_APPLICATION_TEMPLATE = ApplicationTemplate(
+    id="fastapi",
+    version="1.0.0",
+    name="FastAPI application",
+)
+
+CUSTOMER_VPS_INFRASTRUCTURE_TEMPLATE = InfrastructureTemplate(
+    id="customer-vps",
+    version="1.0.0",
+    name="Customer-owned VPS",
+)
+
+DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION_V1_0 = DeploymentConfiguration(
+    id="docker-compose-caddy-github-actions",
+    version="1.0.0",
+    name="Docker Compose with Caddy and GitHub Actions",
+)
+
+DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION = DeploymentConfiguration(
+    id="docker-compose-caddy-github-actions",
+    version="1.1.0",
+    name="Docker Compose with Caddy and GitHub Actions",
+)
+
+DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION_V1_2 = DeploymentConfiguration(
+    id="docker-compose-caddy-github-actions",
+    version="1.2.0",
+    name="Docker Compose with Caddy and GitHub Actions",
+)
+
+FASTAPI_VPS_POSTGRESQL_V1_0 = HostingBlueprint(
     id="fastapi-vps-postgresql",
     version="1.0.0",
     name="FastAPI on customer VPS with PostgreSQL",
@@ -36,6 +118,41 @@ FASTAPI_VPS_POSTGRESQL = HostingBlueprint(
         "A customer-owned Docker Compose deployment with separate persistent development "
         "and production environments, PostgreSQL, HTTPS routing, health checks, and backups."
     ),
+    application=FASTAPI_APPLICATION_TEMPLATE,
+    infrastructure=CUSTOMER_VPS_INFRASTRUCTURE_TEMPLATE,
+    deployment=DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION_V1_0,
+)
+
+FASTAPI_VPS_POSTGRESQL = HostingBlueprint(
+    id="fastapi-vps-postgresql",
+    version="1.1.0",
+    name="FastAPI on customer VPS with PostgreSQL",
+    description=(
+        "A customer-owned Docker Compose deployment with separate persistent development "
+        "and production environments, PostgreSQL, HTTPS routing, health checks, and backups."
+    ),
+    application=FASTAPI_APPLICATION_TEMPLATE,
+    infrastructure=CUSTOMER_VPS_INFRASTRUCTURE_TEMPLATE,
+    deployment=DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION,
+)
+
+FASTAPI_VPS_POSTGRESQL_V1_2 = HostingBlueprint(
+    id="fastapi-vps-postgresql",
+    version="1.2.0",
+    name="FastAPI on customer VPS with PostgreSQL",
+    description=(
+        "A customer-owned Docker Compose deployment with separate persistent development "
+        "and production environments, PostgreSQL, HTTPS routing, health checks, and backups."
+    ),
+    application=FASTAPI_APPLICATION_TEMPLATE,
+    infrastructure=CUSTOMER_VPS_INFRASTRUCTURE_TEMPLATE,
+    deployment=DOCKER_COMPOSE_DEPLOYMENT_CONFIGURATION_V1_2,
+)
+
+SUPPORTED_FASTAPI_VPS_POSTGRESQL = (
+    FASTAPI_VPS_POSTGRESQL_V1_0,
+    FASTAPI_VPS_POSTGRESQL,
+    FASTAPI_VPS_POSTGRESQL_V1_2,
 )
 
 

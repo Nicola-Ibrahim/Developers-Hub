@@ -48,9 +48,9 @@ jobs:
       BACKEND_LOCAL_PROVIDER_ENABLED: "false"
       BACKEND_OPA_URL: http://opa:8181
       BACKEND_GITHUB_API_URL: https://api.github.com
-      API_TITLE: DevOps Hub API
+      API_TITLE: Ownlayer API
       API_VERSION: 0.1.0
-      API_DESCRIPTION: CI application settings
+      API_DESCRIPTION: Ownlayer customer-owned hosting API
       API_OPENAPI_URL: /openapi.json
       API_DOCS_URL: /docs
       API_REDOC_URL: /redoc

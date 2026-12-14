@@ -1,0 +1,265 @@
+name: Developers-Hub deploy
+run-name: Developers-Hub deploy ${{ inputs.operation_id }} ${{ inputs.deployment_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation_id:
+        description: Durable Developers-Hub operation UUID
+        required: true
+        type: string
+      deployment_id:
+        description: Accepted Developers-Hub deployment UUID
+        required: true
+        type: string
+      build_id:
+        description: Successful immutable image build UUID
+        required: true
+        type: string
+      source_commit_sha:
+        description: Source commit represented by the immutable image
+        required: true
+        type: string
+      configuration_commit_sha:
+        description: Accepted commit containing the approved deployment configuration
+        required: true
+        type: string
+      configuration_digest:
+        description: Accepted build configuration SHA-256
+        required: true
+        type: string
+      environment:
+        description: Persistent customer environment
+        required: true
+        type: choice
+        options:
+          - development
+          - production
+      image_digest:
+        description: Immutable GHCR image digest
+        required: true
+        type: string
+      environment_id:
+        description: Persisted project environment UUID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+  deployments: write
+
+concurrency:
+  group: developers-hub-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Validate operation, artifact and destination inputs
+        env:
+          OPERATION_ID: ${{ inputs.operation_id }}
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          BUILD_ID: ${{ inputs.build_id }}
+          SOURCE_COMMIT_SHA: ${{ inputs.source_commit_sha }}
+          CONFIGURATION_COMMIT_SHA: ${{ inputs.configuration_commit_sha }}
+          CONFIGURATION_DIGEST: ${{ inputs.configuration_digest }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+          ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          ENDPOINT_URL: ${{ secrets.DEPLOYMENT_ENDPOINT_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$OPERATION_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          [[ "$DEPLOYMENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          [[ "$BUILD_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          [[ "$SOURCE_COMMIT_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          [[ "$CONFIGURATION_COMMIT_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          [[ "$CONFIGURATION_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ENVIRONMENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$ENDPOINT_URL" =~ ^https://[a-z0-9.-]+$ ]]
+          case "${{ inputs.environment }}" in development|production) ;; *) exit 2 ;; esac
+
+      - name: Check out approved customer deployment configuration
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.configuration_commit_sha }}
+          persist-credentials: false
+
+      - name: Verify the customer VPS SSH host key
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          EXPECTED_FINGERPRINT: ${{ secrets.DEPLOY_SSH_HOST_KEY_FINGERPRINT }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( SSH_PORT >= 1 && SSH_PORT <= 65535 ))
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" > "$HOME/.ssh/known_hosts.raw"
+          ssh-keygen -lf "$HOME/.ssh/known_hosts.raw" -E sha256 \
+            | awk '{print $2}' | grep -Fxq "$EXPECTED_FINGERPRINT"
+          mv "$HOME/.ssh/known_hosts.raw" "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+      - name: Copy customer-owned Compose configuration
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.environment }}" in
+            development) overlay=compose.development.yaml ;;
+            production) overlay=compose.production.yaml ;;
+          esac
+          destination="/var/lib/developers-hub/services/@@SERVICE_ID@@/${{ inputs.environment }}"
+          unit_name="developers-hub-backup-@@SERVICE_ID@@-${{ inputs.environment }}"
+          ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
+            "mkdir -p '$destination/deployment/scripts' " \
+            "'/var/lib/developers-hub/deploy-home/.config/systemd/user'"
+          scp -i "$HOME/.ssh/deploy_key" -P "$SSH_PORT" \
+            deployment/compose.yaml "deployment/$overlay" \
+            "deployment/Caddyfile.${{ inputs.environment }}" \
+            deployment/.env.example \
+            "$SSH_USER@$SSH_HOST:$destination/"
+          scp -i "$HOME/.ssh/deploy_key" -P "$SSH_PORT" \
+            deployment/scripts/backup-postgres.sh \
+            deployment/scripts/restore-postgres.sh \
+            "$SSH_USER@$SSH_HOST:$destination/deployment/scripts/"
+          scp -i "$HOME/.ssh/deploy_key" -P "$SSH_PORT" \
+            "deployment/systemd/$unit_name.service" \
+            "deployment/systemd/$unit_name.timer" \
+            "$SSH_USER@$SSH_HOST:/var/lib/developers-hub/deploy-home/.config/systemd/user/"
+          ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
+            "set -eu; export XDG_RUNTIME_DIR=/run/user/\$(id -u); \
+             export DBUS_SESSION_BUS_ADDRESS=unix:path=\$XDG_RUNTIME_DIR/bus; \
+             systemctl --user daemon-reload; \
+             systemctl --user enable --now \
+             '$unit_name.timer'"
+
+      - name: Pull and activate the immutable image on the VPS
+        id: deploy
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          GH_TOKEN: ${{ github.token }}
+          GH_OWNER: ${{ github.repository_owner }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          destination="/var/lib/developers-hub/services/@@SERVICE_ID@@/${{ inputs.environment }}"
+          image="ghcr.io/${GH_OWNER,,}/@@SERVICE_NAME@@@$IMAGE_DIGEST"
+          previous_image=$(ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; \
+             cd '$destination'; container=\$(docker compose \
+              -f compose.yaml -f compose.${{ inputs.environment }}.yaml \
+              ps -q application); if [ -n "\$container" ]; then \
+              docker inspect --format '{{.Config.Image}}' "\$container"; fi")
+          if [[ -n "$previous_image" \
+            && ! "$previous_image" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]; then
+            exit 2
+          fi
+          printf 'previous_image=%s\n' "$previous_image" >> "$GITHUB_OUTPUT"
+          printf '%s' "$GH_TOKEN" | ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "set -eu; export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; \
+             cd '$destination'; test -f .env; config=\$(mktemp -d); \
+             trap 'rm -rf "\$config"' EXIT; \
+             DOCKER_CONFIG="\$config" docker login ghcr.io -u '$GH_OWNER' --password-stdin; \
+             DOCKER_CONFIG="\$config" IMAGE_REFERENCE='$image' \
+             docker compose -f compose.yaml -f compose.${{ inputs.environment }}.yaml \
+             pull application; \
+             DOCKER_CONFIG="\$config" IMAGE_REFERENCE='$image' \
+             docker compose -f compose.yaml -f compose.${{ inputs.environment }}.yaml \
+             up -d --no-build --wait --wait-timeout 180"
+
+      - name: Verify the approved public application health endpoint
+        env:
+          ENDPOINT_URL: ${{ secrets.DEPLOYMENT_ENDPOINT_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          health_check_url="${ENDPOINT_URL}@@HEALTH_PATH@@"
+          curl --fail --silent --show-error --retry 8 --retry-connrefused \
+            --retry-delay 5 --retry-all-errors --max-time 15 "$health_check_url"
+
+      - name: Restore the previous release if the candidate is unhealthy
+        if: failure() && steps.deploy.outputs.previous_image != ''
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          GH_TOKEN: ${{ github.token }}
+          GH_OWNER: ${{ github.repository_owner }}
+          PREVIOUS_IMAGE: ${{ steps.deploy.outputs.previous_image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          destination="/var/lib/developers-hub/services/@@SERVICE_ID@@/${{ inputs.environment }}"
+          [[ "$PREVIOUS_IMAGE" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]
+          printf '%s' "$GH_TOKEN" | ssh -i "$HOME/.ssh/deploy_key" -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "set -eu; export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; \
+             cd '$destination'; config=\$(mktemp -d); \
+             trap 'rm -rf "\$config"' EXIT; \
+             DOCKER_CONFIG="\$config" docker login ghcr.io -u '$GH_OWNER' --password-stdin; \
+             DOCKER_CONFIG="\$config" IMAGE_REFERENCE='$PREVIOUS_IMAGE' \
+             docker compose -f compose.yaml -f compose.${{ inputs.environment }}.yaml \
+             up -d --no-build --wait --wait-timeout 180"
+
+      - name: Publish the deployment outcome to GitHub Deployments
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION_ID: ${{ inputs.operation_id }}
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          BUILD_ID: ${{ inputs.build_id }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+          ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          SOURCE_COMMIT_SHA: ${{ inputs.source_commit_sha }}
+          CONFIGURATION_DIGEST: ${{ inputs.configuration_digest }}
+          CONFIGURATION_COMMIT_SHA: ${{ inputs.configuration_commit_sha }}
+          ENDPOINT_URL: ${{ secrets.DEPLOYMENT_ENDPOINT_URL }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=failure
+          if [[ "${{ job.status }}" == success ]]; then state=success; fi
+          reference=$(jq -cn \
+            --arg operation_id "$OPERATION_ID" --arg deployment_id "$DEPLOYMENT_ID" \
+            --arg build_id "$BUILD_ID" --arg workflow_run_id "$WORKFLOW_RUN_ID" \
+            --arg environment_id "$ENVIRONMENT_ID" --arg image_digest "$IMAGE_DIGEST" \
+            --arg source_commit_sha "$SOURCE_COMMIT_SHA" \
+            --arg configuration_digest "$CONFIGURATION_DIGEST" \
+            --arg configuration_commit_sha "$CONFIGURATION_COMMIT_SHA" \
+            --arg endpoint_url "$ENDPOINT_URL" \
+            '{"operation_id":$operation_id,"deployment_id":$deployment_id,\
+              "build_id":$build_id,"workflow_run_id":$workflow_run_id,\
+              "environment_id":$environment_id,"image_digest":$image_digest,\
+              "source_commit_sha":$source_commit_sha,\
+              "configuration_digest":$configuration_digest,\
+              "configuration_commit_sha":$configuration_commit_sha,\
+              "endpoint_url":$endpoint_url}')
+          payload=$(jq -cn --argjson reference "$reference" '{"developers_hub":$reference}')
+          body=$(jq -cn --arg ref "$SOURCE_COMMIT_SHA" --argjson payload "$payload" \
+            '{"ref":$ref,"environment":"developers-hub-deployment",\
+              "auto_merge":false,"required_contexts":[],"payload":$payload}')
+          deployment_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" \
+            --input - <<<"$body" | jq -er '.id')
+          gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/deployments/$deployment_id/statuses" \
+            -f state="$state" \
+            -f log_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$WORKFLOW_RUN_ID" \
+            -f environment_url="$ENDPOINT_URL"

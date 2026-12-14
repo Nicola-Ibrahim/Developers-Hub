@@ -137,6 +137,7 @@ class PromoteDeploymentHandler:
         await self._scheduler.schedule(
             deployment.id,
             deployment.generation,
+            execution_strategy=deployment.execution_strategy,
             available_at=now,
         )
         return DeploymentAccepted(

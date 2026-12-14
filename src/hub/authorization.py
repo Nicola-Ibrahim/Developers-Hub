@@ -32,6 +32,7 @@ def authorization_facts(
                 "operation_id",
                 "workflow_run_id",
                 "deployment_id",
+                "preparation_id",
                 "run_id",
                 "terraform_run_id",
                 "stack_id",

@@ -147,7 +147,12 @@ class ProcessPreviewDeploymentHandler:
                 "Environment changed while scheduling its preview deployment",
                 kind="conflict",
             )
-        await self._scheduler.schedule(deployment.id, deployment.generation, available_at=now)
+        await self._scheduler.schedule(
+            deployment.id,
+            deployment.generation,
+            execution_strategy=deployment.execution_strategy,
+            available_at=now,
+        )
         return PreviewDeploymentScheduled(
             deployment_id=deployment.id,
             environment_id=environment.id,

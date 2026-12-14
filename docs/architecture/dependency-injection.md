@@ -2,7 +2,7 @@
 
 [Architecture index](../README.md)
 
-Dishka manages dependency lifetimes. A scope defines the lifetime of an instance; a transaction defines atomicity. Developers-Hub primarily uses APP, REQUEST and ACTION.
+Dishka manages dependency lifetimes. A scope defines the lifetime of an instance; a transaction defines atomicity. Ownlayer primarily uses APP, REQUEST and ACTION.
 
 API and worker composition are separate roots. The API root registers Identity, Hub, OPA and HTTP dependencies. Hub receives the public IdentityFacade contract for browser-session authentication. The Taskiq root registers runtime settings, the database, resource credential encryption, and worker services; it does not import the API Hub or Identity provider graphs. API tests compose the API graph; worker tests compose the worker graph.
 

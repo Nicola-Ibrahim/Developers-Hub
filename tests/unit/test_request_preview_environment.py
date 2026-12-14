@@ -117,7 +117,7 @@ class Store:
     async def add_build(self, build):
         self.builds[build.id] = build
 
-    async def schedule(self, build_id, generation, *, available_at):
+    async def schedule(self, build_id, generation, *, execution_strategy=None, available_at):
         self.scheduled.append((build_id, generation, available_at))
 
 

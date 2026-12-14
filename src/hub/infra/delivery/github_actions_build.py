@@ -79,10 +79,10 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
             matching_runs = tuple(
                 run
                 for run in runs
-                if run.event == "workflow_dispatch"
+                if run.workflow_id == workflow_id
+                and run.event == "workflow_dispatch"
                 and run.operation_id == build.id
                 and run.build_id == build.id
-                and run.commit_sha == build.source_revision.commit_sha
                 and (
                     build.external_workflow_run_id is None
                     or run.id == build.external_workflow_run_id
@@ -191,7 +191,6 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
                 and run.event == "workflow_dispatch"
                 and run.operation_id == build.id
                 and run.build_id == build.id
-                and run.commit_sha == build.source_revision.commit_sha
             )
             if not matching_runs:
                 return (

@@ -46,7 +46,10 @@ from hub.application.interfaces.integrations import (
     ProviderCredentialCipher,
     SourceArchiveInspector,
 )
-from hub.application.interfaces.onboarding import ProjectOnboardingRepository
+from hub.application.interfaces.onboarding import (
+    HostingConfigurationRenderer,
+    ProjectOnboardingRepository,
+)
 from hub.application.interfaces.organizations import OrganizationRepository
 from hub.application.interfaces.projects import ProjectMembershipRepository, ProjectRepository
 from hub.application.interfaces.resources import (
@@ -54,6 +57,10 @@ from hub.application.interfaces.resources import (
     ResourceRepository,
 )
 from hub.application.interfaces.services import ServiceRepository
+from hub.application.interfaces.source_preparation import (
+    SourcePreparationRepository,
+    SourcePreparationScheduler,
+)
 from hub.application.organizations.invitations import OrganizationInvitationReader
 from hub.application.organizations.list_organization_members import OrganizationMembersReader
 from hub.application.organizations.list_organizations import OrganizationListReader
@@ -73,6 +80,7 @@ from hub.domain.resources.target import (
 )
 from hub.infra.facade import HubFacade
 from hub.infra.github import GitHubProviderAdapter
+from hub.infra.hosting.renderer import FastApiVpsHostingConfigurationRenderer
 from hub.infra.infrastructure.aws_connection import AwsCustomerAccountVerifier
 from hub.infra.infrastructure.openssh import OpenSshVpsVerifier
 from hub.infra.operation_progress import CurrentOperationProgressReader
@@ -87,6 +95,7 @@ from hub.infra.persistence.outbox import (
     SqlAlchemyResourceOperationScheduler,
     SqlAlchemyServerConfigurationScheduler,
     SqlAlchemyServerVerificationScheduler,
+    SqlAlchemySourcePreparationScheduler,
     SqlAlchemyTerraformRunScheduler,
 )
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
@@ -107,6 +116,9 @@ from hub.infra.persistence.repositories.organizations import SQLAlchemyOrganizat
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.persistence.repositories.services import SQLAlchemyServiceRepository
+from hub.infra.persistence.repositories.source_preparations import (
+    SQLAlchemySourcePreparationRepository,
+)
 from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 from hub.infra.security.server_credentials import (
     Ed25519DeploymentKeyGenerator,
@@ -160,6 +172,10 @@ class HubModule(Provider):
     @provide(scope=Scope.APP)
     def build_retry_policy(self) -> BuildRetryPolicy:
         return BuildRetryPolicy()
+
+    @provide(scope=Scope.APP, provides=HostingConfigurationRenderer)
+    def hosting_configuration_renderer(self) -> HostingConfigurationRenderer:
+        return FastApiVpsHostingConfigurationRenderer()
 
     @provide(scope=Scope.APP)
     def project_quota_policy(self) -> ProjectQuotaConfiguration:
@@ -406,6 +422,20 @@ class HubModule(Provider):
         return ZipSourceArchiveInspector()
 
     integration_repository = provide(SQLAlchemyIntegrationRepository, scope=Scope.ACTION)
+    source_preparation_repository = provide(
+        SQLAlchemySourcePreparationRepository, scope=Scope.ACTION
+    )
+
+    @provide(scope=Scope.ACTION, provides=SourcePreparationRepository)
+    def source_preparation_write_repository(
+        self, repository: SQLAlchemySourcePreparationRepository
+    ) -> SourcePreparationRepository:
+        return repository
+
+    @provide(scope=Scope.ACTION, provides=SourcePreparationScheduler)
+    def source_preparation_scheduler(self, session: AsyncSession) -> SourcePreparationScheduler:
+        return SqlAlchemySourcePreparationScheduler(session)
+
     build_repository = provide(SQLAlchemyBuildRepository, scope=Scope.ACTION)
     deployment_repository = provide(SQLAlchemyDeploymentRepository, scope=Scope.ACTION)
     service_repository = provide(SQLAlchemyServiceRepository, scope=Scope.ACTION)

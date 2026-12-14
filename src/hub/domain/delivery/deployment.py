@@ -172,7 +172,7 @@ class Deployment:
     repository_id: UUID
     build_id: UUID
     artifact: OciImageArtifact
-    target_id: str
+    target_id: str | None
     specification: DeploymentSpecification
     status: DeploymentStatus
     generation: int
@@ -238,10 +238,16 @@ class Deployment:
             raise DomainError(
                 "Deployment artifact must belong to its project and repository build."
             )
-        if (
+        if self.execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS:
+            if self.target_id is not None:
+                raise DomainError("Customer deployments cannot require an operator target.")
+        elif (
             not isinstance(self.target_id, str)
             or not self.target_id
-            or self.target_id != self.specification.target_id
+            or (
+                self.specification.target_id is not None
+                and self.target_id != self.specification.target_id
+            )
         ):
             raise DomainError("Deployment target must match its validated specification.")
         if not isinstance(self.status, DeploymentStatus):
@@ -332,7 +338,7 @@ class Deployment:
             raise DomainError("Deployment infrastructure target is invalid.")
         if not isinstance(specification, DeploymentSpecification):
             raise DomainError("Deployment specification is invalid.")
-        if specification.target_id != target.id:
+        if specification.target_id is not None and specification.target_id != target.id:
             raise DomainError("Deployment specification must select the approved target.")
         target.require(TargetCapability.CONTAINER_DEPLOYMENT)
         _aware(now, "creation time")
@@ -388,7 +394,7 @@ class Deployment:
             repository_id=build.repository_id,
             build_id=build.id,
             artifact=build.deployable_artifact,
-            target_id=build.service_configuration.target_id,
+            target_id=None,
             specification=build.service_configuration,
             status=DeploymentStatus.REQUESTED,
             generation=1,

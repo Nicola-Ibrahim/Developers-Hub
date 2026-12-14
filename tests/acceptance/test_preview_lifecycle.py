@@ -231,7 +231,7 @@ class PreviewScenario:
     async def schedule_build(self, build_id, generation, *, available_at):
         self.build_scheduled.append((build_id, generation, available_at))
 
-    async def schedule(self, object_id, generation, *, available_at):
+    async def schedule(self, object_id, generation, *, execution_strategy=None, available_at):
         if self.build is not None and object_id == self.build.id:
             return await self.schedule_build(object_id, generation, available_at=available_at)
         return await self.schedule_deployment(object_id, generation, available_at=available_at)

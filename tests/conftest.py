@@ -25,11 +25,11 @@ TEST_SETTINGS = {
     "BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES": "107374182400",
     "BACKEND_OPA_URL": "http://opa:8181",
     "BACKEND_GITHUB_API_URL": "https://api.github.com",
-    "API_TITLE": "DevOps Hub API",
+    "API_TITLE": "Ownlayer API",
     "API_VERSION": "0.1.0",
     "API_DESCRIPTION": (
-        "Developer platform API for identity, projects, connected GitHub repositories, "
-        "external delivery status, and durable resources."
+        "Ownlayer API for organization and project hosting, customer-owned infrastructure, "
+        "and application delivery."
     ),
     "API_OPENAPI_URL": "/openapi.json",
     "API_DOCS_URL": "/docs",

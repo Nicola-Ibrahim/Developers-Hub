@@ -1,4 +1,4 @@
-# ☁️ Developers-Hub AWS Hosting
+# ☁️ Ownlayer Infrastructure Hosting
 
 **Optional Terraform infrastructure for a Docker-based platform host.**
 

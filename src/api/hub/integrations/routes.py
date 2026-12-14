@@ -19,6 +19,8 @@ from api.hub.integrations.schemas import (
     RepositoryAccessRequest,
     RepositoryMemberView,
     RepositoryView,
+    SourcePreparationRequest,
+    SourcePreparationView,
 )
 from api.hub.integrations.webhooks import router as github_webhooks_router
 from hub.application.integrations.connect_provider import ConnectProviderCommand
@@ -48,6 +50,10 @@ from hub.application.integrations.review_source_import import (
 )
 from hub.application.integrations.revoke_repository_access import (
     RevokeRepositoryAccessCommand,
+)
+from hub.application.integrations.source_preparations import (
+    GetSourcePreparationQuery,
+    RequestSourcePreparationCommand,
 )
 from hub.application.interfaces.integrations import MAX_SOURCE_ARCHIVE_BYTES
 from hub.application.shared.errors import HubApplicationError
@@ -130,6 +136,57 @@ async def available_repositories(
         lambda result: [
             AvailableRepositoryView.model_validate(value.model_dump()) for value in result.items
         ],
+        raise_application_error,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/repositories/{repository_id}/source-preparations",
+    response_model=SourcePreparationView,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=error_responses(401, 403, 404, 409, 422, 503),
+)
+@inject
+async def request_source_preparation(
+    project_id: UUID,
+    repository_id: UUID,
+    body: SourcePreparationRequest,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> SourcePreparationView:
+    command = RequestSourcePreparationCommand(
+        project_id=project_id,
+        repository_id=repository_id,
+        ref=body.ref,
+        application_module=body.application_module,
+        dependency_manifest_path=body.dependency_manifest_path,
+    )
+    result = await module.execute(command)
+    return result.on_match(
+        lambda value: SourcePreparationView.model_validate(value.model_dump()),
+        raise_application_error,
+    )
+
+
+@router.get(
+    "/projects/{project_id}/source-preparations/{preparation_id}",
+    response_model=SourcePreparationView,
+    responses=error_responses(401, 403, 404, 503),
+)
+@inject
+async def get_source_preparation(
+    project_id: UUID,
+    preparation_id: UUID,
+    _credentials: ProjectCredentials,
+    module: FromDishka[HubFacade],
+) -> SourcePreparationView:
+    query = GetSourcePreparationQuery(
+        project_id=project_id,
+        preparation_id=preparation_id,
+    )
+    result = await module.query(query)
+    return result.on_match(
+        lambda value: SourcePreparationView.model_validate(value.model_dump()),
         raise_application_error,
     )
 

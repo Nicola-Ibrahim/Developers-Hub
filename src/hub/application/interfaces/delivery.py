@@ -14,8 +14,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.domain.delivery.build import Build, BuildCapacity
-from hub.domain.delivery.deployment import ApplicationEndpoint, Deployment, DeploymentCapacity
+from hub.domain.delivery.build import Build, BuildCapacity, BuildExecutionStrategy
+from hub.domain.delivery.deployment import (
+    ApplicationEndpoint,
+    Deployment,
+    DeploymentCapacity,
+    DeploymentExecutionStrategy,
+)
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.environments.instance import EnvironmentInstance
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding
@@ -102,6 +107,8 @@ class GitHubWorkflowRun(BaseModel):
     conclusion: str | None
     event: str
     branch: str
+    # GitHub's Actions run head SHA identifies the workflow revision, not the
+    # application source SHA passed as a workflow input.
     commit_sha: str
     web_url: str
     created_at: datetime
@@ -502,7 +509,12 @@ class ExternalBuildProviderFailure(Exception):
 class BuildTaskScheduler(ABC):
     @abstractmethod
     async def schedule(
-        self, build_id: UUID, generation: int, *, available_at: datetime
+        self,
+        build_id: UUID,
+        generation: int,
+        *,
+        execution_strategy: BuildExecutionStrategy,
+        available_at: datetime,
     ) -> None: ...
 
     @abstractmethod
@@ -575,6 +587,7 @@ class DeploymentTransitionCandidate:
     environment: EnvironmentInstance | None = None
     service_id: UUID | None = None
     onboarding: ProjectOnboarding | None = None
+    active_release: ActiveServiceRelease | None = None
 
 
 class DeploymentExecutionQueue(ABC):
@@ -704,7 +717,12 @@ class DeploymentEffectGuard(ABC):
 class DeploymentTaskScheduler(ABC):
     @abstractmethod
     async def schedule(
-        self, deployment_id: UUID, generation: int, *, available_at: datetime
+        self,
+        deployment_id: UUID,
+        generation: int,
+        *,
+        execution_strategy: DeploymentExecutionStrategy,
+        available_at: datetime,
     ) -> None: ...
 
 

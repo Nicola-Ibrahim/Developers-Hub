@@ -109,11 +109,13 @@ class ConfigureDeploymentEnvironmentsHandler:
         github = self._github
 
         async def configure() -> ConfigureDeploymentEnvironmentsResult:
-            await github.configure_deployment_environment(
-                prepared.credential, prepared.slug, prepared.development
-            )
+            # Verify the required production gate before uploading credentials to either
+            # environment. A repository that cannot enforce approval must fail closed.
             await github.configure_deployment_environment(
                 prepared.credential, prepared.slug, prepared.production
+            )
+            await github.configure_deployment_environment(
+                prepared.credential, prepared.slug, prepared.development
             )
             return ConfigureDeploymentEnvironmentsResult(
                 project_id=command.project_id,

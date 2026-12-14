@@ -19,6 +19,7 @@ list_actions := {
 }
 
 target_read_actions := {
+	"delivery.source_preparations.get",
 	"delivery.pull_requests.get",
 	"delivery.workflow_runs.get",
 	"delivery.workflow_runs.logs.get",
@@ -28,6 +29,7 @@ target_read_actions := {
 }
 
 write_actions := {
+	"delivery.source_preparations.request",
 	"delivery.builds.request",
 	"delivery.builds.cancel",
 	"delivery.builds.retry",

@@ -129,7 +129,7 @@ class DeploymentSpecification:
     environment: tuple[RuntimeVariable, ...]
     preview_enabled: bool
     preview_lifetime_hours: int | None
-    target_id: str
+    target_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.service_name, str) or not _SERVICE_NAME.fullmatch(self.service_name):
@@ -171,7 +171,9 @@ class DeploymentSpecification:
                 )
         elif self.preview_lifetime_hours is not None:
             raise DomainError("A preview lifetime is only valid when previews are enabled.")
-        if not isinstance(self.target_id, str) or not _TARGET_ID.fullmatch(self.target_id):
+        if self.target_id is not None and (
+            not isinstance(self.target_id, str) or not _TARGET_ID.fullmatch(self.target_id)
+        ):
             raise DomainError("Deployment target identity is invalid.")
         if self.build_context != "." and not self.dockerfile.startswith(self.build_context + "/"):
             raise DomainError("Deployment Dockerfile must be inside its build context.")

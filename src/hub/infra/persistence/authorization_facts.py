@@ -29,6 +29,7 @@ from hub.infra.persistence.models.organizations import (
 )
 from hub.infra.persistence.models.project import ProjectRow
 from hub.infra.persistence.models.services import ServiceRow
+from hub.infra.persistence.models.source_preparation import SourcePreparationRow
 from hub.infra.persistence.resource_request_authority import project_roles_for_operation
 from identity.contracts import IdentityUserDirectory
 from shared.authorization.models import AuthorizationRequest
@@ -204,6 +205,14 @@ class SQLAlchemyAuthorizationFactsReader(AuthorizationFactsReader):
         repository_id = getattr(operation, "repository_id", None)
         if not isinstance(repository_id, UUID):
             repository_id = getattr(operation, "source_repository_id", None)
+        preparation_id = getattr(operation, "preparation_id", None)
+        if isinstance(preparation_id, UUID) and actual_project is not None:
+            repository_id = await self._session.scalar(
+                select(SourcePreparationRow.repository_id).where(
+                    SourcePreparationRow.id == preparation_id,
+                    SourcePreparationRow.project_id == actual_project,
+                )
+            )
         service_id = getattr(operation, "service_id", None)
         service_exists: bool | None = None
         if isinstance(service_id, UUID) and actual_project is not None:

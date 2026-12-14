@@ -1,6 +1,8 @@
-# Developers-Hub
+# Ownlayer
 
-A project-centric internal developer platform (IDP) built as a DDD-inspired Python modular monolith. It centralizes project and repository access, software delivery monitoring, and temporary infrastructure provisioning.
+Ownlayer helps individual developers and small teams deploy applications onto infrastructure they own and control. Its control plane connects source repositories, prepares reviewed hosting configuration, manages customer infrastructure, and coordinates application delivery.
+
+**Your code. Your infrastructure. Your control.**
 
 **Stack:** Python 3.12 · FastAPI · PostgreSQL · SQLAlchemy · Dishka · Redis · Taskiq · OPA · Docker · Terraform
 
@@ -9,11 +11,11 @@ A project-centric internal developer platform (IDP) built as a DDD-inspired Pyth
 | Area | Capabilities |
 | --- | --- |
 | Identity | Accounts, password authentication, JWT-backed browser sessions and CSRF protection |
-| Projects | Project metadata, environments and membership |
+| Organizations and projects | Invitation-only team access, project ownership and environments |
 | Integrations | GitHub connectors, connected repositories, access and source discovery |
-| Delivery | GitHub Actions monitoring, immutable source builds, OCI artifacts and Hub-managed deployments |
-| Environments | Development and preview instances, dependency readiness, lifetime and coordinated cleanup |
-| Resources | Temporary PostgreSQL and optional EC2 virtual machines, quotas, leases and durable operations |
+| Hosting | Reviewed versioned blueprints for FastAPI, PostgreSQL and customer-owned VPS hosting |
+| Delivery | Customer-owned GitHub Actions, immutable OCI artifacts and development-to-production promotion |
+| Infrastructure | VPS verification and configuration, optional Terraform planning, temporary resources and durable operations |
 
 ## Architecture
 
@@ -26,7 +28,7 @@ config:
 ---
 flowchart TB
     User["Developer / Administrator"] -->|Uses| UI["Developer Dashboard"]
-    UI -->|REST API| Hub["Developers-Hub<br/>Internal Developer Platform"]
+    UI -->|REST API| Hub["Ownlayer<br/>Customer-owned hosting control plane"]
     Hub -->|Repository and delivery API| GitHub["GitHub"]
     Hub -->|Provision and manage resources| Docker["Docker Engine"]
     classDef boundary fill:#172b42,stroke:#60a5fa,color:#f1f5f9
@@ -46,7 +48,7 @@ flowchart TB
     UI["External Frontend"]
     GitHub["GitHub API"]
     Docker["Docker Engine"]
-    subgraph Platform["Developers-Hub"]
+    subgraph Platform["Ownlayer"]
         API["Control Plane API<br/>FastAPI"]
         OPA["Policy Service<br/>OPA"]
         DB[("PostgreSQL<br/>Control-plane state")]
@@ -182,7 +184,7 @@ doppler run -- docker compose \
   up --detach --wait --pull always --no-build --yes
 ```
 
-The published OCI artifact uses immutable image digests and contains no Docker socket mounts. Provider execution requires operator-supplied host configuration. Stop an existing workspace or use a distinct project and port configuration to avoid conflicts.
+The published OCI artifact uses immutable image digests and contains no Docker socket mounts. Its existing `developers-hub` GHCR package path and `devops-hub` Compose project name are retained for compatibility with published releases and existing installations; the product, API metadata, and current generated customer configuration use Ownlayer branding. Provider execution requires operator-supplied host configuration. Stop an existing workspace or use a distinct project and port configuration to avoid conflicts.
 
 ## Code quality
 

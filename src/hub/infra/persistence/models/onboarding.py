@@ -21,6 +21,12 @@ class ProjectOnboardingRow(Base):
     __tablename__ = "project_onboardings"
     __table_args__ = (
         CheckConstraint("revision >= 0", name="revision_nonnegative"),
+        CheckConstraint(
+            "(source_preparation_id IS NULL AND source_commit_sha IS NULL) OR "
+            "(stage <> 'draft' AND source_preparation_id IS NOT NULL AND source_commit_sha ~ "
+            "'^[0-9a-f]{40}([0-9a-f]{24})?$')",
+            name="source_revision_state",
+        ),
         UniqueConstraint("project_id", name="uq_project_onboardings_project_id"),
         CheckConstraint(
             "(stage = 'draft' AND blueprint_id IS NULL AND blueprint_version IS NULL "
@@ -101,6 +107,12 @@ class ProjectOnboardingRow(Base):
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
+            ["project_id", "source_preparation_id"],
+            ["source_preparations.project_id", "source_preparations.id"],
+            name="fk_onboarding_source_preparation_project",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
             ["project_id", "development_environment_id"],
             ["project_environments.project_id", "project_environments.id"],
             name="fk_onboarding_development_environment_project",
@@ -155,6 +167,8 @@ class ProjectOnboardingRow(Base):
     configuration_head_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completion_deployment_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    source_preparation_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    source_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now

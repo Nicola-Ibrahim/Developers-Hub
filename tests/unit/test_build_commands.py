@@ -86,7 +86,7 @@ class SchedulerFake:
         self.scheduled = []
         self.cancellations = []
 
-    async def schedule(self, build_id, generation, *, available_at):
+    async def schedule(self, build_id, generation, *, execution_strategy=None, available_at):
         self.scheduled.append((build_id, generation, available_at))
 
     async def schedule_external_cancellation(self, build_id, generation, *, available_at):

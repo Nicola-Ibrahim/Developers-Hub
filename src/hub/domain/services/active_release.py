@@ -15,6 +15,7 @@ class ActiveServiceRelease:
     environment_id: UUID
     deployment_id: UUID
     activated_at: datetime
+    accepted_at: datetime
 
     def __post_init__(self) -> None:
         if any(
@@ -31,8 +32,11 @@ class ActiveServiceRelease:
             not isinstance(self.activated_at, datetime)
             or self.activated_at.tzinfo is None
             or self.activated_at.utcoffset() is None
+            or not isinstance(self.accepted_at, datetime)
+            or self.accepted_at.tzinfo is None
+            or self.accepted_at.utcoffset() is None
         ):
-            raise DomainError("Active release activation time must be timezone aware.")
+            raise DomainError("Active release timestamps must be timezone aware.")
 
     @classmethod
     def verify(cls, *, deployment: Deployment, service_id: UUID) -> "ActiveServiceRelease":
@@ -51,4 +55,19 @@ class ActiveServiceRelease:
             environment_id=deployment.project_environment_id,
             deployment_id=deployment.id,
             activated_at=deployment.ready_at,
+            accepted_at=deployment.created_at,
         )
+
+    def supersedes(self, current: "ActiveServiceRelease | None") -> bool:
+        """Only a deployment accepted later may replace the active release."""
+        if current is None:
+            return True
+        if not isinstance(current, ActiveServiceRelease):
+            raise DomainError("Current active release is invalid.")
+        if (
+            self.project_id != current.project_id
+            or self.service_id != current.service_id
+            or self.environment_id != current.environment_id
+        ):
+            raise DomainError("Active releases belong to different service environments.")
+        return self.accepted_at > current.accepted_at

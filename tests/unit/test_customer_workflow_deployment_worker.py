@@ -31,6 +31,7 @@ from hub.domain.projects.environment import (
     EnvironmentLifetime,
     EnvironmentName,
 )
+from hub.domain.services.active_release import ActiveServiceRelease
 
 NOW = datetime(2026, 12, 14, 12, tzinfo=UTC)
 
@@ -98,9 +99,20 @@ def requested_deployment() -> Deployment:
 
 
 class QueueFake:
-    def __init__(self, deployment: Deployment, onboarding: ProjectOnboarding | None = None):
+    def __init__(
+        self,
+        deployment: Deployment,
+        onboarding: ProjectOnboarding | None = None,
+        active_release: ActiveServiceRelease | None = None,
+    ):
         self.deployment = deployment
         self.onboarding = onboarding
+        self.active_release = active_release
+        self.service_id = (
+            onboarding.parameters.service_id
+            if onboarding is not None and onboarding.parameters is not None
+            else uuid4()
+        )
         self.observed_at = NOW + timedelta(seconds=5)
         self.scheduled: list[datetime | None] = []
         self.active_releases = []
@@ -120,12 +132,9 @@ class QueueFake:
         return DeploymentTransitionCandidate(
             self.deployment,
             self.observed_at,
-            service_id=(
-                uuid4()
-                if self.onboarding is None or self.onboarding.parameters is None
-                else self.onboarding.parameters.service_id
-            ),
+            service_id=self.service_id,
             onboarding=self.onboarding,
+            active_release=self.active_release,
         )
 
     async def persist_external_transition(
@@ -211,6 +220,42 @@ def test_success_requires_external_run_and_verified_public_health_outcome():
     assert queue.scheduled == [None]
     assert len(queue.active_releases) == 1
     assert queue.active_releases[0].deployment_id == started.id
+
+
+def test_delayed_older_deployment_cannot_replace_newer_active_release():
+    started = requested_deployment().start_external(generation=1, now=NOW + timedelta(seconds=5))
+    started = started.continue_external_observation(next_observation_at=NOW + timedelta(seconds=20))
+    assert started.project_environment_id is not None
+    current_release = ActiveServiceRelease(
+        project_id=started.project_id,
+        service_id=uuid4(),
+        environment_id=started.project_environment_id,
+        deployment_id=uuid4(),
+        activated_at=NOW + timedelta(seconds=40),
+        accepted_at=NOW + timedelta(seconds=30),
+    )
+    queue = QueueFake(started, active_release=current_release)
+    queue.service_id = current_release.service_id
+    provider = ProviderFake(
+        ExternalDeploymentObservation.from_provider(
+            run_id="9878",
+            status="succeeded",
+            endpoint=ApplicationEndpoint("https://api.example.com", f"customer:{started.id}"),
+            observed_at=NOW + timedelta(seconds=50),
+        )
+    )
+
+    processed = asyncio.run(
+        CustomerWorkflowDeploymentWorker(queue, provider).process(
+            deployment_id=started.id,
+            generation=started.generation,
+            version=started.version,
+        )
+    )
+
+    assert processed
+    assert queue.deployment.status is DeploymentStatus.READY
+    assert queue.active_releases == []
 
 
 def test_verified_production_deployment_records_onboarding_completion():

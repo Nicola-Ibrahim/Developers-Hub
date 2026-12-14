@@ -1,7 +1,10 @@
 """Map durable onboarding rows to and from the domain aggregate."""
 
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
+from hub.domain.infrastructure.blueprint import (
+    SUPPORTED_FASTAPI_VPS_POSTGRESQL,
+    HostingBlueprintParameters,
+)
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.infra.persistence.models.onboarding import ProjectOnboardingRow
 
@@ -15,6 +18,8 @@ def onboarding_values(onboarding: ProjectOnboarding) -> dict[str, object]:
         "organization_id": onboarding.organization_id,
         "stage": onboarding.stage.value,
         "revision": onboarding.revision,
+        "source_preparation_id": onboarding.source_preparation_id,
+        "source_commit_sha": onboarding.source_commit_sha,
         "blueprint_id": None if blueprint is None else blueprint.id,
         "blueprint_version": None if blueprint is None else blueprint.version,
         "service_id": None if parameters is None else parameters.service_id,
@@ -52,9 +57,16 @@ def onboarding_from_row(row: ProjectOnboardingRow) -> ProjectOnboarding:
             project_id=row.project_id,
             organization_id=row.organization_id,
         )
+    blueprint = next(
+        (
+            item
+            for item in SUPPORTED_FASTAPI_VPS_POSTGRESQL
+            if item.id == row.blueprint_id and item.version == row.blueprint_version
+        ),
+        None,
+    )
     if (
-        row.blueprint_id != FASTAPI_VPS_POSTGRESQL.id
-        or row.blueprint_version != FASTAPI_VPS_POSTGRESQL.version
+        blueprint is None
         or row.parameters is None
         or row.service_id is None
         or row.development_environment_id is None
@@ -81,7 +93,9 @@ def onboarding_from_row(row: ProjectOnboardingRow) -> ProjectOnboarding:
         organization_id=row.organization_id,
         stage=ProjectOnboardingStage(row.stage),
         revision=row.revision,
-        blueprint=FASTAPI_VPS_POSTGRESQL,
+        source_preparation_id=getattr(row, "source_preparation_id", None),
+        source_commit_sha=getattr(row, "source_commit_sha", None),
+        blueprint=blueprint,
         parameters=parameters,
         configuration_pull_request_number=row.configuration_pull_request_number,
         configuration_branch=row.configuration_branch,

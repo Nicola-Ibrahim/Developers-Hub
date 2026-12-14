@@ -28,6 +28,8 @@ class ProjectOnboarding:
     organization_id: UUID
     stage: ProjectOnboardingStage
     revision: int
+    source_preparation_id: UUID | None = None
+    source_commit_sha: str | None = None
     blueprint: HostingBlueprint | None = None
     parameters: HostingBlueprintParameters | None = None
     configuration_pull_request_number: int | None = None
@@ -51,6 +53,15 @@ class ProjectOnboarding:
             or self.revision < 0
         ):
             raise DomainError("Project onboarding revision is invalid.")
+        if (self.source_preparation_id is None) != (self.source_commit_sha is None) or (
+            self.source_preparation_id is not None
+            and (
+                not isinstance(self.source_preparation_id, UUID)
+                or not isinstance(self.source_commit_sha, str)
+                or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", self.source_commit_sha)
+            )
+        ):
+            raise DomainError("Selected source revision is incomplete.")
         if (self.completed_at is None) != (self.completion_deployment_id is None):
             raise DomainError("Project onboarding completion details are incomplete.")
         if self.completed_at is not None and (
@@ -78,6 +89,8 @@ class ProjectOnboarding:
             if (
                 self.blueprint is not None
                 or self.parameters is not None
+                or self.source_preparation_id is not None
+                or self.source_commit_sha is not None
                 or self.revision != 0
                 or any(value is not None for value in proposal)
             ):
@@ -125,13 +138,33 @@ class ProjectOnboarding:
         return cls(onboarding_id, project_id, organization_id, ProjectOnboardingStage.DRAFT, 0)
 
     def select_blueprint(
-        self, *, blueprint: HostingBlueprint, parameters: HostingBlueprintParameters
+        self,
+        *,
+        blueprint: HostingBlueprint,
+        parameters: HostingBlueprintParameters,
+        source_preparation_id: UUID | None = None,
+        source_commit_sha: str | None = None,
     ) -> "ProjectOnboarding":
-        if not isinstance(blueprint, HostingBlueprint) or not isinstance(
-            parameters, HostingBlueprintParameters
+        if (
+            not isinstance(blueprint, HostingBlueprint)
+            or not isinstance(parameters, HostingBlueprintParameters)
+            or (source_preparation_id is None) != (source_commit_sha is None)
+            or (
+                source_preparation_id is not None
+                and (
+                    not isinstance(source_preparation_id, UUID)
+                    or not isinstance(source_commit_sha, str)
+                    or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_commit_sha)
+                )
+            )
         ):
             raise DomainError("Hosting blueprint selection is invalid.")
-        if self.blueprint == blueprint and self.parameters == parameters:
+        if (
+            self.blueprint == blueprint
+            and self.parameters == parameters
+            and self.source_preparation_id == source_preparation_id
+            and self.source_commit_sha == source_commit_sha
+        ):
             return self
         if self.stage is ProjectOnboardingStage.CONFIGURATION_PROPOSED:
             raise DomainError("Resolve the pending configuration pull request before changing it.")
@@ -148,6 +181,8 @@ class ProjectOnboarding:
             revision=self.revision + 1,
             blueprint=blueprint,
             parameters=parameters,
+            source_preparation_id=source_preparation_id,
+            source_commit_sha=source_commit_sha,
             configuration_pull_request_number=None,
             configuration_branch=None,
             configuration_pull_request_url=None,

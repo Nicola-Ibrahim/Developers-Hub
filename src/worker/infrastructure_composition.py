@@ -16,7 +16,6 @@ from hub.infra.security.server_credentials import FernetServerCredentialCipher
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
 from shared.db.settings import DatabaseSettings
-from shared.taskiq.provider import TaskiqRuntimeProvider
 from worker.infrastructure_settings import InfrastructureWorkerSettings
 
 
@@ -94,7 +93,6 @@ def make_infrastructure_worker_container() -> AsyncContainer:
         RuntimeContext(),
         DatabaseProvider(),
         TaskiqProvider(),
-        TaskiqRuntimeProvider(),
         InfrastructureWorkerProvider(),
         context=context,
         lock_factory=asyncio.Lock,

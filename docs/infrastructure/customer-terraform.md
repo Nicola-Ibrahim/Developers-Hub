@@ -26,7 +26,7 @@ The template enables RDS encryption, private database subnets, backup retention,
 
 ## Supported scope and limitations
 
-The first template provisions one VPC, one public EC2 host, a private PostgreSQL RDS instance, network rules, and a Secrets Manager entry. It does not configure a DNS name, install the Developers-Hub FastAPI application, configure HTTPS, perform database migration, or promote application releases. It is an infrastructure slice, not the completed VPS-based hosting journey. It provides no high availability claim. RDS has AWS-managed backups; EC2 and application data backup/restore remain customer responsibilities.
+The first template provisions one VPC, one public EC2 host, a private PostgreSQL RDS instance, network rules, and a Secrets Manager entry. It does not configure a DNS name, install the Ownlayer FastAPI application, configure HTTPS, perform database migration, or promote application releases. It is an infrastructure slice, not the completed VPS-based hosting journey. It provides no high availability claim. RDS has AWS-managed backups; EC2 and application data backup/restore remain customer responsibilities.
 
 An organization administrator can stop Hub management of an individual stack with `DELETE /api/v1/organizations/{organization_id}/terraform-stacks/{stack_id}`. This marks the stack disconnected and invalidates queued, planned, or approved runs; it does not destroy any AWS resources or revoke the customer IAM role. Disconnect is rejected while a Terraform plan or apply subprocess is running. The customer can revoke the role trust policy in AWS when Hub should no longer have permission to assume it.
 

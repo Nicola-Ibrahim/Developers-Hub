@@ -186,7 +186,10 @@ class DeleteEnvironmentInstanceHandler:
                         kind="conflict",
                     )
                 await self._deployment_scheduler.schedule(
-                    deleting_deployment.id, deleting_deployment.generation, available_at=now
+                    deleting_deployment.id,
+                    deleting_deployment.generation,
+                    execution_strategy=deleting_deployment.execution_strategy,
+                    available_at=now,
                 )
 
         if updated != instance and not await self._environments.save(updated):

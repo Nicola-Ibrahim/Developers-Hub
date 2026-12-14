@@ -249,7 +249,7 @@ def test_configure_deployment_environments_resolves_scoped_credentials_and_runti
     assert saved_onboarding.stage.value == "delivery_configured"
     stored_onboarding = onboarding_values(saved_onboarding)
     assert onboarding_from_row(SimpleNamespace(**stored_onboarding)) == saved_onboarding
-    development, production = (
+    production, development = (
         call.args[2] for call in github.configure_deployment_environment.await_args_list
     )
     assert development.name == "development"
@@ -276,6 +276,23 @@ def test_configure_deployment_environments_resolves_scoped_credentials_and_runti
         and call.kwargs["key_id"] == "deploy-key"
         for call in cipher.decrypt.call_args_list
     )
+
+
+def test_production_protection_is_configured_before_development_credentials():
+    handler, command, github, _repository, _servers = _fixture()
+    github.configure_deployment_environment.side_effect = HubApplicationError(
+        "deployment_environment_protection_unavailable",
+        "Production protection is unavailable",
+        kind="conflict",
+    )
+
+    external_call = asyncio.run(handler.prepare_external(command))
+    with pytest.raises(HubApplicationError, match="Production protection is unavailable"):
+        asyncio.run(external_call.execute())
+
+    assert github.configure_deployment_environment.await_count == 1
+    configured_environment = github.configure_deployment_environment.await_args.args[2]
+    assert configured_environment.name == "production"
 
 
 def test_delivery_configuration_persistence_is_idempotent_after_provider_retry():

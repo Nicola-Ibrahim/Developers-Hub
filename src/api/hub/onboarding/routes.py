@@ -52,6 +52,7 @@ class SelectHostingBlueprintBody(BaseModel):
     blueprint_id: str = Field(min_length=1, max_length=100)
     blueprint_version: str = Field(min_length=1, max_length=32)
     service_id: UUID
+    source_preparation_id: UUID
     development_environment_id: UUID
     production_environment_id: UUID
     development_server_id: UUID
@@ -133,6 +134,7 @@ async def select_hosting_blueprint(
         blueprint_id=body.blueprint_id,
         blueprint_version=body.blueprint_version,
         service_id=body.service_id,
+        source_preparation_id=body.source_preparation_id,
         development_environment_id=body.development_environment_id,
         production_environment_id=body.production_environment_id,
         development_server_id=body.development_server_id,

@@ -25,10 +25,16 @@ from hub.application.interfaces.delivery import (
 )
 from hub.application.interfaces.provisioning import ProvisioningQueue
 from hub.application.resources.provisioning import ResourceWorkerHandler
+from hub.domain.delivery.build import BuildExecutionStrategy
+from hub.domain.delivery.deployment import DeploymentExecutionStrategy
 from hub.domain.infrastructure.terraform_stack import TerraformRunStage
 from hub.infra.infrastructure import tasks as _infrastructure_tasks  # noqa: F401
 from hub.infra.infrastructure.taskiq_broker import broker as infrastructure_broker
-from hub.infra.persistence.outbox import enqueue_build_execution, enqueue_terraform_run
+from hub.infra.persistence.outbox import (
+    enqueue_build_execution,
+    enqueue_deployment_execution,
+    enqueue_terraform_run,
+)
 from shared.db.settings import DatabaseSettings
 from shared.outbox import OutboxRelay
 from shared.taskiq.broker import broker
@@ -73,7 +79,7 @@ def _isolated_environment() -> dict[str, str]:
             "DATABASE_MAX_OVERFLOW": "5",
             "DATABASE_POOL_TIMEOUT": "30",
             "DATABASE_POOL_RECYCLE_SECONDS": "1800",
-            "API_TITLE": "DevOps Hub API",
+            "API_TITLE": "Ownlayer API",
             "API_VERSION": "0.1.0",
             "API_DESCRIPTION": (
                 "Developer platform API for identity, projects, approved resources, "
@@ -268,16 +274,16 @@ def test_outbox_publisher_dispatches_through_taskiq_kicker_with_stable_id() -> N
 @pytest.mark.parametrize(
     ("strategy", "expected_topic"),
     [
-        ("hub_managed", "developers_hub.delivery.process_build"),
-        ("customer_github_actions", "developers_hub.delivery.process_customer_build"),
+        (BuildExecutionStrategy.HUB_MANAGED, "developers_hub.delivery.process_build"),
+        (
+            BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS,
+            "developers_hub.delivery.process_customer_build",
+        ),
     ],
 )
-def test_build_outbox_routes_by_persisted_execution_strategy(strategy, expected_topic):
+def test_build_outbox_routes_by_accepted_execution_strategy(strategy, expected_topic):
     class Session:
         statement = None
-
-        async def scalar(self, _query):
-            return strategy
 
         async def execute(self, statement):
             self.statement = statement
@@ -285,7 +291,36 @@ def test_build_outbox_routes_by_persisted_execution_strategy(strategy, expected_
     session = Session()
     build_id = uuid4()
 
-    asyncio.run(enqueue_build_execution(session, build_id, 1, datetime.now(UTC)))
+    asyncio.run(enqueue_build_execution(session, build_id, 1, strategy, datetime.now(UTC)))
+
+    assert session.statement is not None
+    parameters = session.statement.compile(dialect=postgresql.dialect()).params
+    assert parameters["topic"] == expected_topic
+
+
+@pytest.mark.parametrize(
+    ("strategy", "expected_topic"),
+    [
+        (DeploymentExecutionStrategy.HUB_MANAGED, "developers_hub.delivery.process_deployment"),
+        (
+            DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS,
+            "developers_hub.delivery.process_customer_deployment",
+        ),
+    ],
+)
+def test_deployment_outbox_routes_by_accepted_execution_strategy(strategy, expected_topic):
+    class Session:
+        statement = None
+
+        async def execute(self, statement):
+            self.statement = statement
+
+    session = Session()
+    deployment_id = uuid4()
+
+    asyncio.run(
+        enqueue_deployment_execution(session, deployment_id, 1, strategy, datetime.now(UTC))
+    )
 
     assert session.statement is not None
     parameters = session.statement.compile(dialect=postgresql.dialect()).params

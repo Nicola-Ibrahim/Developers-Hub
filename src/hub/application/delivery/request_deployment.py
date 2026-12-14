@@ -197,7 +197,10 @@ class RequestDeploymentHandler:
                     "Runtime variables for a configured service must be managed on the service",
                     kind="invalid",
                 )
-            if service_configuration.target_id != target.id:
+            if (
+                service_configuration.target_id is not None
+                and service_configuration.target_id != target.id
+            ):
                 raise HubApplicationError(
                     "service_target_mismatch",
                     "Service is configured for a different deployment target",
@@ -303,7 +306,12 @@ class RequestDeploymentHandler:
                 "Environment state changed; retry the operation",
                 kind="conflict",
             )
-        await self._scheduler.schedule(deployment.id, deployment.generation, available_at=now)
+        await self._scheduler.schedule(
+            deployment.id,
+            deployment.generation,
+            execution_strategy=deployment.execution_strategy,
+            available_at=now,
+        )
         return DeploymentAccepted(
             deployment_id=deployment.id,
             environment_id=instance.id,

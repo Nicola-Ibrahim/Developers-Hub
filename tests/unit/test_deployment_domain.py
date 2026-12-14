@@ -481,7 +481,7 @@ def _successful_customer_build(project_id):
         environment=(),
         preview_enabled=False,
         preview_lifetime_hours=None,
-        target_id="customer-vps",
+        target_id=None,
     )
     accepted = Build.accept_customer_workflow(
         build_id=uuid4(),

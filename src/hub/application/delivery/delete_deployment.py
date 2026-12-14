@@ -94,6 +94,7 @@ class DeleteDeploymentHandler:
             await self._scheduler.schedule(
                 deployment.id,
                 deployment.generation,
+                execution_strategy=deployment.execution_strategy,
                 available_at=now,
             )
         if updated_environment is not environment and not await self._environments.save(

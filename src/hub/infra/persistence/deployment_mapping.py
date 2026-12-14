@@ -28,6 +28,10 @@ def _string(value: object, field: str) -> str:
     return value
 
 
+def _optional_string(value: object, field: str) -> str | None:
+    return None if value is None else _string(value, field)
+
+
 def _integer(value: object, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"Persisted deployment {field} is malformed.")
@@ -101,7 +105,7 @@ def specification_from_data(data: dict[str, object]) -> DeploymentSpecification:
             if data.get("preview_lifetime_hours") is not None
             else None
         ),
-        target_id=_string(data.get("target_id"), "target identity"),
+        target_id=_optional_string(data.get("target_id"), "target identity"),
     )
 
 

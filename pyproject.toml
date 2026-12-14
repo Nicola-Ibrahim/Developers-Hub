@@ -1,7 +1,7 @@
 [project]
 name = "devops-hub-backend"
 version = "0.1.0"
-description = "Developer platform API and resource lifecycle foundation"
+description = "Ownlayer customer-owned application hosting and infrastructure platform"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

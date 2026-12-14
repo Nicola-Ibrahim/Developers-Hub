@@ -95,9 +95,12 @@ class CustomerWorkflowDeploymentWorker:
                 active_release = ActiveServiceRelease.verify(
                     deployment=updated, service_id=candidate.service_id
                 )
+                if not active_release.supersedes(candidate.active_release):
+                    active_release = None
                 onboarding = candidate.onboarding
                 if (
-                    onboarding is not None
+                    active_release is not None
+                    and onboarding is not None
                     and onboarding.parameters is not None
                     and updated.project_environment_id is not None
                     and updated.ready_at is not None

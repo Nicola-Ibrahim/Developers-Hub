@@ -48,10 +48,50 @@ def test_existing_tenant_projects_receive_draft_onboarding_rows(pre_tenancy_post
 
         command.upgrade(config, "head")
 
+        source_preparation_table = connection.execute(
+            text("SELECT to_regclass(current_schema() || '.source_preparations') IS NOT NULL")
+        ).scalar_one()
+        assert source_preparation_table is True
+        source_preparation_constraints = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM pg_constraint c "
+                "JOIN pg_class t ON t.oid = c.conrelid "
+                "WHERE t.relname = 'source_preparations' "
+                "AND c.conname IN ('ck_source_preparations_status_value', "
+                "'ck_source_preparations_counter_state', "
+                "'fk_source_preparation_repository_project', "
+                "'fk_source_preparations_project_id_projects')"
+            )
+        ).scalar_one()
+        assert source_preparation_constraints == 4
+
+        source_revision_constraints = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM pg_constraint c "
+                "JOIN pg_class t ON t.oid = c.conrelid "
+                "WHERE t.relname = 'project_onboardings' AND c.conname IN "
+                "('ck_project_onboardings_source_revision_state', "
+                "'fk_onboarding_source_preparation_project')"
+            )
+        ).scalar_one()
+        assert source_revision_constraints == 2
+        source_revision_columns = connection.execute(
+            text(
+                "SELECT COUNT(*) FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND "
+                "((table_name = 'source_preparations' AND column_name IN "
+                "('application_module', 'dependency_manifest_path')) OR "
+                "(table_name = 'project_onboardings' AND column_name IN "
+                "('source_preparation_id', 'source_commit_sha')))"
+            )
+        ).scalar_one()
+        assert source_revision_columns == 4
+
         row = connection.execute(
             text(
                 "SELECT organization_id, stage, revision, blueprint_id, parameters, "
-                "configuration_pull_request_number, configuration_branch "
+                "configuration_pull_request_number, configuration_branch, "
+                "source_preparation_id, source_commit_sha "
                 "FROM project_onboardings WHERE project_id = :project_id"
             ),
             {"project_id": project_id},
@@ -63,6 +103,8 @@ def test_existing_tenant_projects_receive_draft_onboarding_rows(pre_tenancy_post
         assert row.parameters is None
         assert row.configuration_pull_request_number is None
         assert row.configuration_branch is None
+        assert row.source_preparation_id is None
+        assert row.source_commit_sha is None
 
 
 def test_existing_blueprint_selections_backfill_fingerprints_and_hosting_completion(
@@ -310,6 +352,34 @@ def test_existing_blueprint_selections_backfill_fingerprints_and_hosting_complet
         )
 
         command.upgrade(config, "head")
+
+        customer_deployment_targets = (
+            connection.execute(
+                text(
+                    "SELECT target_id FROM deployments WHERE id IN "
+                    "(:production_id, :development_id) ORDER BY id"
+                ),
+                {
+                    "production_id": deployment_id,
+                    "development_id": later_development_deployment_id,
+                },
+            )
+            .scalars()
+            .all()
+        )
+        assert customer_deployment_targets == [None, None]
+        active_release_times = (
+            connection.execute(
+                text(
+                    "SELECT accepted_at FROM active_service_releases "
+                    "WHERE project_id = :project_id ORDER BY environment_id"
+                ),
+                {"project_id": project_id},
+            )
+            .scalars()
+            .all()
+        )
+        assert active_release_times == [created_at, created_at]
 
         parameters = connection.execute(
             text("SELECT parameters FROM project_onboardings WHERE project_id = :project_id"),

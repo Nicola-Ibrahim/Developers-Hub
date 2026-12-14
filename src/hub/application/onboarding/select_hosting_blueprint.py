@@ -10,13 +10,15 @@ from hub.application.interfaces.integrations import IntegrationRepository
 from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.services import ServiceRepository
+from hub.application.interfaces.source_preparation import SourcePreparationRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.infrastructure.blueprint import (
-    FASTAPI_VPS_POSTGRESQL,
+    FASTAPI_VPS_POSTGRESQL_V1_2,
     HostingBlueprintParameters,
 )
 from hub.domain.infrastructure.server import CustomerServerStatus
+from hub.domain.integrations.source_preparation import SourcePreparationStatus
 from hub.domain.onboarding.project_onboarding import (
     ProjectOnboarding,
     ProjectOnboardingStage,
@@ -31,6 +33,8 @@ class SelectHostingBlueprintResult(BaseModel):
     project_id: UUID
     stage: ProjectOnboardingStage
     revision: int
+    source_preparation_id: UUID
+    source_commit_sha: str
     blueprint_id: str
     blueprint_version: str
     service_id: UUID
@@ -54,6 +58,7 @@ class SelectHostingBlueprintCommand(BaseModel, Command[SelectHostingBlueprintRes
     blueprint_id: str = Field(min_length=1, max_length=100)
     blueprint_version: str = Field(min_length=1, max_length=32)
     service_id: UUID
+    source_preparation_id: UUID
     development_environment_id: UUID
     production_environment_id: UUID
     development_server_id: UUID
@@ -71,17 +76,19 @@ class SelectHostingBlueprintHandler:
         services: ServiceRepository,
         integrations: IntegrationRepository,
         servers: CustomerVpsRepository,
+        source_preparations: SourcePreparationRepository,
     ) -> None:
         self._onboardings = onboardings
         self._projects = projects
         self._services = services
         self._integrations = integrations
         self._servers = servers
+        self._source_preparations = source_preparations
 
     async def execute(self, command: SelectHostingBlueprintCommand) -> SelectHostingBlueprintResult:
         if (
-            command.blueprint_id != FASTAPI_VPS_POSTGRESQL.id
-            or command.blueprint_version != FASTAPI_VPS_POSTGRESQL.version
+            command.blueprint_id != FASTAPI_VPS_POSTGRESQL_V1_2.id
+            or command.blueprint_version != FASTAPI_VPS_POSTGRESQL_V1_2.version
         ):
             raise HubApplicationError(
                 "hosting_blueprint_not_found",
@@ -116,6 +123,61 @@ class SelectHostingBlueprintHandler:
                 "Connected service repository was not found",
                 kind="not_found",
             )
+        source_preparation = await self._source_preparations.get(
+            project_id=project.id, preparation_id=command.source_preparation_id
+        )
+        if (
+            source_preparation is None
+            or source_preparation.repository_id != service.source_repository_id
+        ):
+            raise HubApplicationError(
+                "source_preparation_not_found", "Source preparation was not found", kind="not_found"
+            )
+        inspection = source_preparation.result
+        if source_preparation.status is not SourcePreparationStatus.SUCCEEDED or inspection is None:
+            raise HubApplicationError(
+                "source_preparation_incomplete",
+                "Complete source preparation for the service repository before selecting a "
+                "blueprint",
+                kind="conflict",
+            )
+        if inspection.application_type != "fastapi":
+            raise HubApplicationError(
+                "unsupported_application_type",
+                "The selected blueprint supports FastAPI repositories only",
+                kind="invalid",
+            )
+        dockerfile_exists = service.specification.dockerfile in inspection.dockerfile_paths
+        if inspection.dockerfile_paths and not dockerfile_exists:
+            raise HubApplicationError(
+                "dockerfile_selection_required",
+                "The configured Dockerfile does not match the repository. Update the service to "
+                "use an existing Dockerfile.",
+                kind="invalid",
+            )
+        if not dockerfile_exists:
+            if inspection.application_module is None:
+                raise HubApplicationError(
+                    "application_module_required",
+                    "FastAPI entry point is ambiguous. Start source preparation again with "
+                    "application_module set to module:app.",
+                    kind="invalid",
+                )
+            manifest_path = inspection.dependency_manifest_path
+            if manifest_path is None:
+                raise HubApplicationError(
+                    "dependency_manifest_required",
+                    "Dependency manifest is missing or ambiguous. Start source preparation "
+                    "again with dependency_manifest_path set.",
+                    kind="invalid",
+                )
+            context = service.specification.build_context
+            if context != "." and not manifest_path.startswith(context + "/"):
+                raise HubApplicationError(
+                    "dependency_manifest_outside_build_context",
+                    "The selected dependency manifest must be inside the service build context",
+                    kind="invalid",
+                )
 
         development = next(
             (
@@ -186,7 +248,10 @@ class SelectHostingBlueprintHandler:
 
         try:
             updated = onboarding.select_blueprint(
-                blueprint=FASTAPI_VPS_POSTGRESQL, parameters=parameters
+                blueprint=FASTAPI_VPS_POSTGRESQL_V1_2,
+                parameters=parameters,
+                source_preparation_id=source_preparation.id,
+                source_commit_sha=inspection.source_revision.commit_sha,
             )
         except DomainError as error:
             raise HubApplicationError(
@@ -224,12 +289,19 @@ class SelectHostingBlueprintHandler:
 
 
 def _result(onboarding: ProjectOnboarding) -> SelectHostingBlueprintResult:
-    assert onboarding.blueprint is not None and onboarding.parameters is not None
+    assert (
+        onboarding.blueprint is not None
+        and onboarding.parameters is not None
+        and onboarding.source_preparation_id is not None
+        and onboarding.source_commit_sha is not None
+    )
     parameters = onboarding.parameters
     return SelectHostingBlueprintResult(
         project_id=onboarding.project_id,
         stage=onboarding.stage,
         revision=onboarding.revision,
+        source_preparation_id=onboarding.source_preparation_id,
+        source_commit_sha=onboarding.source_commit_sha,
         blueprint_id=onboarding.blueprint.id,
         blueprint_version=onboarding.blueprint.version,
         service_id=parameters.service_id,

@@ -265,7 +265,7 @@ def test_github_connector_accepts_exactly_one_token_or_installation_id():
 
 
 def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatch):
-    monkeypatch.setenv("API_TITLE", "Internal Developer Platform")
+    monkeypatch.setenv("API_TITLE", "Ownlayer")
     monkeypatch.setenv("API_VERSION", "2.3.0")
     monkeypatch.setenv("API_OPENAPI_URL", "/schema.json")
     monkeypatch.setenv(
@@ -275,7 +275,7 @@ def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatc
     get_api_settings.cache_clear()
     try:
         loaded = get_api_settings()
-        assert loaded.title == "Internal Developer Platform"
+        assert loaded.title == "Ownlayer"
         assert loaded.version == "2.3.0"
         assert loaded.openapi_url == "/schema.json"
         assert loaded.allowed_origins == (

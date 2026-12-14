@@ -41,6 +41,10 @@ The public `/api/v1/webhooks/github` endpoint checks the request-size limit and 
 
 Each image build attempt has a configurable execution deadline through `BACKEND_BUILD_EXECUTION_TIMEOUT_SECONDS` (default 1800 seconds, maximum 14400). The deadline covers source retrieval and remote BuildKit execution. A timeout cancels the active provider call, records a retryable `build_execution_timeout`, and uses the existing retry, claim, and generation fencing behavior.
 
+## Repository source preparation
+
+`POST /api/v1/projects/{project_id}/repositories/{repository_id}/source-preparations` accepts a connected repository reference and writes a `SourcePreparation` aggregate plus its generation-keyed outbox message in the same Module transaction. The worker claims the operation with a lease, resolves the reference to an immutable commit, downloads only that commit's archive, verifies the returned revision, and performs bounded archive and manifest inspection without running repository code. The result is retained in PostgreSQL and can be read from `GET /api/v1/projects/{project_id}/source-preparations/{preparation_id}`. Claim fencing, retry generations, deadlines, and a recovery sweep handle duplicate delivery and worker interruption. OPA checks project membership, repository access, target existence, and project isolation before either route reaches its handler. GitHub hosting-configuration publication compares proposed files with the default branch and leaves existing customer files untouched; conflicting generated paths fail closed for review.
+
 ## Resource request sequence
 
 ```mermaid
@@ -166,7 +170,7 @@ sequenceDiagram
     end
 ```
 
-Publication and delivery may occur more than once. Claim tokens, leases and operation identity support safe retries; they do not provide exactly-once delivery.
+The relay claims at most 16 messages per short transaction and publishes each claimed chunk concurrently, so a large configured batch does not leave later messages waiting behind serial broker calls. Each publish has a timeout at half the claim lease; failure or timeout resets the row with a safe error code and retry delay, while success is marked with the same claim token. Stable task IDs and worker idempotency are still required because a timeout can leave the broker outcome uncertain. Publication and delivery may occur more than once. Claim tokens, leases and operation identity support safe retries; they do not provide exactly-once delivery.
 
 ## Customer VPS verification
 
@@ -285,5 +289,7 @@ The FastAPI VPS blueprint generates customer-owned GitHub Actions build and depl
 A preview request may also specify one PostgreSQL version and an optional deployment plan. The preview handler invokes the resource request handler in the same Module action, so environment state, resource and operation rows, quota reservation, idempotency record, and provisioning outbox message commit atomically. The environment stores the requested database version and resource association; the resource worker persists readiness back to the environment aggregate even if the build is still running. When the optional deployment plan exists, deployment admission waits for both build and resource readiness; a stable transactional-outbox message is enqueued by whichever worker confirms the final prerequisite. The preview worker creates the deployment and its execution outbox message atomically. Before execution, the worker re-reads the project-scoped environment and resource associations in a short transaction, confirms the deployment and database resource are associated and ready, then decrypts the database credentials and supplies `DATABASE_URL` directly to the workload container. Secret values do not enter deployment state, outbox payloads, or API responses.
 
 Generic resource requests resolve an operator-configured `InfrastructureTarget` and require the selected catalog option’s capability before admission. Supported kinds are PostgreSQL databases on Docker or AWS RDS, and (when explicitly enabled and configured) AWS EC2 virtual machines. Docker, RDS, and EC2 provider configuration is optional and disabled by default. Durable worker jobs carry the accepted target ID; a worker without a matching provider fails closed and records the failure for normal cleanup/retry handling.
+
+Repository source preparation resolves a requested ref to an immutable Git commit and inspects its bounded archive without executing repository code. The resulting Dockerfile, FastAPI entry-point, dependency-manifest, workflow, and deployment-file facts are stored on the durable preparation. Blueprint selection is project- and repository-scoped and pins that preparation ID and commit SHA on onboarding. When more than one FastAPI entry point or dependency manifest is detected, the customer can resubmit preparation with `application_module` and `dependency_manifest_path`. The configuration renderer preserves detected customer Dockerfiles and omits already-present workflow and deployment files; when no Dockerfile exists, it uses the versioned FastAPI application template to add one. The proposal is published for review through GitHub, and the accepted pull request revision remains recorded on onboarding.
 
 Sources: [Request handler](../../src/hub/application/resources/request_resource.py) · [Resource repository](../../src/hub/infra/persistence/repositories/resource.py) · [Relay](../../src/shared/outbox/relay.py) · [Resource worker](../../src/hub/application/resources/provisioning.py) · [Lifecycle](../../src/hub/domain/resources/resource.py)

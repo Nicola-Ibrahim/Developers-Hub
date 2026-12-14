@@ -1,0 +1,921 @@
+"""Exercise durable source inspection through reviewed hosting configuration."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
+from hub.application.delivery.promote_deployment import (
+    PromoteDeploymentCommand,
+    PromoteDeploymentHandler,
+)
+from hub.application.delivery.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.delivery.request_persistent_deployment import (
+    RequestPersistentDeploymentCommand,
+    RequestPersistentDeploymentHandler,
+)
+from hub.application.infrastructure.configure_server import (
+    ConfigureServerCommand,
+    ConfigureServerHandler,
+)
+from hub.application.integrations.process_source_preparation import ProcessSourcePreparationHandler
+from hub.application.integrations.source_preparations import (
+    RequestSourcePreparationCommand,
+    RequestSourcePreparationHandler,
+)
+from hub.application.interfaces.delivery import (
+    BuildTransitionCandidate,
+    DeploymentTransitionCandidate,
+    ExternalBuildObservation,
+    ExternalDeploymentObservation,
+    GitHubCommit,
+    GitHubPullRequest,
+    GitHubPullRequestReviewStatus,
+    GitHubSourceArchive,
+)
+from hub.application.interfaces.infrastructure import SshDeploymentKeyPair, SshPrivateKey
+from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_preparation import SourcePreparationClaim
+from hub.application.onboarding.accept_merged_configuration import (
+    AcceptMergedConfigurationCommand,
+    AcceptMergedConfigurationHandler,
+)
+from hub.application.onboarding.configure_deployment_environments import (
+    ConfigureDeploymentEnvironmentsCommand,
+    ConfigureDeploymentEnvironmentsHandler,
+)
+from hub.application.onboarding.propose_hosting_configuration import (
+    ProposeHostingConfigurationCommand,
+    ProposeHostingConfigurationHandler,
+)
+from hub.application.onboarding.select_hosting_blueprint import (
+    SelectHostingBlueprintCommand,
+    SelectHostingBlueprintHandler,
+)
+from hub.domain.delivery.deployment import ApplicationEndpoint, DeploymentStatus
+from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL_V1_2
+from hub.domain.infrastructure.server import CustomerServerStatus, CustomerVps, VpsInspection
+from hub.domain.infrastructure.server_configuration import (
+    ServerConfigurationStatus,
+)
+from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.integrations.source_preparation import SourcePreparation
+from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
+from hub.domain.projects.environment import (
+    Environment,
+    EnvironmentLifetime,
+    EnvironmentName,
+)
+from hub.domain.projects.project import Project, ProjectName
+from hub.domain.services.service import Service
+from hub.infra.hosting.renderer import FastApiVpsHostingConfigurationRenderer
+from hub.infra.source_archive import ZipSourceArchiveInspector
+
+NOW = datetime.now(UTC)
+COMMIT = "a" * 40
+MERGED_COMMIT = "b" * 40
+HOST_FINGERPRINT = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+
+class HostingScenario:
+    """Stateful persistence fakes and controlled GitHub provider for real handlers."""
+
+    def __init__(self) -> None:
+        self.project_id, self.organization_id = uuid4(), uuid4()
+        self.user_id, self.connector_id, self.repository_id = uuid4(), uuid4(), uuid4()
+        self.development_id, self.production_id = uuid4(), uuid4()
+        development_server = _verified_server(self.organization_id, "development")
+        production_server = _verified_server(self.organization_id, "production")
+        self.development_server_id = development_server.id
+        self.production_server_id = production_server.id
+        self.source_preparation: SourcePreparation | None = None
+        self.source_claim: SourcePreparationClaim | None = None
+        self.scheduled_source: tuple | None = None
+        self.onboarding = ProjectOnboarding.start(
+            onboarding_id=uuid4(),
+            project_id=self.project_id,
+            organization_id=self.organization_id,
+        )
+        self.project = Project.create(
+            project_id=self.project_id,
+            organization_id=self.organization_id,
+            name=ProjectName("hosting-acceptance"),
+        )
+        self.project = self.project.add_environment(
+            Environment(
+                self.development_id,
+                self.project_id,
+                EnvironmentName("development"),
+                maximum_lifetime_seconds=None,
+                lifetime=EnvironmentLifetime.PERSISTENT,
+            )
+        ).add_environment(
+            Environment(
+                self.production_id,
+                self.project_id,
+                EnvironmentName("production"),
+                maximum_lifetime_seconds=None,
+                lifetime=EnvironmentLifetime.PERSISTENT,
+            )
+        )
+        self.repository = Repository(
+            id=self.repository_id,
+            project_id=self.project_id,
+            integration_id=self.connector_id,
+            provider=Provider.GITHUB,
+            provider_repository_id="987654",
+            slug=RepositorySlug("customer/hosting-acceptance"),
+            web_url="https://github.com/customer/hosting-acceptance",
+            default_branch="main",
+        )
+        self.service = Service(
+            id=uuid4(),
+            project_id=self.project_id,
+            source_repository_id=self.repository_id,
+            configuration_revision=1,
+            specification=_service_specification(),
+        )
+        self.servers = {
+            self.development_server_id: development_server,
+            self.production_server_id: production_server,
+        }
+        self.pull_request: GitHubPullRequest | None = None
+        self.proposed_files = ()
+        self.github_environments = []
+        self.deployment_credentials = {}
+        self.server_configurations = {}
+        self.scheduled_server_configurations = []
+        self.configured_servers = []
+        self.build = None
+        self.deployments = {}
+        self.active_releases = {}
+        self.delivery_time = NOW + timedelta(minutes=6)
+        self.scheduled_delivery = None
+        self.next_build_observation_at = None
+        self.next_deployment_observation_at = None
+        self.dispatched_builds = []
+        self.dispatched_deployments = []
+        self.github = self
+
+    async def resolve_commit(self, _credential, _repository, ref):
+        assert ref == "main"
+        return GitHubCommit(sha=COMMIT)
+
+    async def get_source_archive(self, _credential, _repository, revision):
+        assert revision.commit_sha == COMMIT
+        return GitHubSourceArchive(source_revision=revision, content=_source_archive())
+
+    async def create_configuration_pull_request(
+        self, _credential, *, repository, default_branch, branch, title, body, files
+    ):
+        assert repository == "customer/hosting-acceptance"
+        assert default_branch == "main"
+        assert "Ownlayer" in body
+        self.proposed_files = files
+        self.pull_request = GitHubPullRequest(
+            number=23,
+            title=title,
+            state="open",
+            head_branch=branch,
+            head_commit_sha=MERGED_COMMIT,
+            web_url="https://github.com/customer/hosting-acceptance/pull/23",
+            created_at=NOW,
+            updated_at=NOW,
+        )
+        return self.pull_request
+
+    async def get_pull_request_review_status(self, _credential, _repository, number):
+        assert number == 23 and self.pull_request is not None
+        return GitHubPullRequestReviewStatus(
+            number=number,
+            state="closed",
+            merged=True,
+            base_branch="main",
+            head_branch=self.pull_request.head_branch,
+            head_commit_sha=MERGED_COMMIT,
+            approved_review_count=1,
+            web_url=self.pull_request.web_url,
+            updated_at=NOW + timedelta(minutes=5),
+        )
+
+    async def configure_deployment_environment(self, _credential, _repository, environment):
+        self.github_environments.append(environment)
+
+
+class PreparationStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def current_time(self):
+        return NOW
+
+    async def get_active(self, *, project_id, repository_id):
+        item = self.scenario.source_preparation
+        if (
+            item is not None
+            and (item.project_id, item.repository_id)
+            == (
+                project_id,
+                repository_id,
+            )
+            and item.status.value not in {"succeeded", "failed", "cancelled"}
+        ):
+            return item
+        return None
+
+    async def add(self, preparation):
+        self.scenario.source_preparation = preparation
+        return True
+
+    async def get(self, *, project_id, preparation_id):
+        item = self.scenario.source_preparation
+        if item is not None and (item.project_id, item.id) == (project_id, preparation_id):
+            return item
+        return None
+
+
+class SourceScheduler:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def schedule(self, preparation_id, generation, *, available_at):
+        self.scenario.scheduled_source = (preparation_id, generation, available_at)
+
+
+class SourceQueue:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def claim_candidate(self, *, preparation_id, generation):
+        preparation = self.scenario.source_preparation
+        assert preparation is not None and preparation.id == preparation_id
+        assert preparation.generation == generation
+        token = uuid4()
+        claimed = preparation.claim(token=token, now=NOW, duration=timedelta(minutes=1))
+        claim = SourcePreparationClaim(
+            preparation=claimed,
+            claim_token=token,
+            repository=self.scenario.repository.slug,
+            credential=ProviderCredential(access_token="fixture-only-github-token"),
+        )
+        self.scenario.source_claim = claim
+        return claim
+
+    async def persist_transition(self, *, expected, updated, available_at):
+        assert expected is self.scenario.source_claim
+        assert available_at is None
+        self.scenario.source_preparation = updated
+        return True
+
+
+class OnboardingStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def get(self, *, project_id):
+        return self.scenario.onboarding if project_id == self.scenario.project_id else None
+
+    async def get_for_update(self, *, project_id):
+        return await self.get(project_id=project_id)
+
+    async def save(self, onboarding, *, expected_revision):
+        if self.scenario.onboarding.revision != expected_revision:
+            return False
+        self.scenario.onboarding = onboarding
+        return True
+
+
+class ProjectStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def get(self, project_id):
+        return self.scenario.project if project_id == self.scenario.project_id else None
+
+    async def lock_environment_definition(self, *, project_id, environment_id):
+        assert project_id == self.scenario.project_id
+        assert environment_id in {
+            self.scenario.development_id,
+            self.scenario.production_id,
+        }
+
+    async def save(self, project):
+        if project.id != self.scenario.project_id:
+            return False
+        self.scenario.project = project
+        return True
+
+
+class ServiceStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def get(self, *, project_id, service_id):
+        if (project_id, service_id) == (self.scenario.project_id, self.scenario.service.id):
+            return self.scenario.service
+        return None
+
+    async def get_for_update(self, *, project_id, service_id):
+        return await self.get(project_id=project_id, service_id=service_id)
+
+
+class BuildStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def current_time(self):
+        return self.scenario.delivery_time
+
+    async def add(self, build):
+        self.scenario.build = build
+
+    async def get(self, *, project_id, repository_id, build_id):
+        build = self.scenario.build
+        if build is not None and (build.project_id, build.repository_id, build.id) == (
+            project_id,
+            repository_id,
+            build_id,
+        ):
+            return build
+        return None
+
+
+class DeliveryScheduler:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def schedule(self, operation_id, generation, *, execution_strategy, available_at):
+        self.scenario.scheduled_delivery = (
+            operation_id,
+            generation,
+            execution_strategy,
+            available_at,
+        )
+
+
+class BuildQueue:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def external_candidate(self, *, build_id, generation):
+        build = self.scenario.build
+        if build is None or (build.id, build.generation) != (build_id, generation):
+            return None
+        return BuildTransitionCandidate(build=build, observed_at=self.scenario.delivery_time)
+
+    async def persist_external_transition(self, *, expected, build, next_observation_at):
+        if self.scenario.build != expected.build:
+            return False
+        self.scenario.build = build
+        self.scenario.next_build_observation_at = next_observation_at
+        return True
+
+
+class CustomerBuildProviderFake:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def dispatch(self, build):
+        assert build.source_revision.commit_sha == COMMIT
+        assert build.service_configuration_revision == self.scenario.service.configuration_revision
+        self.scenario.dispatched_builds.append(build)
+
+    async def observe(self, build):
+        assert build in self.scenario.dispatched_builds
+        return ExternalBuildObservation.from_provider(
+            run_id="501",
+            status="succeeded",
+            image_digest="sha256:" + "c" * 64,
+            image_repository="customer/hosting-acceptance",
+            observed_at=self.scenario.delivery_time,
+        )
+
+    async def cancel(self, _build):
+        return True
+
+
+class DeploymentStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def current_time(self):
+        return self.scenario.delivery_time
+
+    async def add(self, deployment):
+        self.scenario.deployments[deployment.id] = deployment
+
+    async def get(self, *, project_id, deployment_id):
+        deployment = self.scenario.deployments.get(deployment_id)
+        if deployment is not None and deployment.project_id == project_id:
+            return deployment
+        return None
+
+
+class DeploymentQueue:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def external_candidate(self, *, deployment_id, generation):
+        deployment = self.scenario.deployments.get(deployment_id)
+        if deployment is None or deployment.generation != generation:
+            return None
+        environment_id = deployment.project_environment_id
+        return DeploymentTransitionCandidate(
+            deployment=deployment,
+            observed_at=self.scenario.delivery_time,
+            service_id=self.scenario.service.id,
+            onboarding=self.scenario.onboarding,
+            active_release=self.scenario.active_releases.get(environment_id),
+        )
+
+    async def persist_external_transition(
+        self, *, expected, deployment, next_observation_at, active_release=None, onboarding=None
+    ):
+        if self.scenario.deployments.get(deployment.id) != expected.deployment:
+            return False
+        self.scenario.deployments[deployment.id] = deployment
+        if active_release is not None:
+            self.scenario.active_releases[active_release.environment_id] = active_release
+        if onboarding is not None:
+            self.scenario.onboarding = onboarding
+        self.scenario.next_deployment_observation_at = next_observation_at
+        return True
+
+
+class CustomerDeploymentProviderFake:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def dispatch(self, deployment):
+        self.scenario.dispatched_deployments.append(deployment)
+
+    async def observe(self, deployment):
+        environment = next(
+            item
+            for item in self.scenario.project.environments
+            if item.id == deployment.project_environment_id
+        )
+        number = "701" if environment.name.value == "production" else "601"
+        return ExternalDeploymentObservation.from_provider(
+            run_id=number,
+            status="succeeded",
+            endpoint=ApplicationEndpoint(
+                url=f"https://{environment.domain.value}",
+                routing_reference=f"vps:{environment.customer_server_id}",
+            ),
+            observed_at=self.scenario.delivery_time,
+        )
+
+
+class IntegrationStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def get_repository_state(self, *, project_id, repository_id):
+        if (project_id, repository_id) == (
+            self.scenario.project_id,
+            self.scenario.repository_id,
+        ):
+            return self.scenario.repository
+        return None
+
+    async def get_provider_integration(self, *, project_id, connector_id):
+        assert (project_id, connector_id) == (
+            self.scenario.project_id,
+            self.scenario.connector_id,
+        )
+        return ProviderIntegration(
+            self.scenario.connector_id,
+            self.scenario.project_id,
+            Provider.GITHUB,
+            "customer",
+            self.scenario.user_id,
+        )
+
+    async def get_provider_credential(self, *, project_id, connector_id):
+        assert (project_id, connector_id) == (
+            self.scenario.project_id,
+            self.scenario.connector_id,
+        )
+        return ProviderCredential(access_token="fixture-only-github-token")
+
+
+class ServerStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def get_for_update(self, *, organization_id, server_id):
+        server = self.scenario.servers.get(server_id)
+        if server is None or server.organization_id != organization_id:
+            return None
+        return server, b"encrypted-fixture", "fixture-key"
+
+    async def current_time(self):
+        return NOW
+
+    async def save_deployment_credential(self, server, *, ciphertext, key_id, expected_version):
+        current = self.scenario.servers.get(server.id)
+        if current is None or current.version != expected_version:
+            return False
+        self.scenario.servers[server.id] = server
+        self.scenario.deployment_credentials[server.id] = (ciphertext, key_id)
+        return True
+
+    async def get_deployment_credential(self, *, organization_id, server_id):
+        server = self.scenario.servers.get(server_id)
+        if server is None or server.organization_id != organization_id:
+            return None, None
+        return self.scenario.deployment_credentials.get(server_id, (None, None))
+
+
+class ServerConfigurationStore:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def add(self, operation):
+        self.scenario.server_configurations[operation.server_id] = operation
+        return True
+
+    async def get_active(self, *, organization_id, server_id):
+        operation = self.scenario.server_configurations.get(server_id)
+        if operation is None or operation.organization_id != organization_id:
+            return None
+        return (
+            operation
+            if operation.status
+            in {ServerConfigurationStatus.PENDING, ServerConfigurationStatus.RUNNING}
+            else None
+        )
+
+    async def get_latest(self, *, organization_id, server_id):
+        operation = self.scenario.server_configurations.get(server_id)
+        if operation is None or operation.organization_id != organization_id:
+            return None
+        return operation
+
+
+class ServerConfigurationScheduler:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def schedule(self, operation_id, *, available_at):
+        self.scenario.scheduled_server_configurations.append((operation_id, available_at))
+
+
+class DeploymentCredentialCipher:
+    key_id = "acceptance-key"
+
+    def encrypt(self, *, server_id, organization_id, private_key):
+        assert server_id and organization_id
+        assert private_key.value.startswith("-----BEGIN OPENSSH PRIVATE KEY-----")
+        return b"encrypted-deployment-key"
+
+    def decrypt(self, *, server_id, organization_id, ciphertext, key_id):
+        assert server_id and organization_id
+        assert ciphertext == b"encrypted-deployment-key"
+        assert key_id == self.key_id
+        return SshPrivateKey("-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-key\n")
+
+
+class DeploymentKeyGenerator:
+    def generate(self):
+        return SshDeploymentKeyPair(
+            private_key=SshPrivateKey("-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-key\n"),
+            public_key="ssh-ed25519 YWNjZXB0YW5jZQ== acceptance-key",
+        )
+
+
+class CustomerRuntimeProviderFake:
+    def __init__(self, scenario: HostingScenario) -> None:
+        self.scenario = scenario
+
+    async def configure(self, server, *, deployment_public_key):
+        assert server.status is CustomerServerStatus.VERIFIED
+        assert deployment_public_key.startswith("ssh-ed25519 ")
+        self.scenario.configured_servers.append(server.id)
+
+
+def test_source_revision_flows_through_reviewed_fastapi_hosting_configuration():
+    scenario = HostingScenario()
+
+    async def run():
+        request = RequestSourcePreparationHandler(
+            PreparationStore(scenario), IntegrationStore(scenario), SourceScheduler(scenario)
+        )
+        preparation = await request.execute(
+            RequestSourcePreparationCommand(
+                project_id=scenario.project_id,
+                repository_id=scenario.repository_id,
+                ref="main",
+            )
+        )
+        assert preparation.status.value == "pending"
+        assert scenario.scheduled_source == (
+            preparation.preparation_id,
+            preparation.generation,
+            preparation.created_at,
+        )
+
+        worker = ProcessSourcePreparationHandler(
+            SourceQueue(scenario), scenario.github, ZipSourceArchiveInspector()
+        )
+        processed = await worker.process(
+            preparation_id=preparation.preparation_id,
+            generation=preparation.generation,
+        )
+        assert processed, scenario.source_preparation
+        inspected = scenario.source_preparation
+        assert inspected is not None and inspected.result is not None
+        assert inspected.result.source_revision.commit_sha == COMMIT
+        assert inspected.result.application_type == "fastapi"
+        assert inspected.result.application_module == "main:app"
+        assert inspected.result.dependency_manifest_path == "requirements.txt"
+
+        selection = SelectHostingBlueprintHandler(
+            OnboardingStore(scenario),
+            ProjectStore(scenario),
+            ServiceStore(scenario),
+            IntegrationStore(scenario),
+            ServerStore(scenario),
+            PreparationStore(scenario),
+        )
+        selected = await selection.execute(
+            SelectHostingBlueprintCommand(
+                project_id=scenario.project_id,
+                blueprint_id=FASTAPI_VPS_POSTGRESQL_V1_2.id,
+                blueprint_version=FASTAPI_VPS_POSTGRESQL_V1_2.version,
+                service_id=scenario.service.id,
+                source_preparation_id=inspected.id,
+                development_environment_id=scenario.development_id,
+                production_environment_id=scenario.production_id,
+                development_server_id=scenario.development_server_id,
+                production_server_id=scenario.production_server_id,
+                development_domain="dev.example.com",
+                production_domain="app.example.com",
+            )
+        )
+        assert selected.source_commit_sha == COMMIT
+        assert scenario.onboarding.stage is ProjectOnboardingStage.BLUEPRINT_SELECTED
+
+        proposal_handler = ProposeHostingConfigurationHandler(
+            OnboardingStore(scenario),
+            ProjectStore(scenario),
+            ServiceStore(scenario),
+            IntegrationStore(scenario),
+            scenario.github,
+            FastApiVpsHostingConfigurationRenderer(),
+            PreparationStore(scenario),
+        )
+        proposal_command = ProposeHostingConfigurationCommand(project_id=scenario.project_id)
+        external_call = await proposal_handler.prepare_external(proposal_command)
+        publication = await external_call.execute()
+        proposed = await proposal_handler.persist_external(proposal_command, publication)
+        assert proposed.stage is ProjectOnboardingStage.CONFIGURATION_PROPOSED
+        assert proposed.branch.startswith("ownlayer/config-")
+        proposed_files = {
+            item.path: item.content.decode("utf-8") for item in scenario.proposed_files
+        }
+        assert "Dockerfile" in proposed_files
+        assert ".github/workflows/developers-hub-build.yml" in proposed_files
+        assert proposed_files[".github/workflows/developers-hub-build.yml"].startswith(
+            "name: Ownlayer build"
+        )
+        assert "replace-with-a-random-secret" in proposed_files["deployment/.env.example"]
+        assert "fixture-only-github-token" not in "\n".join(proposed_files.values())
+
+        accept = AcceptMergedConfigurationHandler(
+            OnboardingStore(scenario),
+            ServiceStore(scenario),
+            IntegrationStore(scenario),
+            scenario.github,
+        )
+        accept_command = AcceptMergedConfigurationCommand(project_id=scenario.project_id)
+        verify_call = await accept.prepare_external(accept_command)
+        verified_merge = await verify_call.execute()
+        accepted = await accept.persist_external(accept_command, verified_merge)
+        assert accepted.stage is ProjectOnboardingStage.CONFIGURATION_ACCEPTED
+        assert accepted.accepted_head_commit_sha == MERGED_COMMIT
+        assert scenario.onboarding.source_preparation_id == inspected.id
+        assert scenario.onboarding.source_commit_sha == COMMIT
+
+        servers = ServerStore(scenario)
+        configurations = ServerConfigurationStore(scenario)
+        runtime_provider = CustomerRuntimeProviderFake(scenario)
+        for server_id in (scenario.development_server_id, scenario.production_server_id):
+            configure_server = ConfigureServerHandler(
+                servers,
+                configurations,
+                ServerConfigurationScheduler(scenario),
+                DeploymentCredentialCipher(),
+                DeploymentKeyGenerator(),
+            )
+            scheduled = await configure_server.execute(
+                ConfigureServerCommand(
+                    organization_id=scenario.organization_id,
+                    server_id=server_id,
+                )
+            )
+            assert scheduled.status is ServerConfigurationStatus.PENDING
+            operation = scenario.server_configurations[server_id]
+            await runtime_provider.configure(
+                scenario.servers[server_id], deployment_public_key=operation.deployment_public_key
+            )
+            claim = uuid4()
+            running = operation.claim(token=claim, now=NOW, duration=timedelta(minutes=30))
+            scenario.server_configurations[server_id] = running.succeed(
+                token=claim, now=NOW + timedelta(seconds=1)
+            )
+        assert scenario.configured_servers == [
+            scenario.development_server_id,
+            scenario.production_server_id,
+        ]
+        assert len(scenario.scheduled_server_configurations) == 2
+
+        configure_delivery = ConfigureDeploymentEnvironmentsHandler(
+            ProjectStore(scenario),
+            OnboardingStore(scenario),
+            ServiceStore(scenario),
+            IntegrationStore(scenario),
+            servers,
+            configurations,
+            DeploymentCredentialCipher(),
+            scenario.github,
+        )
+        delivery_command = ConfigureDeploymentEnvironmentsCommand(
+            project_id=scenario.project_id,
+            production_reviewer_ids=(1234,),
+        )
+        delivery_call = await configure_delivery.prepare_external(delivery_command)
+        delivery_result = await delivery_call.execute()
+        configured_delivery = await configure_delivery.persist_external(
+            delivery_command, delivery_result
+        )
+        assert configured_delivery.environments == ("development", "production")
+        assert scenario.onboarding.stage is ProjectOnboardingStage.DELIVERY_CONFIGURED
+        configured_environments = {item.name: item for item in scenario.github_environments}
+        assert configured_environments["development"].required_reviewer_ids == ()
+        assert configured_environments["production"].required_reviewer_ids == (1234,)
+
+        builds = BuildStore(scenario)
+        scheduler = DeliveryScheduler(scenario)
+        request_build = RequestBuildHandler(
+            builds,
+            IntegrationStore(scenario),
+            ServiceStore(scenario),
+            scheduler,
+            catalog=None,
+            build_target_id="unused-for-customer-workflows",
+        )
+        build_result = await request_build.execute(
+            RequestBuildCommand(
+                project_id=scenario.project_id,
+                repository_id=scenario.repository_id,
+                service_id=scenario.service.id,
+                source_commit_sha=COMMIT,
+            )
+        )
+        assert build_result.source_commit_sha == COMMIT
+        assert scenario.scheduled_delivery[0] == build_result.build_id
+
+        build_worker = CustomerWorkflowBuildWorker(
+            BuildQueue(scenario), CustomerBuildProviderFake(scenario)
+        )
+        assert await build_worker.process(
+            build_id=build_result.build_id, generation=build_result.generation
+        )
+        scenario.delivery_time += timedelta(minutes=1)
+        assert await build_worker.process(
+            build_id=build_result.build_id, generation=build_result.generation
+        )
+        build = scenario.build
+        assert build is not None and build.deployable_artifact is not None
+        assert build.source_revision.commit_sha == inspected.result.source_revision.commit_sha
+
+        deployments = DeploymentStore(scenario)
+        deployment_request = RequestPersistentDeploymentHandler(
+            ProjectStore(scenario), builds, deployments, scheduler, OnboardingStore(scenario)
+        )
+        development_request = await deployment_request.execute(
+            RequestPersistentDeploymentCommand(
+                project_id=scenario.project_id,
+                repository_id=scenario.repository_id,
+                service_id=scenario.service.id,
+                build_id=build.id,
+                environment_id=scenario.development_id,
+            )
+        )
+        deployment_worker = CustomerWorkflowDeploymentWorker(
+            DeploymentQueue(scenario), CustomerDeploymentProviderFake(scenario)
+        )
+        assert await deployment_worker.process(
+            deployment_id=development_request.deployment_id,
+            generation=development_request.generation,
+        )
+        scenario.delivery_time += timedelta(minutes=1)
+        assert await deployment_worker.process(
+            deployment_id=development_request.deployment_id,
+            generation=development_request.generation,
+        )
+        development_deployment = scenario.deployments[development_request.deployment_id]
+        assert development_deployment.status is DeploymentStatus.READY
+        assert development_deployment.artifact == build.deployable_artifact
+
+        promote = PromoteDeploymentHandler(
+            ProjectStore(scenario),
+            builds,
+            deployments,
+            scheduler,
+            OnboardingStore(scenario),
+        )
+        production_request = await promote.execute(
+            PromoteDeploymentCommand(
+                project_id=scenario.project_id,
+                deployment_id=development_deployment.id,
+                production_environment_id=scenario.production_id,
+            )
+        )
+        assert production_request.build_id == build.id
+        assert production_request.environment_id == scenario.production_id
+        scenario.delivery_time += timedelta(minutes=1)
+        assert await deployment_worker.process(
+            deployment_id=production_request.deployment_id,
+            generation=production_request.generation,
+        )
+        scenario.delivery_time += timedelta(minutes=1)
+        assert await deployment_worker.process(
+            deployment_id=production_request.deployment_id,
+            generation=production_request.generation,
+        )
+        production_deployment = scenario.deployments[production_request.deployment_id]
+        assert production_deployment.status is DeploymentStatus.READY
+        assert production_deployment.artifact == development_deployment.artifact
+        assert scenario.active_releases[scenario.production_id].deployment_id == (
+            production_deployment.id
+        )
+        assert scenario.onboarding.completed_at == production_deployment.ready_at
+
+    asyncio.run(run())
+
+
+def _source_archive() -> bytes:
+    archive = BytesIO()
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as source:
+        source.writestr(
+            "repository/main.py",
+            "from fastapi import FastAPI\napp = FastAPI()\n",
+        )
+        source.writestr("repository/requirements.txt", "fastapi==0.115.0\n")
+    return archive.getvalue()
+
+
+def _service_specification():
+    from hub.domain.delivery.specification import (
+        ApplicationHealthCheck,
+        ApplicationResources,
+        DeploymentSpecification,
+    )
+
+    return DeploymentSpecification(
+        service_name="api",
+        dockerfile="Dockerfile",
+        build_context=".",
+        port=8000,
+        health_check=ApplicationHealthCheck("/health"),
+        resources=ApplicationResources(cpu_millis=500, memory_bytes=512 * 1024**2),
+        dependencies=(),
+        environment=(),
+        preview_enabled=False,
+        preview_lifetime_hours=None,
+        target_id="local",
+    )
+
+
+def _verified_server(organization_id, name):
+    server = CustomerVps.register(
+        server_id=uuid4(),
+        organization_id=organization_id,
+        name=name,
+        hostname=f"{name}.example.com",
+        port=22,
+        username="devops",
+        host_key_fingerprint=HOST_FINGERPRINT,
+        now=NOW,
+    )
+    inspection = VpsInspection(
+        address="8.8.8.8",
+        operating_system="Linux",
+        distribution="ubuntu",
+        os_version="24.04",
+        architecture="x86_64",
+        cpu_count=4,
+        memory_bytes=8 * 1024**3,
+        available_storage_bytes=100 * 1024**3,
+        docker_version="27.0",
+    )
+    verified = server.confirm_verification(inspection=inspection, now=NOW)
+    assert verified.status is CustomerServerStatus.VERIFIED
+    return verified

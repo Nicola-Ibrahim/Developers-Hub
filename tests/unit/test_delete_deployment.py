@@ -10,7 +10,7 @@ from hub.application.delivery.delete_deployment import (
     DeleteDeploymentHandler,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.domain.delivery.deployment import DeploymentStatus
+from hub.domain.delivery.deployment import DeploymentExecutionStrategy, DeploymentStatus
 from hub.domain.environments.instance import EnvironmentDependency, EnvironmentInstance
 from hub.domain.projects.environment import Environment, EnvironmentName
 
@@ -26,6 +26,7 @@ class DeploymentStub:
     project_environment_id: UUID | None = None
     generation: int = 1
     version: int = 0
+    execution_strategy: DeploymentExecutionStrategy = DeploymentExecutionStrategy.HUB_MANAGED
 
     def request_deletion(self, *, now: datetime) -> "DeploymentStub":
         assert now == NOW
@@ -60,8 +61,8 @@ class DeploymentSchedulerStub:
     def __init__(self):
         self.scheduled = []
 
-    async def schedule(self, deployment_id, generation, *, available_at):
-        self.scheduled.append((deployment_id, generation, available_at))
+    async def schedule(self, deployment_id, generation, *, execution_strategy, available_at):
+        self.scheduled.append((deployment_id, generation, execution_strategy, available_at))
 
 
 class EnvironmentRepositoryStub:
@@ -135,7 +136,7 @@ def test_delete_deployment_persists_desired_state_and_schedules_cleanup():
     assert result.status is DeploymentStatus.DELETING
     assert result.generation == 2
     assert repository.saved == [repository.deployment]
-    assert scheduler.scheduled == [(deployment.id, 2, NOW)]
+    assert scheduler.scheduled == [(deployment.id, 2, deployment.execution_strategy, NOW)]
     assert environments.environment.status.value == "failed"
     assert not environments.environment.ready_deployment_ids
 

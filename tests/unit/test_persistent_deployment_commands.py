@@ -60,7 +60,7 @@ def configured_project():
         environment=(),
         preview_enabled=False,
         preview_lifetime_hours=None,
-        target_id="customer-vps",
+        target_id=None,
     )
     build = Build.accept_customer_workflow(
         build_id=uuid4(),
@@ -99,6 +99,8 @@ def ready_deployment(build: Build, environment: Environment) -> Deployment:
     requested = Deployment.request_customer_workflow(
         deployment_id=uuid4(), environment=environment, build=build, now=NOW + timedelta(seconds=4)
     )
+    assert requested.target_id is None
+    assert requested.specification.target_id is None
     started = requested.start_external(generation=1, now=NOW + timedelta(seconds=5))
     observed = started.record_external_workflow_run(run_id="9002")
     verifying = observed.record_external_endpoint(
@@ -157,7 +159,7 @@ class SchedulerFake:
     def __init__(self):
         self.scheduled = []
 
-    async def schedule(self, deployment_id, generation, *, available_at):
+    async def schedule(self, deployment_id, generation, *, execution_strategy=None, available_at):
         self.scheduled.append((deployment_id, generation, available_at))
 
 

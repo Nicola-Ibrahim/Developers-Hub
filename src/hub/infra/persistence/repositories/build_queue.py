@@ -250,6 +250,7 @@ class SQLAlchemyBuildExecutionQueue(BuildExecutionQueue):
                         session,
                         build.id,
                         build.generation,
+                        build.execution_strategy,
                         retry_at,
                     )
                 return True

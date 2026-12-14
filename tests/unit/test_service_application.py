@@ -192,6 +192,7 @@ def test_update_service_keeps_identity_and_increments_configuration_revision() -
             environment_id=environment_id,
             deployment_id=deployment_id,
             activated_at=datetime.now(UTC),
+            accepted_at=datetime.now(UTC),
         )
     )
     current = asyncio.run(

@@ -75,7 +75,7 @@ HUB_IDENTITY_PRINCIPAL_IMPORTS = {
 # shared transport to subdomain-owned task definitions, so they may import the
 # task modules without granting shared infrastructure general domain knowledge.
 TASKIQ_HOST_COMPOSITION_MODULES = {
-    "shared.taskiq.provider",
+    "hub.infra.taskiq_runtime",
     "shared.taskiq.scheduler",
     "shared.taskiq.worker",
     "taskiq_scheduler",
@@ -532,6 +532,10 @@ def test_initial_migration_is_explicit_snapshot():
         "91f0ca6d2e83_scope_idempotency_to_project_resource.py",
         "ab92f16c4d30_remove_legacy_project_teams.py",
         "c48d2a7f1e63_record_hosting_completion.py",
+        "1c4d7e9a2b60_optional_external_deployment_target.py",
+        "47b2c8a9d013_order_active_releases_by_acceptance.py",
+        "5fd8a132c9e4_durable_source_preparations.py",
+        "8b7d2f4c1a90_link_onboarding_to_source_revision.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

@@ -16,15 +16,20 @@ from hub.application.interfaces.integrations import (
     IntegrationRepository,
     SourceArchiveContent,
 )
-from hub.application.interfaces.onboarding import ProjectOnboardingRepository
+from hub.application.interfaces.onboarding import (
+    HostingConfigurationRenderer,
+    ProjectOnboardingRepository,
+)
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.services import ServiceRepository
+from hub.application.interfaces.source_preparation import SourcePreparationRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
 from hub.domain.errors import DomainError
-from hub.domain.infrastructure.hosting_configuration import render_fastapi_vps_postgresql
+from hub.domain.infrastructure.blueprint import HostingBlueprint
 from hub.domain.integrations.integration import Provider
 from hub.domain.integrations.repository import Repository
+from hub.domain.integrations.source_preparation import SourceInspection, SourcePreparationStatus
 from hub.domain.onboarding.project_onboarding import (
     ProjectOnboarding,
     ProjectOnboardingStage,
@@ -72,17 +77,23 @@ class ProposeHostingConfigurationHandler:
         services: ServiceRepository,
         integrations: IntegrationRepository,
         github: GitHubProvider,
+        renderer: HostingConfigurationRenderer,
+        source_preparations: SourcePreparationRepository,
     ) -> None:
         self._onboardings = onboardings
         self._projects = projects
         self._services = services
         self._integrations = integrations
         self._github = github
+        self._renderer = renderer
+        self._source_preparations = source_preparations
 
     async def prepare_external(
         self, command: ProposeHostingConfigurationCommand
     ) -> ExternalCall[_ConfigurationPublication]:
-        onboarding, project, service, repository = await self._load_selection(command.project_id)
+        onboarding, project, service, repository, source_inspection = await self._load_selection(
+            command.project_id
+        )
         if onboarding.blueprint is None or onboarding.parameters is None:
             raise self._blueprint_required()
         if repository.provider is not Provider.GITHUB:
@@ -91,8 +102,8 @@ class ProposeHostingConfigurationHandler:
                 "The selected hosting blueprint currently requires a GitHub repository",
                 kind="invalid",
             )
-        files = _render_files(service, onboarding)
-        branch = _configuration_branch(files)
+        files = self._render_files(service, onboarding, source_inspection)
+        branch = _configuration_branch(files, onboarding.blueprint)
         if (
             onboarding.stage is ProjectOnboardingStage.CONFIGURATION_PROPOSED
             and onboarding.configuration_branch != branch
@@ -109,12 +120,12 @@ class ProposeHostingConfigurationHandler:
         )
         github = self._github
         default_branch = repository.default_branch
-        title = f"Add {service.specification.service_name} hosting configuration"
+        title = f"Ownlayer: Add {service.specification.service_name} hosting configuration"
         body = (
-            f"This pull request proposes the reviewed {onboarding.blueprint.id} "
+            f"Ownlayer proposes the reviewed {onboarding.blueprint.id} "
             f"blueprint version {onboarding.blueprint.version}.\n\n"
-            "Review the generated files and merge this pull request to continue onboarding. "
-            "No existing files were modified, and no credentials are included."
+            "Review every proposed addition and modification before merging to continue "
+            "onboarding. No credentials are included."
         )
 
         async def publish() -> _ConfigurationPublication:
@@ -164,10 +175,28 @@ class ProposeHostingConfigurationHandler:
             if service_id is None
             else await self._services.get(project_id=command.project_id, service_id=service_id)
         )
+        source_preparation = (
+            None
+            if onboarding.source_preparation_id is None
+            else await self._source_preparations.get(
+                project_id=command.project_id,
+                preparation_id=onboarding.source_preparation_id,
+            )
+        )
+        source_inspection = None if source_preparation is None else source_preparation.result
         if (
             service is None
             or service.configuration_revision != publication.service_configuration_revision
-            or _configuration_branch(_render_files(service, onboarding)) != publication.branch
+            or onboarding.blueprint is None
+            or onboarding.parameters is None
+            or source_preparation is None
+            or source_preparation.status is not SourcePreparationStatus.SUCCEEDED
+            or source_inspection is None
+            or source_inspection.source_revision.commit_sha != onboarding.source_commit_sha
+            or _configuration_branch(
+                self._render_files(service, onboarding, source_inspection), onboarding.blueprint
+            )
+            != publication.branch
             or publication.pull_request.head_branch != publication.branch
         ):
             raise HubApplicationError(
@@ -209,7 +238,7 @@ class ProposeHostingConfigurationHandler:
 
     async def _load_selection(
         self, project_id: UUID
-    ) -> tuple[ProjectOnboarding, Project, Service, Repository]:
+    ) -> tuple[ProjectOnboarding, Project, Service, Repository, SourceInspection]:
         onboarding = await self._onboardings.get(project_id=project_id)
         if onboarding is None:
             raise HubApplicationError(
@@ -234,7 +263,46 @@ class ProposeHostingConfigurationHandler:
                 "Connected service repository was not found",
                 kind="not_found",
             )
-        return onboarding, project, service, repository
+        source_preparation = (
+            None
+            if onboarding.source_preparation_id is None
+            else await self._source_preparations.get(
+                project_id=project_id, preparation_id=onboarding.source_preparation_id
+            )
+        )
+        source_inspection = None if source_preparation is None else source_preparation.result
+        if (
+            source_preparation is None
+            or source_preparation.status is not SourcePreparationStatus.SUCCEEDED
+            or source_preparation.repository_id != service.source_repository_id
+            or source_inspection is None
+            or source_inspection.source_revision.commit_sha != onboarding.source_commit_sha
+        ):
+            raise HubApplicationError(
+                "source_preparation_required",
+                "The selected source inspection is unavailable. Run source preparation again "
+                "before publishing configuration.",
+                kind="conflict",
+            )
+        return onboarding, project, service, repository, source_inspection
+
+    def _render_files(
+        self,
+        service: Service,
+        onboarding: ProjectOnboarding,
+        source_inspection: SourceInspection,
+    ) -> tuple[SourceArchiveContent, ...]:
+        if onboarding.blueprint is None or onboarding.parameters is None:
+            raise self._blueprint_required()
+        return tuple(
+            SourceArchiveContent(path=item.path, content=item.content.encode("utf-8"))
+            for item in self._renderer.render(
+                blueprint=onboarding.blueprint,
+                service=service,
+                parameters=onboarding.parameters,
+                source_inspection=source_inspection,
+            )
+        )
 
     @staticmethod
     def _blueprint_required() -> HubApplicationError:
@@ -245,22 +313,14 @@ class ProposeHostingConfigurationHandler:
         )
 
 
-def _render_files(
-    service: Service, onboarding: ProjectOnboarding
-) -> tuple[SourceArchiveContent, ...]:
-    if onboarding.parameters is None:
-        raise ProposeHostingConfigurationHandler._blueprint_required()
-    return tuple(
-        SourceArchiveContent(path=item.path, content=item.content.encode("utf-8"))
-        for item in render_fastapi_vps_postgresql(service=service, parameters=onboarding.parameters)
-    )
-
-
-def _configuration_branch(files: tuple[SourceArchiveContent, ...]) -> str:
+def _configuration_branch(
+    files: tuple[SourceArchiveContent, ...], blueprint: HostingBlueprint
+) -> str:
     digest = hashlib.sha256()
     for item in sorted(files, key=lambda source_file: source_file.path):
         digest.update(item.path.encode("utf-8"))
         digest.update(b"\0")
         digest.update(item.content)
         digest.update(b"\0")
-    return f"developers-hub/config-{digest.hexdigest()[:24]}"
+    brand = "ownlayer" if blueprint.version == "1.2.0" else "developers-hub"
+    return f"{brand}/config-{digest.hexdigest()[:24]}"

@@ -15,12 +15,12 @@ from hub.application.interfaces.infrastructure import (
     TerraformRunScheduler,
 )
 from hub.application.interfaces.resources import ResourceOperationScheduler
+from hub.application.interfaces.source_preparation import SourcePreparationScheduler
 from hub.application.shared.errors import ledger_unavailable
 from hub.domain.delivery.build import BuildExecutionStrategy
 from hub.domain.delivery.deployment import DeploymentExecutionStrategy
 from hub.domain.infrastructure.terraform_stack import TerraformRunStage
 from hub.infra.persistence.models.build import BuildRow
-from hub.infra.persistence.models.deployments import DeploymentRow
 from hub.infra.task_topics import (
     BUILD_EXECUTION,
     CUSTOMER_BUILD_CANCELLATION,
@@ -34,6 +34,7 @@ from hub.infra.task_topics import (
     PREVIEW_DEPLOYMENT,
     PULL_REQUEST_PREVIEW_CLEANUP,
     RESOURCE_OPERATION,
+    SOURCE_PREPARATION_EXECUTION,
 )
 from shared.outbox.repository import OutboxRepository
 
@@ -47,6 +48,33 @@ async def enqueue_resource_operation(
         {"operation_id": str(operation_id)},
         available_at=available_at,
     )
+
+
+async def enqueue_source_preparation(
+    session: AsyncSession,
+    preparation_id: UUID,
+    generation: int,
+    available_at: datetime,
+) -> None:
+    await OutboxRepository().enqueue(
+        session,
+        SOURCE_PREPARATION_EXECUTION,
+        {"preparation_id": str(preparation_id), "generation": generation},
+        message_id=uuid5(
+            NAMESPACE_URL, f"ownlayer:source-preparation:{preparation_id}:{generation}"
+        ),
+        available_at=available_at,
+    )
+
+
+class SqlAlchemySourcePreparationScheduler(SourcePreparationScheduler):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def schedule(
+        self, preparation_id: UUID, generation: int, *, available_at: datetime
+    ) -> None:
+        await enqueue_source_preparation(self._session, preparation_id, generation, available_at)
 
 
 async def enqueue_server_verification(
@@ -128,19 +156,15 @@ class SqlAlchemyTerraformRunScheduler(TerraformRunScheduler):
 
 
 async def enqueue_build_execution(
-    session: AsyncSession, build_id: UUID, generation: int, available_at: datetime
+    session: AsyncSession,
+    build_id: UUID,
+    generation: int,
+    execution_strategy: BuildExecutionStrategy,
+    available_at: datetime,
 ) -> None:
-    strategy = await session.scalar(
-        select(BuildRow.execution_strategy).where(
-            BuildRow.id == build_id,
-            BuildRow.generation == generation,
-        )
-    )
-    if strategy is None:
-        raise ValueError("Build execution must be persisted before it can be scheduled")
     topic = (
         CUSTOMER_BUILD_EXECUTION
-        if strategy == BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value
+        if execution_strategy is BuildExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
         else BUILD_EXECUTION
     )
     await OutboxRepository().enqueue(
@@ -200,19 +224,15 @@ async def enqueue_customer_build_cancellation(
 
 
 async def enqueue_deployment_execution(
-    session: AsyncSession, deployment_id: UUID, generation: int, available_at: datetime
+    session: AsyncSession,
+    deployment_id: UUID,
+    generation: int,
+    execution_strategy: DeploymentExecutionStrategy,
+    available_at: datetime,
 ) -> None:
-    strategy = await session.scalar(
-        select(DeploymentRow.execution_strategy).where(
-            DeploymentRow.id == deployment_id,
-            DeploymentRow.generation == generation,
-        )
-    )
-    if strategy is None:
-        raise ValueError("Deployment must be persisted before it can be scheduled")
     topic = (
         CUSTOMER_DEPLOYMENT_EXECUTION
-        if strategy == DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS.value
+        if execution_strategy is DeploymentExecutionStrategy.CUSTOMER_GITHUB_ACTIONS
         else DEPLOYMENT_EXECUTION
     )
     await OutboxRepository().enqueue(
@@ -334,9 +354,18 @@ class SqlAlchemyBuildTaskScheduler(BuildTaskScheduler):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def schedule(self, build_id: UUID, generation: int, *, available_at: datetime) -> None:
+    async def schedule(
+        self,
+        build_id: UUID,
+        generation: int,
+        *,
+        execution_strategy: BuildExecutionStrategy,
+        available_at: datetime,
+    ) -> None:
         try:
-            await enqueue_build_execution(self._session, build_id, generation, available_at)
+            await enqueue_build_execution(
+                self._session, build_id, generation, execution_strategy, available_at
+            )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
 
@@ -358,11 +387,16 @@ class SqlAlchemyDeploymentTaskScheduler(DeploymentTaskScheduler):
         self._session = session
 
     async def schedule(
-        self, deployment_id: UUID, generation: int, *, available_at: datetime
+        self,
+        deployment_id: UUID,
+        generation: int,
+        *,
+        execution_strategy: DeploymentExecutionStrategy,
+        available_at: datetime,
     ) -> None:
         try:
             await enqueue_deployment_execution(
-                self._session, deployment_id, generation, available_at
+                self._session, deployment_id, generation, execution_strategy, available_at
             )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error

@@ -107,7 +107,12 @@ class RequestPersistentDeploymentHandler:
                 "deployment_not_eligible", error.message, kind="conflict"
             ) from error
         await self._deployments.add(deployment)
-        await self._scheduler.schedule(deployment.id, deployment.generation, available_at=now)
+        await self._scheduler.schedule(
+            deployment.id,
+            deployment.generation,
+            execution_strategy=deployment.execution_strategy,
+            available_at=now,
+        )
         return DeploymentAccepted(
             deployment_id=deployment.id,
             environment_id=command.environment_id,

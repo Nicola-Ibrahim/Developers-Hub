@@ -118,7 +118,7 @@ class Stores:
         self.environment_repository = EnvironmentStore(instance)
         self.deployment_repository = DeploymentStore(self, capacity)
 
-    async def schedule(self, deployment_id, generation, *, available_at):
+    async def schedule(self, deployment_id, generation, *, execution_strategy=None, available_at):
         self.scheduled.append((deployment_id, generation, available_at))
 
 

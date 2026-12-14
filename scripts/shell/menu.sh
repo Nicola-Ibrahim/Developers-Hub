@@ -34,8 +34,8 @@ menu_choose() {
     esac
     width=$((width - 4))
     case "$title" in
-      DevOps\ Hub*|Devops\ Hub*|DEVOPS\ HUB*) display_title="$title" ;;
-      *) display_title="DEVOPS HUB | $title" ;;
+      Ownlayer*|OWNLAYER*) display_title="$title" ;;
+      *) display_title="OWNLAYER | $title" ;;
     esac
     display_title=${display_title:0:$((width - 2))}
     printf '\n' >&2

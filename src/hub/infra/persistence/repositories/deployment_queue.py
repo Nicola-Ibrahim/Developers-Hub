@@ -249,7 +249,11 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                     )
                 if available_at is not None:
                     await enqueue_deployment_execution(
-                        session, deployment.id, deployment.generation, available_at
+                        session,
+                        deployment.id,
+                        deployment.generation,
+                        deployment.execution_strategy,
+                        available_at,
                     )
                 return True
         except SQLAlchemyError as error:
@@ -335,6 +339,16 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                     onboarding=(
                         None if onboarding_row is None else onboarding_from_row(onboarding_row)
                     ),
+                    active_release=(
+                        None
+                        if build_service_id is None or row.project_environment_id is None
+                        else await self._active_release(
+                            session,
+                            project_id=row.project_id,
+                            service_id=build_service_id,
+                            environment_id=row.project_environment_id,
+                        )
+                    ),
                 )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error
@@ -350,6 +364,21 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
     ) -> bool:
         try:
             async with self._sessions() as session, session.begin():
+                if active_release is not None:
+                    current_release = await session.scalar(
+                        select(ActiveServiceReleaseRow)
+                        .where(
+                            ActiveServiceReleaseRow.project_id == active_release.project_id,
+                            ActiveServiceReleaseRow.service_id == active_release.service_id,
+                            ActiveServiceReleaseRow.environment_id == active_release.environment_id,
+                        )
+                        .with_for_update()
+                    )
+                    if (
+                        current_release is not None
+                        and current_release.accepted_at >= active_release.accepted_at
+                    ):
+                        return False
                 onboarding_row = None
                 if onboarding is not None:
                     expected_onboarding = expected.onboarding
@@ -402,13 +431,13 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                 if active != (next_observation_at is not None):
                     return False
                 if deployment.status is DeploymentStatus.READY:
-                    if (
-                        active_release is None
-                        or expected.service_id is None
+                    if active_release is not None and (
+                        expected.service_id is None
                         or active_release.service_id != expected.service_id
                         or active_release.project_id != deployment.project_id
                         or active_release.environment_id != deployment.project_environment_id
                         or active_release.deployment_id != deployment.id
+                        or active_release.accepted_at != deployment.created_at
                     ):
                         return False
                 elif active_release is not None:
@@ -432,6 +461,7 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                         environment_id=active_release.environment_id,
                         deployment_id=active_release.deployment_id,
                         activated_at=active_release.activated_at,
+                        accepted_at=active_release.accepted_at,
                     )
                     await session.execute(
                         statement.on_conflict_do_update(
@@ -443,7 +473,11 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
                             set_={
                                 "deployment_id": statement.excluded.deployment_id,
                                 "activated_at": statement.excluded.activated_at,
+                                "accepted_at": statement.excluded.accepted_at,
                             },
+                            where=(
+                                statement.excluded.accepted_at > ActiveServiceReleaseRow.accepted_at
+                            ),
                         )
                     )
                 if onboarding_row is not None:
@@ -531,6 +565,26 @@ class SQLAlchemyDeploymentExecutionQueue(DeploymentExecutionQueue):
             )
         )
         return environment_instance_from_rows(row, resources, deployments)
+
+    @staticmethod
+    async def _active_release(
+        session: AsyncSession,
+        *,
+        project_id: UUID,
+        service_id: UUID,
+        environment_id: UUID,
+    ) -> ActiveServiceRelease | None:
+        row = await session.get(ActiveServiceReleaseRow, (project_id, service_id, environment_id))
+        if row is None:
+            return None
+        return ActiveServiceRelease(
+            project_id=row.project_id,
+            service_id=row.service_id,
+            environment_id=row.environment_id,
+            deployment_id=row.deployment_id,
+            activated_at=row.activated_at,
+            accepted_at=row.accepted_at,
+        )
 
     @staticmethod
     def _apply(deployment: Deployment, row: DeploymentRow) -> None:

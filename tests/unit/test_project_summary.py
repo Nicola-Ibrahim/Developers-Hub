@@ -93,6 +93,7 @@ def test_project_summary_composes_scoped_services_and_active_release():
         environment_id,
         deployment_id,
         datetime(2026, 1, 2, tzinfo=UTC),
+        datetime(2026, 1, 1, tzinfo=UTC),
     )
     services = _Services(service, release)
     handler = GetProjectSummaryHandler(

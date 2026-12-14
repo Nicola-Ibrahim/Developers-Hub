@@ -245,7 +245,7 @@ class DeveloperCommandTests(unittest.TestCase):
                 timeout=5,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stderr.count("DEVOPS HUB | Developer workspace"), 1)
+            self.assertEqual(result.stderr.count("OWNLAYER | Developer workspace"), 1)
             self.assertFalse(self.log.exists())
         result = subprocess.run(
             ["bash", str(self.root / "scripts/dev.sh"), "menu"],
@@ -257,7 +257,7 @@ class DeveloperCommandTests(unittest.TestCase):
             timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr.count("DEVOPS HUB | Developer workspace"), 2)
+        self.assertEqual(result.stderr.count("OWNLAYER | Developer workspace"), 2)
 
     def test_docker_menu_starts_full_platform_and_returns_with_back(self):
         result = subprocess.run(

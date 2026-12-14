@@ -100,7 +100,12 @@ class RetryBuildHandler:
                 "Environment state changed; retry the operation",
                 kind="conflict",
             )
-        await self._scheduler.schedule(retried.id, retried.generation, available_at=now)
+        await self._scheduler.schedule(
+            retried.id,
+            retried.generation,
+            execution_strategy=retried.execution_strategy,
+            available_at=now,
+        )
         return BuildRetried(
             build_id=retried.id,
             status=retried.status,

@@ -151,7 +151,7 @@ class DeploymentRow(Base):
     project_environment_id: Mapped[UUID | None] = mapped_column(nullable=True)
     repository_id: Mapped[UUID] = mapped_column(ForeignKey("connected_repositories.id"))
     build_id: Mapped[UUID] = mapped_column(ForeignKey("builds.id"))
-    target_id: Mapped[str] = mapped_column(String(100))
+    target_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     artifact: Mapped[dict[str, object]] = mapped_column(JSONB)
     specification: Mapped[dict[str, object]] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(20))

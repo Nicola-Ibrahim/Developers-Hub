@@ -83,3 +83,4 @@ class ActiveServiceReleaseRow(Base):
     environment_id: Mapped[UUID] = mapped_column(primary_key=True)
     deployment_id: Mapped[UUID] = mapped_column(nullable=False)
     activated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

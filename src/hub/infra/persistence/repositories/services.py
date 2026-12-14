@@ -48,6 +48,7 @@ class SQLAlchemyServiceRepository(ServiceRepository):
                     environment_id=row.environment_id,
                     deployment_id=row.deployment_id,
                     activated_at=row.activated_at,
+                    accepted_at=row.accepted_at,
                 )
                 for row in rows
             )

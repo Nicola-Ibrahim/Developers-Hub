@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from backend_settings import BackendSettings
 from hub.infra.credentials_provider import ResourceCredentialProvider
 from hub.infra.delivery.registry_auth import is_aws_ecr_registry
+from hub.infra.taskiq_runtime import HubTaskiqRuntimeProvider
 from hub.infra.worker_provider import ResourceWorkerProvider
 from shared.backend.providers import RuntimeContext
 from shared.db.providers import DatabaseProvider, ExternalDatabase
 from shared.db.settings import DatabaseSettings
-from shared.taskiq.provider import TaskiqRuntimeProvider
 
 
 class WorkerBackendSettings(BackendSettings):
@@ -113,7 +113,7 @@ def make_worker_container(
         ResourceCredentialProvider(),
         ResourceWorkerProvider(),
         TaskiqProvider(),
-        TaskiqRuntimeProvider(),
+        HubTaskiqRuntimeProvider(),
         *overrides,
         context=context,
         lock_factory=asyncio.Lock,

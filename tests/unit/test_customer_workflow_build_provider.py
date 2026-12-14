@@ -182,7 +182,7 @@ def test_observation_requires_completed_correlated_run_and_successful_digest(mon
             conclusion="success",
             event="workflow_dispatch",
             branch="main",
-            commit_sha=build.source_revision.commit_sha,
+            commit_sha="c" * 40,
             web_url="https://github.com/example/api/actions/runs/98765",
             created_at=NOW,
             updated_at=NOW,
@@ -217,7 +217,7 @@ def test_observation_requires_completed_correlated_run_and_successful_digest(mon
     assert result.image_digest == IMAGE_DIGEST
 
 
-def test_observation_does_not_accept_a_run_for_another_revision(monkeypatch):
+def test_observation_rejects_a_run_with_another_operation_identity(monkeypatch):
     build = customer_build()
     github = GitHubFake()
     github.runs = (
@@ -227,12 +227,12 @@ def test_observation_does_not_accept_a_run_for_another_revision(monkeypatch):
             workflow_name="Developers-Hub build",
             display_title=f"Developers-Hub build {build.id} {build.id}",
             operation_id=build.id,
-            build_id=build.id,
+            build_id=uuid4(),
             status="completed",
             conclusion="success",
             event="workflow_dispatch",
             branch="main",
-            commit_sha="b" * 40,
+            commit_sha="c" * 40,
             web_url="https://github.com/example/api/actions/runs/98765",
             created_at=NOW,
             updated_at=NOW,
@@ -262,7 +262,7 @@ def test_cancel_targets_only_the_persisted_external_workflow_run(monkeypatch):
             conclusion=None,
             event="workflow_dispatch",
             branch="main",
-            commit_sha=cancelled.source_revision.commit_sha,
+            commit_sha="c" * 40,
             web_url="https://github.com/example/api/actions/runs/98765",
             created_at=NOW,
             updated_at=NOW,

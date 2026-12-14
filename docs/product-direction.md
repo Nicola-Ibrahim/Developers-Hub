@@ -1,12 +1,12 @@
-# Developers-Hub — Customer-Owned Hosting Platform Transformation
+# Ownlayer — Customer-Owned Hosting Platform Transformation
 
 ## 1. Objective
 
-Transform the existing Developers-Hub backend into a self-service hosting and DevOps automation platform for individual developers and small development teams.
+Transform the existing Ownlayer backend into a self-service hosting and DevOps automation platform for individual developers and small development teams.
 
 The platform should help customers transform existing application source code into a deployed, maintainable software system running on infrastructure they own.
 
-Unlike a conventional PaaS, Developers-Hub should not require customers to host applications on infrastructure owned by the platform.
+Unlike a conventional PaaS, Ownlayer should not require customers to host applications on infrastructure owned by the platform.
 
 Customers should retain ownership of:
 
@@ -18,9 +18,9 @@ Customers should retain ownership of:
 - Terraform configuration and state.
 - Application databases and persistent data.
 
-Developers-Hub provides onboarding, infrastructure automation, configuration generation, deployment management, operational visibility, and optional managed development capabilities.
+Ownlayer provides onboarding, infrastructure automation, configuration generation, deployment management, operational visibility, and optional managed development capabilities.
 
-A customer should be able to stop using Developers-Hub without losing their application, infrastructure, deployment pipeline, or data.
+A customer should be able to stop using Ownlayer without losing their application, infrastructure, deployment pipeline, or data.
 
 ## 2. Finalized product decisions
 
@@ -415,7 +415,7 @@ Production databases must never be automatically deleted because:
 - A deployment fails.
 - An application is updated.
 - A preview expires.
-- A customer disconnects Developers-Hub.
+- A customer disconnects Ownlayer.
 - A subscription or platform membership ends.
 
 Review every expiration, reconciliation, cleanup, and deletion path to ensure persistent resources cannot enter preview cleanup accidentally.
@@ -470,7 +470,7 @@ A registered target should contain appropriate information such as:
 
 Do not store raw passwords, SSH private keys, provider tokens, or other sensitive values inside ordinary public domain representations.
 
-Global settings should configure Developers-Hub's own runtime and platform-operated capabilities.
+Global settings should configure Ownlayer's own runtime and platform-operated capabilities.
 
 Customer infrastructure configuration must not require changing environment variables or restarting Hub.
 
@@ -718,7 +718,7 @@ Keep it declarative and narrowly scoped.
 
 Do not place actual credentials, sensitive connection strings, private keys, or Terraform state inside generated repository files.
 
-Generated configurations should remain understandable and executable by the customer without Developers-Hub.
+Generated configurations should remain understandable and executable by the customer without Ownlayer.
 
 Avoid proprietary deployment mechanisms that prevent customer independence.
 
@@ -732,7 +732,7 @@ infrastructure/ansible/requirements.yml
 infrastructure/scripts/
 ```
 
-The existing Ansible roles primarily configure Developers-Hub's own hosting infrastructure.
+The existing Ansible roles primarily configure Ownlayer's own hosting infrastructure.
 
 Do not directly apply them to customer servers without review.
 
@@ -884,7 +884,7 @@ Retain the existing implementations for:
 - Provider reconciliation.
 - Automatic cleanup.
 
-These become additional development capabilities within Developers-Hub rather than its primary hosting model.
+These become additional development capabilities within Ownlayer rather than its primary hosting model.
 
 Keep the existing AWS EC2 and RDS adapters, but do not enable them automatically for customers.
 
@@ -1110,7 +1110,7 @@ Do not allow arbitrary customer-provided Terraform configuration to execute agai
 
 Do not let Terraform and direct provider adapters independently manage the same infrastructure resources.
 
-Preserve the existing Terraform configuration used to host Developers-Hub.
+Preserve the existing Terraform configuration used to host Ownlayer.
 
 Extract reusable patterns later without conflating platform infrastructure and customer infrastructure.
 
@@ -1395,7 +1395,7 @@ The initial deployment may have brief application downtime. Do not claim high av
 
 Customer independence is an explicit product requirement.
 
-Support disconnecting Developers-Hub management without automatically destroying the customer's application.
+Support disconnecting Ownlayer management without automatically destroying the customer's application.
 
 Document and expose:
 
@@ -1408,7 +1408,7 @@ Document and expose:
 - Credential ownership.
 - Management-access revocation.
 
-The generated GitHub Actions pipeline should remain executable without contacting Developers-Hub.
+The generated GitHub Actions pipeline should remain executable without contacting Ownlayer.
 
 If any management credential or service is required after handover, disclose that dependency and provide a migration or replacement procedure.
 
@@ -1659,4 +1659,4 @@ Do not invent customer credentials, GitHub permissions, server addresses, regist
 
 When real external infrastructure is unavailable, document the verification blocker and keep unverified capabilities disabled.
 
-The final product must provide a coherent customer onboarding and hosting experience while preserving the valuable engineering foundations already implemented in Developers-Hub.
+The final product must provide a coherent customer onboarding and hosting experience while preserving the valuable engineering foundations already implemented in Ownlayer.

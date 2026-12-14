@@ -1,6 +1,7 @@
 """Taskiq scheduler entry point loading task registrations from each context."""
 
 from hub.infra.delivery import build_tasks, deployment_tasks, environment_tasks  # noqa: F401
+from hub.infra.integrations import source_preparation_tasks  # noqa: F401
 from hub.infra.provisioning.workers import (  # noqa: F401
     resource_tasks,
 )

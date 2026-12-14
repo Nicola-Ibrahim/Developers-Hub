@@ -20,6 +20,8 @@ class ProjectOnboardingResult(BaseModel):
     project_id: UUID
     stage: ProjectOnboardingStage
     revision: int
+    source_preparation_id: UUID | None
+    source_commit_sha: str | None
     blueprint_id: str | None
     blueprint_version: str | None
     service_id: UUID | None
@@ -103,6 +105,8 @@ def project_onboarding_result(onboarding: ProjectOnboarding) -> ProjectOnboardin
         project_id=onboarding.project_id,
         stage=onboarding.stage,
         revision=onboarding.revision,
+        source_preparation_id=onboarding.source_preparation_id,
+        source_commit_sha=onboarding.source_commit_sha,
         blueprint_id=None if blueprint is None else blueprint.id,
         blueprint_version=None if blueprint is None else blueprint.version,
         service_id=None if parameters is None else parameters.service_id,

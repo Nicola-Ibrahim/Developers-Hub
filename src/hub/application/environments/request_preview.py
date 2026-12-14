@@ -323,7 +323,12 @@ class RequestPreviewEnvironmentHandler:
         )
         await self._builds.add(build)
         await self._environments.add(instance)
-        await self._build_scheduler.schedule(build.id, build.generation, available_at=now)
+        await self._build_scheduler.schedule(
+            build.id,
+            build.generation,
+            execution_strategy=build.execution_strategy,
+            available_at=now,
+        )
         return self._accepted(instance, build, command.pull_request_number)
 
     @staticmethod

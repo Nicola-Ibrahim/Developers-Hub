@@ -12,6 +12,7 @@ from hub.infra.persistence.models import organizations as _organization_models
 from hub.infra.persistence.models import project as _project_models
 from hub.infra.persistence.models import resources as _platform_models
 from hub.infra.persistence.models import services as _service_models
+from hub.infra.persistence.models import source_preparation as _source_preparation_models
 from identity.infra.persistence.models import session as _identity_sessions
 from identity.infra.persistence.models import user as _identity_users
 from shared.infra.persistence.base import Base
@@ -26,6 +27,7 @@ def registered_metadata() -> MetaData:
         _identity_users,
         _platform_models,
         _service_models,
+        _source_preparation_models,
         _project_models,
         _organization_models,
         _onboarding_models,

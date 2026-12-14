@@ -1,0 +1,293 @@
+"""Transport responsibilities for the GitHub REST provider."""
+
+import asyncio
+import base64
+import json
+import re
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
+
+import httpx
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from hub.application.interfaces.delivery import GitHubPullRequest
+from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.shared.errors import HubApplicationError
+
+
+class GitHubTransport:
+    def __init__(
+        self,
+        api_url: str = "https://api.github.com",
+        *,
+        app_id: str | None = None,
+        app_private_key: str | None = None,
+    ) -> None:
+        if (app_id is None) != (app_private_key is None):
+            raise ValueError("GitHub App ID and private key must be configured together.")
+        if app_id is not None and not re.fullmatch(r"[0-9]{1,20}", app_id):
+            raise ValueError("GitHub App ID is invalid.")
+        self.api_url = api_url.rstrip("/")
+        self._app_id = app_id
+        self._private_key: rsa.RSAPrivateKey | None = None
+        if app_private_key is not None:
+            try:
+                private_key = serialization.load_pem_private_key(
+                    app_private_key.encode("utf-8"), password=None
+                )
+            except (TypeError, ValueError) as error:
+                raise ValueError("GitHub App private key is invalid.") from error
+            if not isinstance(private_key, rsa.RSAPrivateKey):
+                raise ValueError("GitHub App private key must use RSA.")
+            self._private_key = private_key
+        self._installation_tokens: dict[int, tuple[str, datetime]] = {}
+        self._installation_token_lock = asyncio.Lock()
+
+    @staticmethod
+    def _identifier(value: object) -> str:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return value
+        raise GitHubTransport._invalid_response()
+
+    @staticmethod
+    def _string(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    @staticmethod
+    def _optional_string(value: object) -> str | None:
+        return value if isinstance(value, str) else None
+
+    @staticmethod
+    def _required_string(value: object) -> str:
+        if isinstance(value, str) and value.strip():
+            return value
+        raise GitHubTransport._invalid_response()
+
+    @staticmethod
+    def _https(value: object) -> str:
+        if isinstance(value, str) and value.startswith("https://"):
+            return value
+        raise GitHubTransport._invalid_response()
+
+    @classmethod
+    def _optional_https(cls, value: object) -> str | None:
+        return None if value is None else cls._https(value)
+
+    @staticmethod
+    def _datetime(value: object) -> datetime:
+        if isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    return parsed
+            except ValueError:
+                pass
+        raise GitHubTransport._invalid_response()
+
+    async def _request(
+        self,
+        credential: ProviderCredential,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str | int | bool] | None = None,
+        json: dict[str, object] | None = None,
+        expected: set[int] | None = None,
+    ) -> dict[str, object] | list[object]:
+        client, headers = await self._client(credential)
+        async with client:
+            try:
+                response = await client.request(
+                    method, path, headers=headers, params=params, json=json
+                )
+            except httpx.HTTPError as error:
+                raise HubApplicationError(
+                    "provider_unavailable", "GitHub is unavailable", kind="unavailable"
+                ) from error
+        self._check(response, expected)
+        if response.status_code == 204:
+            return {}
+        try:
+            data = response.json()
+        except ValueError as error:
+            raise self._invalid_response() from error
+        if not isinstance(data, dict | list):
+            raise self._invalid_response()
+        return data
+
+    async def _client(
+        self, credential: ProviderCredential, *, follow_redirects: bool = False
+    ) -> tuple[httpx.AsyncClient, dict[str, str]]:
+        if not isinstance(credential, ProviderCredential):
+            raise HubApplicationError(
+                "connector_unavailable", "GitHub connector is unavailable", kind="unavailable"
+            )
+        if credential.access_token is not None:
+            token = credential.access_token
+        elif credential.installation_id is not None:
+            token = await self._installation_access_token(credential.installation_id)
+        else:
+            raise HubApplicationError(
+                "connector_unavailable", "GitHub connector is unavailable", kind="unavailable"
+            )
+        return httpx.AsyncClient(
+            base_url=self.api_url, timeout=20.0, follow_redirects=follow_redirects
+        ), {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    async def _installation_access_token(self, installation_id: int) -> str:
+        if (
+            isinstance(installation_id, bool)
+            or not isinstance(installation_id, int)
+            or not 1 <= installation_id <= 9_223_372_036_854_775_807
+        ):
+            raise HubApplicationError(
+                "connector_credential_invalid", "GitHub installation is invalid", kind="invalid"
+            )
+        now = datetime.now(UTC)
+        async with self._installation_token_lock:
+            cached = self._installation_tokens.get(installation_id)
+            if cached is not None and cached[1] > now + timedelta(minutes=1):
+                return cached[0]
+            client = httpx.AsyncClient(base_url=self.api_url, timeout=20.0)
+            try:
+                response = await client.post(
+                    f"/app/installations/{installation_id}/access_tokens",
+                    headers=self._app_headers(),
+                )
+            except httpx.HTTPError as error:
+                raise HubApplicationError(
+                    "provider_unavailable", "GitHub is unavailable", kind="unavailable"
+                ) from error
+            finally:
+                await client.aclose()
+            self._check(response, {201})
+            try:
+                payload = self._object(response.json())
+                token = payload.get("token")
+                expires_at = self._datetime(payload.get("expires_at"))
+            except (HubApplicationError, ValueError) as error:
+                raise self._invalid_response() from error
+            if not isinstance(token, str) or not token or expires_at <= now:
+                raise self._invalid_response()
+            self._installation_tokens[installation_id] = (token, expires_at)
+            return token
+
+    def _app_headers(self) -> dict[str, str]:
+        if self._app_id is None or self._private_key is None:
+            raise HubApplicationError(
+                "github_app_not_configured",
+                "GitHub App authentication is not configured",
+                kind="unavailable",
+            )
+        issued_at = int(time.time()) - 60
+        header = self._base64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        claims = self._base64url(
+            json.dumps(
+                {"iat": issued_at, "exp": issued_at + 540, "iss": self._app_id},
+                separators=(",", ":"),
+            ).encode()
+        )
+        signing_input = f"{header}.{claims}".encode("ascii")
+        signature = self._private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+        return {
+            "Authorization": f"Bearer {header}.{claims}.{self._base64url(signature)}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    @staticmethod
+    def _base64url(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+    @staticmethod
+    def _check(response: httpx.Response, expected: set[int] | None = None) -> None:
+        expected = expected or {200}
+        if response.status_code in expected:
+            return
+        if response.status_code == 404:
+            raise HubApplicationError(
+                "provider_resource_not_found", "GitHub resource was not found", kind="not_found"
+            )
+        if response.status_code in {401, 403}:
+            raise HubApplicationError(
+                "provider_access_denied", "GitHub denied connector access", kind="forbidden"
+            )
+        if response.status_code == 422:
+            raise HubApplicationError(
+                "provider_request_invalid", "GitHub rejected the request", kind="invalid"
+            )
+        raise HubApplicationError(
+            "provider_unavailable", "GitHub request could not be completed", kind="upstream_failure"
+        )
+
+    @staticmethod
+    def _items(data: dict[str, object] | list[object], key: str) -> tuple[dict[str, object], ...]:
+        rows = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+            raise GitHubTransport._invalid_response()
+        return tuple(rows)
+
+    @staticmethod
+    def _object(data: dict[str, object] | list[object]) -> dict[str, object]:
+        if not isinstance(data, dict):
+            raise GitHubTransport._invalid_response()
+        return data
+
+    @staticmethod
+    def _invalid_response() -> HubApplicationError:
+        return HubApplicationError(
+            "provider_response_invalid", "GitHub response was invalid", kind="upstream_failure"
+        )
+
+    @staticmethod
+    def _list_too_large() -> HubApplicationError:
+        return HubApplicationError(
+            "provider_list_too_large",
+            "GitHub collection exceeds the supported pagination limit",
+            kind="response_too_large",
+        )
+
+    @classmethod
+    def _pull_request(cls, row: dict[str, object]) -> GitHubPullRequest:
+        head = row.get("head")
+        if not isinstance(head, dict):
+            raise cls._invalid_response()
+        number = row.get("number")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise cls._invalid_response()
+        state = row.get("state")
+        if state == "open":
+            parsed_state = "open"
+        elif state == "closed":
+            parsed_state = "closed"
+        else:
+            raise cls._invalid_response()
+        commit_sha = head.get("sha")
+        if not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", commit_sha):
+            raise cls._invalid_response()
+        return GitHubPullRequest(
+            number=number,
+            title=cls._required_string(row.get("title")),
+            state=cast(Literal["open", "closed"], parsed_state),
+            head_branch=cls._required_string(head.get("ref")),
+            head_commit_sha=commit_sha,
+            web_url=cls._https(row.get("html_url")),
+            created_at=cls._datetime(row.get("created_at")),
+            updated_at=cls._datetime(row.get("updated_at")),
+        )
+
+    @staticmethod
+    def _archive_too_large() -> HubApplicationError:
+        return HubApplicationError(
+            "source_archive_too_large",
+            "Repository source exceeds size limits",
+            kind="response_too_large",
+        )

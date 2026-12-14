@@ -96,6 +96,38 @@ test_source_archive_rejects_missing_repository_fact if {
 	not result
 }
 
+test_project_admin_can_request_durable_source_preparation_for_existing_repository if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "delivery.source_preparations.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1", "exists": true}}
+}
+
+test_developer_editor_can_request_durable_source_preparation if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.source_preparations.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1", "exists": true, "repository_role": "editor"}}
+}
+
+test_developer_viewer_cannot_request_durable_source_preparation if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.source_preparations.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1", "exists": true, "repository_role": "viewer"}}
+	not result
+}
+
+test_source_preparation_request_requires_existing_repository_and_membership if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "delivery.source_preparations.request", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p1"}}
+	not result
+}
+
+test_project_member_can_read_only_their_existing_preparation if {
+	allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "developer"}, "action": "delivery.source_preparations.get", "requested_project_id": "p1", "resource": {"kind": "source_preparation", "project_id": "p1", "exists": true, "repository_role": "viewer"}}
+}
+
+test_source_preparation_read_rejects_missing_target_or_membership if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "delivery.source_preparations.get", "requested_project_id": "p1", "resource": {"kind": "source_preparation", "project_id": "p1"}}
+	not result
+}
+
+test_source_preparation_read_rejects_cross_project_target if {
+	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "delivery.source_preparations.get", "requested_project_id": "p1", "resource": {"kind": "source_preparation", "project_id": "p2", "exists": true}}
+	not result
+}
+
 test_source_archive_rejects_cross_project_repository if {
 	result := allow with input as {"subject": {"id": "u1", "type": "user", "project_role": "admin"}, "action": "delivery.source_archives.get", "requested_project_id": "p1", "resource": {"kind": "repository", "project_id": "p2", "exists": true}}
 	not result
