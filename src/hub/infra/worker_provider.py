@@ -6,11 +6,12 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend_settings import BackendSettings
-from hub.application.delivery.process_build import BuildWorkerHandler
-from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
-from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
-from hub.application.delivery.process_deployment import DeploymentWorkerHandler
-from hub.application.integrations.process_source_preparation import ProcessSourcePreparationHandler
+from hub.application.delivery.builds.process_build import BuildWorkerHandler
+from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.deployments.process_customer_deployment import (
+    CustomerWorkflowDeploymentWorker,
+)
+from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
     BuildSourceProvider,
@@ -22,7 +23,6 @@ from hub.application.interfaces.delivery import (
     DeploymentRuntimeEnvironmentReader,
     ImageBuilder,
 )
-from hub.application.interfaces.integrations import GitHubProvider, ProviderCredentialCipher
 from hub.application.interfaces.provisioning import (
     ComputeProvider,
     DatabaseCredentialGenerator,
@@ -30,10 +30,12 @@ from hub.application.interfaces.provisioning import (
     ProvisioningQueue,
     ResourceCredentialCipher,
 )
+from hub.application.interfaces.source_control import GitHubProvider
 from hub.application.interfaces.source_preparation import SourcePreparationExecutionQueue
 from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
 )
+from hub.application.source_control.source.process import ProcessSourcePreparationHandler
 from hub.domain.delivery.build import BuildRetryPolicy
 from hub.domain.delivery.deployment import DeploymentRetryPolicy
 from hub.domain.resources.capacity import Capacity
@@ -55,7 +57,6 @@ from hub.infra.delivery.registry_auth import (
     aws_ecr_registry_identity,
 )
 from hub.infra.delivery.runtime_environment import SQLAlchemyDeploymentRuntimeEnvironmentReader
-from hub.infra.github import GitHubProviderAdapter
 from hub.infra.persistence.repositories.build_queue import SQLAlchemyBuildExecutionQueue
 from hub.infra.persistence.repositories.deployment_queue import (
     SQLAlchemyDeploymentExecutionQueue,
@@ -72,8 +73,8 @@ from hub.infra.provisioning.adapters.aws_ec2_vm import AwsEc2VirtualMachineProvi
 from hub.infra.provisioning.adapters.aws_rds_postgres import AwsRdsPostgresProvider
 from hub.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from hub.infra.security.credentials import SecureDatabaseCredentialGenerator
-from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
+from hub.infra.source_control.github.adapter import GitHubAdapter
 
 
 def _registry_authenticator(
@@ -177,9 +178,8 @@ class ResourceWorkerProvider(Provider):
     def source_preparation_execution_queue(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
     ) -> SQLAlchemySourcePreparationExecutionQueue:
-        return SQLAlchemySourcePreparationExecutionQueue(sessions, cipher)
+        return SQLAlchemySourcePreparationExecutionQueue(sessions)
 
     @provide(scope=Scope.APP, provides=DeploymentRuntimeEnvironmentReader)
     def deployment_runtime_environment_reader(
@@ -263,20 +263,9 @@ class ResourceWorkerProvider(Provider):
         finally:
             provider.close()
 
-    @provide(scope=Scope.APP)
-    def provider_credential_cipher(
-        self, settings: BackendSettings
-    ) -> ProviderCredentialCipher | None:
-        if settings.provider_credential_key is None or settings.provider_credential_key_id is None:
-            return None
-        return FernetProviderCredentialCipher(
-            settings.provider_credential_key.get_secret_value(),
-            settings.provider_credential_key_id,
-        )
-
     @provide(scope=Scope.APP, provides=GitHubProvider)
     def github_provider(self, settings: BackendSettings) -> GitHubProvider:
-        return GitHubProviderAdapter(
+        return GitHubAdapter(
             settings.github_api_url,
             app_id=settings.github_app_id,
             app_private_key=(
@@ -284,34 +273,38 @@ class ResourceWorkerProvider(Provider):
                 if settings.github_app_private_key is not None
                 else None
             ),
+            oauth_client_id=settings.github_client_id,
+            oauth_client_secret=(
+                settings.github_client_secret.get_secret_value()
+                if settings.github_client_secret is not None
+                else None
+            ),
+            oauth_callback_url=settings.github_callback_url,
         )
 
     @provide(scope=Scope.APP, provides=BuildSourceProvider)
     def build_source_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
         github: GitHubProvider,
     ) -> BuildSourceProvider:
-        return GitHubBuildSourceProvider(sessions, cipher, github)
+        return GitHubBuildSourceProvider(sessions, github)
 
     @provide(scope=Scope.APP, provides=CustomerWorkflowBuildProvider)
     def customer_workflow_build_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
         github: GitHubProvider,
     ) -> GitHubActionsBuildProvider:
-        return GitHubActionsBuildProvider(sessions, cipher, github)
+        return GitHubActionsBuildProvider(sessions, github)
 
     @provide(scope=Scope.APP, provides=CustomerWorkflowDeploymentProvider)
     def customer_workflow_deployment_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
         github: GitHubProvider,
     ) -> GitHubActionsDeploymentProvider:
-        return GitHubActionsDeploymentProvider(sessions, cipher, github)
+        return GitHubActionsDeploymentProvider(sessions, github)
 
     @provide(scope=Scope.REQUEST)
     def build_worker_handler(

@@ -7,14 +7,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
-from hub.application.integrations.publish_source_import import (
+from hub.application.interfaces.source_control import GitHubInstallation, GitHubRepository
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.source.import_source import (
     PublishSourceImportCommand,
     PublishSourceImportHandler,
 )
-from hub.application.interfaces.integrations import GitHubRepository, ProviderCredential
-from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
 
 
 def archive_bytes(files: dict[str, bytes]) -> bytes:
@@ -30,12 +30,16 @@ def test_publish_import_requires_exact_review_and_persists_connected_repository(
     import_id = uuid4()
     archive = archive_bytes({"src/main.py": b"app = 'safe'\n", ".env": b"SECRET=hidden"})
     integrations = AsyncMock()
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", owner_id
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        owner_id,
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="provider-secret"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     integrations.get_repository_by_provider_id.return_value = None
     integrations.connect_repository.return_value = True
 
@@ -77,12 +81,16 @@ def test_publish_import_requires_review_decision_for_sensitive_files():
     project_id, connector_id = uuid4(), uuid4()
     archive = archive_bytes({"main.py": b"ok", ".env": b"SECRET=hidden"})
     integrations = AsyncMock()
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", uuid4()
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="provider-secret"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     command = PublishSourceImportCommand(
         project_id=project_id,
@@ -108,12 +116,16 @@ def test_publish_import_requires_explicit_acknowledgement_for_provider_workflows
         {".github/workflows/deploy.yml": b"name: deploy", "main.py": b"app = True"}
     )
     integrations = AsyncMock()
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", uuid4()
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="provider-secret"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     github.import_private_repository.return_value = GitHubRepository(
         provider_repository_id="123",
@@ -150,12 +162,16 @@ def test_publish_import_rejects_archive_different_from_review_before_provider_wr
     project_id, connector_id = uuid4(), uuid4()
     archive = archive_bytes({"main.py": b"changed"})
     integrations = AsyncMock()
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", uuid4()
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="provider-secret"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     command = PublishSourceImportCommand(
         project_id=project_id,

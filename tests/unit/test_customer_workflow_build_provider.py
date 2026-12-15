@@ -11,7 +11,7 @@ from hub.application.interfaces.delivery import (
     GitHubWorkflow,
     GitHubWorkflowRun,
 )
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.domain.delivery.build import Build
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.delivery.specification import (
@@ -19,8 +19,8 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from hub.infra.delivery.github_actions_build import GitHubActionsBuildProvider
 
 NOW = datetime(2026, 12, 12, tzinfo=UTC)
@@ -56,19 +56,19 @@ def customer_build() -> Build:
     )
 
 
-class IntegrationRepositoryFake:
-    def __init__(self, _session, _cipher) -> None:
+class SourceControlRepositoryFake:
+    def __init__(self, _session) -> None:
         self.connector_id = uuid4()
-        self.repository: Repository | None = None
+        self.repository: ConnectedRepository | None = None
         self.project_id = None
 
     async def get_repository_state(self, *, project_id, repository_id):
         self.project_id = project_id
-        self.repository = Repository(
+        self.repository = ConnectedRepository(
             id=repository_id,
             project_id=project_id,
-            integration_id=self.connector_id,
-            provider=Provider.GITHUB,
+            connection_id=self.connector_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="123456",
             slug=RepositorySlug("example/api"),
             web_url="https://github.com/example/api",
@@ -76,14 +76,22 @@ class IntegrationRepositoryFake:
         )
         return self.repository
 
-    async def get_provider_integration(self, *, project_id, connector_id):
+    async def get_source_control_connection(self, *, project_id, connector_id):
         assert project_id == self.project_id
-        return ProviderIntegration(connector_id, project_id, Provider.GITHUB, "example", uuid4())
+        return SourceControlConnection(
+            connector_id,
+            project_id,
+            SourceControlProvider.GITHUB,
+            "example",
+            uuid4(),
+            installation_id=456,
+            account_id=789,
+        )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
+    async def get_installation(self, *, project_id, connector_id):
         assert project_id == self.project_id
         assert connector_id == self.connector_id
-        return ProviderCredential(access_token="credential")
+        return GitHubInstallation(installation_id=456)
 
 
 class GitHubFake:
@@ -121,13 +129,13 @@ class GitHubFake:
 
 
 def make_provider(monkeypatch, github: GitHubFake):
-    repository = IntegrationRepositoryFake(None, None)
+    repository = SourceControlRepositoryFake(None)
 
-    def repository_factory(_session, _cipher):
+    def repository_factory(_session):
         return repository
 
     monkeypatch.setattr(
-        "hub.infra.delivery.github_actions_build.SQLAlchemyIntegrationRepository",
+        "hub.infra.delivery.github_actions_build.SQLAlchemySourceControlRepository",
         repository_factory,
     )
 
@@ -143,7 +151,7 @@ def make_provider(monkeypatch, github: GitHubFake):
         def __call__(self):
             return session_context()
 
-    return GitHubActionsBuildProvider(Sessions(), None, github), repository
+    return GitHubActionsBuildProvider(Sessions(), github), repository
 
 
 def test_dispatch_targets_generated_workflow_and_pins_accepted_inputs(monkeypatch):
@@ -156,7 +164,7 @@ def test_dispatch_targets_generated_workflow_and_pins_accepted_inputs(monkeypatc
     assert repository.repository is not None
     assert len(github.dispatched) == 1
     credential, slug, workflow_id, branch, inputs = github.dispatched[0]
-    assert credential == ProviderCredential(access_token="credential")
+    assert credential == GitHubInstallation(installation_id=456)
     assert (slug, workflow_id, branch) == ("example/api", "456", "main")
     assert inputs == {
         "operation_id": str(build.id),

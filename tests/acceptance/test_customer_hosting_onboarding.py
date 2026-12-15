@@ -6,25 +6,38 @@ from io import BytesIO
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
-from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
-from hub.application.delivery.promote_deployment import (
+from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.builds.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.delivery.deployments.process_customer_deployment import (
+    CustomerWorkflowDeploymentWorker,
+)
+from hub.application.delivery.deployments.promote_deployment import (
     PromoteDeploymentCommand,
     PromoteDeploymentHandler,
 )
-from hub.application.delivery.request_build import RequestBuildCommand, RequestBuildHandler
-from hub.application.delivery.request_persistent_deployment import (
+from hub.application.delivery.deployments.request_persistent_deployment import (
     RequestPersistentDeploymentCommand,
     RequestPersistentDeploymentHandler,
 )
-from hub.application.infrastructure.configure_server import (
+from hub.application.hosting.accept_merged_configuration import (
+    AcceptMergedConfigurationCommand,
+    AcceptMergedConfigurationHandler,
+)
+from hub.application.hosting.configure_deployment_environments import (
+    ConfigureDeploymentEnvironmentsCommand,
+    ConfigureDeploymentEnvironmentsHandler,
+)
+from hub.application.hosting.propose_hosting_configuration import (
+    ProposeHostingConfigurationCommand,
+    ProposeHostingConfigurationHandler,
+)
+from hub.application.hosting.select_hosting_blueprint import (
+    SelectHostingBlueprintCommand,
+    SelectHostingBlueprintHandler,
+)
+from hub.application.infrastructure.servers.configure_server import (
     ConfigureServerCommand,
     ConfigureServerHandler,
-)
-from hub.application.integrations.process_source_preparation import ProcessSourcePreparationHandler
-from hub.application.integrations.source_preparations import (
-    RequestSourcePreparationCommand,
-    RequestSourcePreparationHandler,
 )
 from hub.application.interfaces.delivery import (
     BuildTransitionCandidate,
@@ -37,33 +50,19 @@ from hub.application.interfaces.delivery import (
     GitHubSourceArchive,
 )
 from hub.application.interfaces.infrastructure import SshDeploymentKeyPair, SshPrivateKey
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.interfaces.source_preparation import SourcePreparationClaim
-from hub.application.onboarding.accept_merged_configuration import (
-    AcceptMergedConfigurationCommand,
-    AcceptMergedConfigurationHandler,
+from hub.application.source_control.source.preparation import (
+    RequestSourcePreparationCommand,
+    RequestSourcePreparationHandler,
 )
-from hub.application.onboarding.configure_deployment_environments import (
-    ConfigureDeploymentEnvironmentsCommand,
-    ConfigureDeploymentEnvironmentsHandler,
-)
-from hub.application.onboarding.propose_hosting_configuration import (
-    ProposeHostingConfigurationCommand,
-    ProposeHostingConfigurationHandler,
-)
-from hub.application.onboarding.select_hosting_blueprint import (
-    SelectHostingBlueprintCommand,
-    SelectHostingBlueprintHandler,
-)
+from hub.application.source_control.source.process import ProcessSourcePreparationHandler
 from hub.domain.delivery.deployment import ApplicationEndpoint, DeploymentStatus
-from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL_V1_2
+from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL_V1_2
 from hub.domain.infrastructure.server import CustomerServerStatus, CustomerVps, VpsInspection
 from hub.domain.infrastructure.server_configuration import (
     ServerConfigurationStatus,
 )
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
-from hub.domain.integrations.source_preparation import SourcePreparation
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
@@ -72,8 +71,11 @@ from hub.domain.projects.environment import (
 )
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.services.service import Service
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.source_preparation import SourcePreparation
 from hub.infra.hosting.renderer import FastApiVpsHostingConfigurationRenderer
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
 
 NOW = datetime.now(UTC)
 COMMIT = "a" * 40
@@ -122,11 +124,11 @@ class HostingScenario:
                 lifetime=EnvironmentLifetime.PERSISTENT,
             )
         )
-        self.repository = Repository(
+        self.repository = ConnectedRepository(
             id=self.repository_id,
             project_id=self.project_id,
-            integration_id=self.connector_id,
-            provider=Provider.GITHUB,
+            connection_id=self.connector_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="987654",
             slug=RepositorySlug("customer/hosting-acceptance"),
             web_url="https://github.com/customer/hosting-acceptance",
@@ -260,7 +262,7 @@ class SourceQueue:
             preparation=claimed,
             claim_token=token,
             repository=self.scenario.repository.slug,
-            credential=ProviderCredential(access_token="fixture-only-github-token"),
+            credential=GitHubInstallation(installation_id=456),
         )
         self.scenario.source_claim = claim
         return claim
@@ -483,25 +485,27 @@ class IntegrationStore:
             return self.scenario.repository
         return None
 
-    async def get_provider_integration(self, *, project_id, connector_id):
+    async def get_source_control_connection(self, *, project_id, connector_id):
         assert (project_id, connector_id) == (
             self.scenario.project_id,
             self.scenario.connector_id,
         )
-        return ProviderIntegration(
+        return SourceControlConnection(
             self.scenario.connector_id,
             self.scenario.project_id,
-            Provider.GITHUB,
+            SourceControlProvider.GITHUB,
             "customer",
             self.scenario.user_id,
+            installation_id=456,
+            account_id=789,
         )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
+    async def get_installation(self, *, project_id, connector_id):
         assert (project_id, connector_id) == (
             self.scenario.project_id,
             self.scenario.connector_id,
         )
-        return ProviderCredential(access_token="fixture-only-github-token")
+        return GitHubInstallation(installation_id=456)
 
 
 class ServerStore:

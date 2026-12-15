@@ -104,7 +104,7 @@ def test_resource_failure_states_require_reason_and_cannot_use_generic_status_tr
     with pytest.raises(TransitionViolation, match="Use failure behavior"):
         pending.record_status(ResourceStatus.FAILED)
     with pytest.raises(DomainError, match="failure code"):
-        pending.reject_provisioning("Provider Failure")
+        pending.reject_provisioning("SourceControlProvider Failure")
 
     failed = pending.reject_provisioning("provider_failure")
     assert failed.status is ResourceStatus.FAILED

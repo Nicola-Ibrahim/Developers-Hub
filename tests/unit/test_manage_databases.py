@@ -29,7 +29,7 @@ from hub.domain.resources.specification import DatabaseSpecification, VirtualMac
 
 
 def test_connection_handler_requires_cipher_before_sensitive_read():
-    class Repository:
+    class ConnectedRepository:
         async def connection(self, **_kwargs):
             raise AssertionError("Unauthorized connection read reached persistence")
 
@@ -37,7 +37,7 @@ def test_connection_handler_requires_cipher_before_sensitive_read():
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetDatabaseConnectionHandler(Repository(), None).execute(
+            GetDatabaseConnectionHandler(ConnectedRepository(), None).execute(
                 GetDatabaseConnectionQuery(resource_id=resource_id)
             )
         )
@@ -73,7 +73,7 @@ def test_database_connection_rejects_virtual_machine_before_reading_credentials(
         endpoint=ResourceEndpoint("10.0.0.12", 22),
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def get_for_update(self, **_kwargs):
             return lifecycle
 
@@ -86,7 +86,7 @@ def test_database_connection_rejects_virtual_machine_before_reading_credentials(
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetDatabaseConnectionHandler(Repository(), Cipher()).execute(
+            GetDatabaseConnectionHandler(ConnectedRepository(), Cipher()).execute(
                 GetDatabaseConnectionQuery(resource_id=lifecycle.id)
             )
         )
@@ -114,7 +114,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
         endpoint=ResourceEndpoint("::1", 5432),
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def get_for_update(self, **kwargs):
             assert kwargs == {
                 "resource_id": resource_id,
@@ -141,7 +141,7 @@ def test_connection_encodes_credential_components_without_exposing_repr():
             )
 
     result = asyncio.run(
-        GetDatabaseConnectionHandler(Repository(), Cipher()).execute(
+        GetDatabaseConnectionHandler(ConnectedRepository(), Cipher()).execute(
             GetDatabaseConnectionQuery(resource_id=resource_id)
         )
     )
@@ -170,7 +170,7 @@ def test_missing_connection_secret_is_translated_by_the_handler():
         endpoint=ResourceEndpoint("db.internal", 5432),
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def get_for_update(self, **_kwargs):
             return lifecycle
 
@@ -186,7 +186,7 @@ def test_missing_connection_secret_is_translated_by_the_handler():
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetDatabaseConnectionHandler(Repository(), Cipher()).execute(
+            GetDatabaseConnectionHandler(ConnectedRepository(), Cipher()).execute(
                 GetDatabaseConnectionQuery(resource_id=resource_id)
             )
         )

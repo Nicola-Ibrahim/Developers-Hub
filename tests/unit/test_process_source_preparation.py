@@ -5,14 +5,14 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from hub.application.integrations.process_source_preparation import ProcessSourcePreparationHandler
 from hub.application.interfaces.delivery import GitHubCommit, GitHubSourceArchive
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.interfaces.source_preparation import SourcePreparationClaim
+from hub.application.source_control.source.process import ProcessSourcePreparationHandler
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.domain.integrations.repository import RepositorySlug
-from hub.domain.integrations.source_preparation import SourcePreparation
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.domain.source_control.connected_repository import RepositorySlug
+from hub.domain.source_control.source_preparation import SourcePreparation
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
 
 NOW = datetime.now(UTC)
 
@@ -36,7 +36,7 @@ def _scenario(archive_revision: str):
         preparation,
         preparation.claim_token,  # type: ignore[arg-type]
         RepositorySlug("acme/api"),
-        ProviderCredential(access_token="credential"),
+        GitHubInstallation(installation_id=456),
     )
     queue = AsyncMock()
     queue.claim_candidate.return_value = claim

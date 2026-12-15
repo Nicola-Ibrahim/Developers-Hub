@@ -4,7 +4,9 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
+from hub.application.delivery.deployments.process_customer_deployment import (
+    CustomerWorkflowDeploymentWorker,
+)
 from hub.application.interfaces.delivery import (
     DeploymentTransitionCandidate,
     ExternalDeploymentObservation,
@@ -23,7 +25,7 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
+from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding
 from hub.domain.projects.environment import (
     Environment,

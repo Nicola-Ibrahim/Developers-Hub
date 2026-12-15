@@ -4,24 +4,30 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.integrations.create_private_repository import (
+from hub.application.interfaces.source_control import GitHubInstallation, GitHubRepository
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.create import (
     CreatePrivateRepositoryCommand,
     CreatePrivateRepositoryHandler,
 )
-from hub.application.interfaces.integrations import GitHubRepository, ProviderCredential
-from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 
 
 def test_create_private_repository_creates_remotely_then_persists_scoped_repository():
     project_id, connector_id, owner_id = uuid4(), uuid4(), uuid4()
-    integration = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", owner_id
+    integration = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        owner_id,
+        installation_id=456,
+        account_id=789,
     )
     repository = AsyncMock()
-    repository.get_provider_integration.return_value = integration
-    credential = ProviderCredential(access_token="secret")
-    repository.get_provider_credential.return_value = credential
+    repository.get_source_control_connection.return_value = integration
+    credential = GitHubInstallation(installation_id=456)
+    repository.get_installation.return_value = credential
     repository.get_repository_by_provider_id.return_value = None
     repository.connect_repository.return_value = True
     github = AsyncMock()
@@ -53,12 +59,12 @@ def test_create_private_repository_creates_remotely_then_persists_scoped_reposit
     assert result.connector_id == connector_id
     assert result.slug == "customer/api"
     assert created.project_id == project_id
-    assert created.integration_id == connector_id
+    assert created.connection_id == connector_id
 
 
 def test_create_private_repository_requires_a_connected_project_connector():
     repository = AsyncMock()
-    repository.get_provider_integration.return_value = None
+    repository.get_source_control_connection.return_value = None
     github = AsyncMock()
     handler = CreatePrivateRepositoryHandler(repository, github)
     command = CreatePrivateRepositoryCommand(project_id=uuid4(), connector_id=uuid4(), name="api")
@@ -73,10 +79,16 @@ def test_create_private_repository_requires_a_connected_project_connector():
 def test_create_private_repository_recovers_a_private_repository_after_retry():
     project_id, connector_id, owner_id = uuid4(), uuid4(), uuid4()
     repository = AsyncMock()
-    repository.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", owner_id
+    repository.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        owner_id,
+        installation_id=456,
+        account_id=789,
     )
-    repository.get_provider_credential.return_value = ProviderCredential(access_token="secret")
+    repository.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     github.list_repositories.return_value = (
         GitHubRepository(

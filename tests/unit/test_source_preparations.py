@@ -6,26 +6,26 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from hub.application.integrations.source_preparations import (
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.source.preparation import (
     GetSourcePreparationHandler,
     GetSourcePreparationQuery,
     RequestSourcePreparationCommand,
     RequestSourcePreparationHandler,
 )
-from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.integration import Provider
-from hub.domain.integrations.repository import Repository, RepositorySlug
-from hub.domain.integrations.source_preparation import SourcePreparation, SourcePreparationStatus
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlProvider
+from hub.domain.source_control.source_preparation import SourcePreparation, SourcePreparationStatus
 
 NOW = datetime.now(UTC)
 
 
-def _repository(*, connected: bool = True) -> Repository:
-    return Repository(
+def _repository(*, connected: bool = True) -> ConnectedRepository:
+    return ConnectedRepository(
         id=uuid4(),
         project_id=uuid4(),
-        integration_id=uuid4(),
-        provider=Provider.GITHUB,
+        connection_id=uuid4(),
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="repo-123",
         slug=RepositorySlug("example/api"),
         web_url="https://github.com/example/api",

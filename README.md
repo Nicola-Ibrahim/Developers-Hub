@@ -12,7 +12,7 @@ Ownlayer helps individual developers and small teams deploy applications onto in
 | --- | --- |
 | Identity | Accounts, password authentication, JWT-backed browser sessions and CSRF protection |
 | Organizations and projects | Invitation-only team access, project ownership and environments |
-| Integrations | GitHub connectors, connected repositories, access and source discovery |
+| Source control | GitHub App connections, connected repositories, access and source discovery |
 | Hosting | Reviewed versioned blueprints for FastAPI, PostgreSQL and customer-owned VPS hosting |
 | Delivery | Customer-owned GitHub Actions, immutable OCI artifacts and development-to-production promotion |
 | Infrastructure | VPS verification and configuration, optional Terraform planning, temporary resources and durable operations |
@@ -166,9 +166,9 @@ API documentation: <http://127.0.0.1:8000/docs> · Readiness: <http://127.0.0.1:
 
 The API, worker, scheduler and migration services use the same backend image. PostgreSQL and Redis use persistent volumes.
 
-Local provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID, resource encryption configuration, suitable Docker access, and positive local target limits: `BACKEND_LOCAL_TARGET_MAX_RESOURCES`, `BACKEND_LOCAL_TARGET_MAX_CPU_MILLIS`, `BACKEND_LOCAL_TARGET_MAX_MEMORY_BYTES`, and `BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES`. The target quota row is initialized on the first valid resource request; an existing quota row remains authoritative and is never overwritten by application startup. GitHub connectors require `BACKEND_PROVIDER_CREDENTIAL_KEY` and its key ID. Connector credentials are encrypted at rest. Configure `BACKEND_GITHUB_WEBHOOK_SECRET` with the GitHub App webhook secret to enable signed pull request close events; verified events commit a deduplicated cleanup message to the transactional outbox, while the scheduled poller remains a recovery path. Restrict Docker daemon access to trusted operators: container environment variables may contain secrets.
+Local provisioning requires `BACKEND_LOCAL_PROVIDER_ENABLED=true`, an installation ID, resource encryption configuration, suitable Docker access, and positive local target limits: `BACKEND_LOCAL_TARGET_MAX_RESOURCES`, `BACKEND_LOCAL_TARGET_MAX_CPU_MILLIS`, `BACKEND_LOCAL_TARGET_MAX_MEMORY_BYTES`, and `BACKEND_LOCAL_TARGET_MAX_STORAGE_BYTES`. The target quota row is initialized on the first valid resource request; an existing quota row remains authoritative and is never overwritten by application startup. Configure `BACKEND_GITHUB_WEBHOOK_SECRET` with the GitHub App webhook secret to enable signed pull request close events; verified events commit a deduplicated cleanup message to the transactional outbox, while the scheduled poller remains a recovery path. Restrict Docker daemon access to trusted operators: container environment variables may contain secrets.
 
-GitHub connections can use a project manager's provider token or a GitHub App installation. For App connections, configure the paired `BACKEND_GITHUB_APP_ID` and `BACKEND_GITHUB_APP_PRIVATE_KEY` values in the API and task-worker runtimes, then submit the installation ID to the project's connector endpoint. Hub verifies the installation belongs to that App, stores the installation reference encrypted, and mints short-lived installation tokens as needed. The App must be installed on the repositories the project will connect; no App credentials are needed until you enable this connection mode.
+Ownlayer login remains password and invitation based. GitHub is used only for repository authorization. Project administrators start the connection from the project; GitHub handles App installation and authorization, and Ownlayer verifies the callback before it records the installation. Customers never submit tokens or installation IDs. See [local GitHub App setup](docs/infrastructure/github-app-local-development.md).
 
 ## Published stack
 

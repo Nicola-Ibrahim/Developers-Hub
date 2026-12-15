@@ -6,7 +6,6 @@ from uuid import UUID
 
 from dishka import AsyncContainer, Scope
 
-from hub.application.integrations.list_repositories import ListRepositoriesQuery
 from hub.application.projects.get_project_summary import GetProjectSummaryQuery
 from hub.application.services.list_services import ListServicesQuery
 from hub.application.shared.errors import HubApplicationError, ledger_unavailable
@@ -15,6 +14,7 @@ from hub.application.shared.external_execution import (
     ExternalProviderOperation,
     ExternalResultPersistence,
 )
+from hub.application.source_control.repositories.queries import ListRepositoriesQuery
 from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.errors import DomainError
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader

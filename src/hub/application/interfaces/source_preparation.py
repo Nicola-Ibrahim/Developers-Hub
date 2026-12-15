@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from hub.application.interfaces.integrations import ProviderCredential
-from hub.domain.integrations.repository import RepositorySlug
-from hub.domain.integrations.source_preparation import SourcePreparation
+from hub.application.interfaces.source_control import GitHubInstallation
+from hub.domain.source_control.connected_repository import RepositorySlug
+from hub.domain.source_control.source_preparation import SourcePreparation
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,7 +15,7 @@ class SourcePreparationClaim:
     preparation: SourcePreparation
     claim_token: UUID
     repository: RepositorySlug | None
-    credential: ProviderCredential | None
+    credential: GitHubInstallation | None
     unavailable_code: str | None = None
 
 

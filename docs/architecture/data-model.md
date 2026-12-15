@@ -154,7 +154,7 @@ Organization members can list active membership through `GET /api/v1/organizatio
 
 Each project receives one onboarding row atomically with project creation. Migration `6b3f2a9d8c10` backfills existing projects to revision-zero drafts. Accepted blueprint selections persist the immutable blueprint ID and version, service, persistent environment, organization-owned VPS identities, DNS parameters, and the SSH host-key fingerprints verified at selection time. Composite foreign keys enforce that selected services and environments belong to the project and selected servers belong to the same organization as that project. Migration `7c4e1b9a2d60` adds the version-controlled configuration pull request reference, branch, URL, and exact head commit SHA; optimistic revisions protect updates to this progress. The `configuration_accepted` stage is reached only after a project administrator's command independently verifies a current-head approval and merged GitHub pull request. Migration `9af2c17d3e50` expands the persisted lifecycle check to include this state, and migration `a6b0d1e4c832` backfills the verified host-key fingerprints into existing blueprint selections. Migration `c48d2a7f1e63` records the first health-verified production deployment as onboarding completion and constrains its deployment identity to the project's selected production environment; existing successful production deployments are backfilled.
 
-## Projects and repository integrations
+## Projects and source control
 
 ```mermaid
 ---
@@ -178,6 +178,9 @@ erDiagram
         uuid id PK
         uuid project_id FK
         string provider
+        string account_login
+        bigint account_id
+        bigint installation_id
         uuid connected_by FK
         boolean connected
     }
@@ -220,9 +223,9 @@ Repository access assignments carry the project identity and use composite forei
 
 Each project service has a stable identity, a connected source repository, and an incrementing configuration revision. The composite source foreign key prevents associating a repository from a different project; the project-scoped unique name prevents collisions inside one project.
 
-Disconnecting a provider revokes its stored credential, disconnects every linked repository, revokes their repository access assignments, and retains connector and repository identities. Disconnecting an individual repository has the same repository-level effect and retains its row and delivery history. Reconnecting a connector reactivates only that connector; each repository must be deliberately reconnected and its access assignments granted again. Migrations `6f14c9a2b803` and `8b104f3d9c62` persist the lifecycle state. Repository reconnect preserves the existing repository identity.
+Disconnecting a source-control connection clears its active installation reference but retains the verified GitHub account ID, disconnects every linked repository, revokes repository access assignments, and retains the connection and repository rows. Reconnecting matches the stable account ID even if its GitHub login changed; each repository must be deliberately reconnected and its access assignments granted again. Repository reconnect preserves the existing repository identity. Migration `ab41d9e05c22` removes GitHub credential ciphertext and installation-mode fields, requires existing customers to reconnect, and stores single-use authorization attempts.
 
-Connector authorization material is stored in `platform_connectors.credential_ciphertext`, encrypted with connector identity as authenticated context and tagged with its encryption key ID. The payload can hold a provider access token or a GitHub App installation ID. Migration `91f26a8c4d30` renames the former `access_token_ciphertext` column without rewriting its bytes; legacy encrypted token payloads remain readable.
+GitHub installations are identified by their stable account and installation IDs while connected. App JWTs and short-lived installation tokens are minted by the GitHub adapter; user authorization tokens are used only during callback verification and are never persisted. Encryption for customer server and deployment credentials remains in place.
 
 ## Resource management
 

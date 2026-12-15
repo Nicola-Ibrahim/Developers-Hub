@@ -28,7 +28,7 @@ from hub.domain.resources.capacity import Capacity
 from hub.domain.services.active_release import ActiveServiceRelease
 
 if TYPE_CHECKING:
-    from hub.application.delivery.get_managed_deployment import ManagedDeploymentResult
+    from hub.application.delivery.deployments.get_managed_deployment import ManagedDeploymentResult
 
 
 @dataclass(frozen=True, slots=True)

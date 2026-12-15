@@ -86,6 +86,18 @@ def test_github_app_identity_and_private_key_are_optional_but_paired():
         BackendSettings(**values(github_app_id="not-numeric", github_app_private_key="key"))
 
 
+def test_github_interactive_authorization_requires_app_credentials():
+    with pytest.raises(ValidationError, match="required for interactive authorization"):
+        BackendSettings(
+            **values(
+                github_app_slug="ownlayer",
+                github_client_id="Iv1.test",
+                github_client_secret="secret",
+                github_callback_url="https://api.example.com/source-control/github/complete",
+            )
+        )
+
+
 def test_customer_server_credential_key_is_optional_but_paired_and_has_safe_key_id():
     credential_key = Fernet.generate_key().decode()
     configured = BackendSettings(

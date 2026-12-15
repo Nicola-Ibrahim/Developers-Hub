@@ -39,7 +39,7 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
     principal = AuthenticatedPrincipal(user_id, session_id)
     session = Session(session_id, user_id, 1, now, now, SessionExpiry.from_login(now), None)
 
-    class Repository:
+    class ConnectedRepository:
         async def get_for_update(self, owner_id, target_id):
             assert owner_id == user_id
             self.target_id = target_id
@@ -62,7 +62,7 @@ def test_revoke_and_logout_handlers_use_authenticated_principal(monkeypatch) -> 
     monkeypatch.setattr("identity.application.sessions.revoke_session.datetime", FixedDateTime)
     monkeypatch.setattr("identity.application.authentication.logout.datetime", FixedDateTime)
     monkeypatch.setattr("identity.application.sessions.revoke_all_sessions.datetime", FixedDateTime)
-    repository = Repository()
+    repository = ConnectedRepository()
     asyncio.run(
         RevokeSessionHandler(repository, principal).execute(
             RevokeSessionCommand(session_id=session_id)

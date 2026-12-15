@@ -7,7 +7,7 @@ from sqlalchemy import BigInteger, cast, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.application.delivery.get_managed_deployment import ManagedDeploymentResult
+from hub.application.delivery.deployments.get_managed_deployment import ManagedDeploymentResult
 from hub.application.interfaces.delivery import (
     DeploymentLogReader,
     DeploymentReader,

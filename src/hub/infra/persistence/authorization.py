@@ -9,13 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.infra.persistence.models.deployments import DeploymentRow
 from hub.infra.persistence.models.environments import EnvironmentInstanceRow
-from hub.infra.persistence.models.integrations import (
-    ProviderIntegrationRow,
-    RepositoryAccessRow,
-    RepositoryRow,
-)
 from hub.infra.persistence.models.resources import Operation, Resource
 from hub.infra.persistence.models.services import ServiceRow
+from hub.infra.persistence.models.source_control import (
+    RepositoryAccessRow,
+    RepositoryRow,
+    SourceControlConnectionRow,
+)
 from hub.infra.persistence.models.source_preparation import SourcePreparationRow
 from shared.authorization.models import AuthorizationRequest
 
@@ -63,8 +63,8 @@ async def target_project_id(session: AsyncSession, command_or_query: object) -> 
         return cast(
             UUID | None,
             await session.scalar(
-                select(ProviderIntegrationRow.project_id).where(
-                    ProviderIntegrationRow.id == connector_id
+                select(SourceControlConnectionRow.project_id).where(
+                    SourceControlConnectionRow.id == connector_id
                 )
             ),
         )

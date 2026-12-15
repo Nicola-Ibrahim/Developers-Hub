@@ -10,7 +10,7 @@ verify. Do not use production repositories, servers, credentials, data, or domai
 - Use a staging Ownlayer installation with the same application and worker image digests intended
   for release. Keep customer AWS Terraform disabled; this procedure tests existing VPS targets.
 - Create a private GitHub repository dedicated to this test. Enable GitHub Actions, grant the
-  connected GitHub App or token the repository permissions required for contents, pull requests,
+  connected GitHub App the repository permissions required for contents, pull requests,
   Actions, and deployment environments, and confirm the repository can publish and pull GHCR
   images.
 - Use two separate disposable VPS instances running a supported Debian or Ubuntu release. Do not

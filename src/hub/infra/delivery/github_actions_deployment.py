@@ -5,31 +5,30 @@ from typing import Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.integrations.repository_provider_access import (
-    get_repository_provider_access,
-)
 from hub.application.interfaces.delivery import (
     CustomerWorkflowDeploymentProvider,
     ExternalDeploymentObservation,
     ExternalDeploymentProviderFailure,
 )
-from hub.application.interfaces.integrations import (
+from hub.application.interfaces.source_control import (
+    GitHubInstallation,
     GitHubProvider,
-    ProviderCredential,
-    ProviderCredentialCipher,
 )
 from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.provider_access import (
+    get_repository_provider_access,
+)
 from hub.domain.delivery.deployment import (
     ApplicationEndpoint,
     Deployment,
     DeploymentExecutionStrategy,
 )
-from hub.domain.integrations.integration import Provider
 from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import Environment, EnvironmentLifetime
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
+from hub.domain.source_control.connection import SourceControlProvider
 from hub.infra.persistence.repositories.onboarding import SQLAlchemyProjectOnboardingRepository
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 
 _WORKFLOW_PATH = ".github/workflows/developers-hub-deploy.yml"
 _RUN_VISIBILITY_TIMEOUT = timedelta(minutes=10)
@@ -46,11 +45,9 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
         github: GitHubProvider,
     ) -> None:
         self._sessions = sessions
-        self._cipher = cipher
         self._github = github
 
     async def dispatch(self, deployment: Deployment) -> None:
@@ -203,7 +200,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
 
     async def _provider_access(
         self, deployment: Deployment
-    ) -> tuple[str, str, ProviderCredential, Environment, str]:
+    ) -> tuple[str, str, GitHubInstallation, Environment, str]:
         try:
             async with self._sessions() as session, session.begin():
                 projects = SQLAlchemyProjectRepository(session)
@@ -241,7 +238,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                     raise ExternalDeploymentProviderFailure(
                         "unsupported_deployment_environment", retryable=False
                     )
-                integrations = SQLAlchemyIntegrationRepository(session, self._cipher)
+                integrations = SQLAlchemySourceControlRepository(session)
                 repository = await integrations.get_repository_state(
                     project_id=deployment.project_id,
                     repository_id=deployment.repository_id,
@@ -250,7 +247,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                     raise ExternalDeploymentProviderFailure(
                         "repository_disconnected", retryable=False
                     )
-                if repository.provider is not Provider.GITHUB:
+                if repository.provider is not SourceControlProvider.GITHUB:
                     raise ExternalDeploymentProviderFailure(
                         "github_repository_required", retryable=False
                     )
@@ -262,7 +259,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                 return (
                     access.slug,
                     repository.default_branch,
-                    access.credential,
+                    access.installation,
                     environment,
                     onboarding.configuration_head_commit_sha,
                 )
@@ -272,7 +269,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                 retryable=error.code not in _NON_RETRYABLE_ACCESS_ERRORS,
             ) from error
 
-    async def _workflow_id(self, credential: ProviderCredential, repository_slug: str) -> str:
+    async def _workflow_id(self, credential: GitHubInstallation, repository_slug: str) -> str:
         try:
             workflows = await self._github.list_workflows(credential, repository_slug)
         except HubApplicationError as error:

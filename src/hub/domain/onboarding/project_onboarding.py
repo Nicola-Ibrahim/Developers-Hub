@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from hub.domain.errors import DomainError
-from hub.domain.infrastructure.blueprint import HostingBlueprint, HostingBlueprintParameters
+from hub.domain.hosting.blueprint import HostingBlueprint, HostingBlueprintParameters
 
 
 class ProjectOnboardingStage(StrEnum):

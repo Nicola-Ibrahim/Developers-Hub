@@ -11,26 +11,26 @@ from uuid import uuid4
 import pytest
 import yaml
 
+from hub.application.hosting.accept_merged_configuration import (
+    AcceptMergedConfigurationCommand,
+    AcceptMergedConfigurationHandler,
+)
+from hub.application.hosting.propose_hosting_configuration import (
+    ProposeHostingConfigurationCommand,
+    ProposeHostingConfigurationHandler,
+)
+from hub.application.hosting.select_hosting_blueprint import (
+    SelectHostingBlueprintCommand,
+    SelectHostingBlueprintHandler,
+)
 from hub.application.interfaces.delivery import (
     GitHubPullRequest,
     GitHubPullRequestReviewStatus,
 )
-from hub.application.interfaces.integrations import ProviderCredential
-from hub.application.onboarding.accept_merged_configuration import (
-    AcceptMergedConfigurationCommand,
-    AcceptMergedConfigurationHandler,
-)
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.onboarding.get_project_onboarding import (
     GetProjectOnboardingHandler,
     GetProjectOnboardingQuery,
-)
-from hub.application.onboarding.propose_hosting_configuration import (
-    ProposeHostingConfigurationCommand,
-    ProposeHostingConfigurationHandler,
-)
-from hub.application.onboarding.select_hosting_blueprint import (
-    SelectHostingBlueprintCommand,
-    SelectHostingBlueprintHandler,
 )
 from hub.application.projects.create_project import (
     CreateProjectCommand,
@@ -47,7 +47,7 @@ from hub.domain.delivery.specification import (
     SecretReference,
 )
 from hub.domain.errors import DomainError
-from hub.domain.infrastructure.blueprint import (
+from hub.domain.hosting.blueprint import (
     FASTAPI_VPS_POSTGRESQL,
     FASTAPI_VPS_POSTGRESQL_V1_0,
     FASTAPI_VPS_POSTGRESQL_V1_2,
@@ -58,9 +58,6 @@ from hub.domain.infrastructure.server_configuration import (
     ServerConfigurationOperation,
     ServerConfigurationStatus,
 )
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
-from hub.domain.integrations.source_preparation import SourceInspection, SourcePreparationStatus
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.organizations.organization import Organization
 from hub.domain.projects.environment import (
@@ -72,6 +69,9 @@ from hub.domain.projects.environment import (
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.domain.services.service import Service
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.source_preparation import SourceInspection, SourcePreparationStatus
 from hub.infra.hosting.renderer import (
     FastApiVpsHostingConfigurationRenderer,
     render_fastapi_vps_postgresql,
@@ -890,11 +890,11 @@ def _selection_fixture():
     project = project.add_environment(development).add_environment(production)
     source_repository_id = uuid4()
     service = _service(project_id, source_repository_id)
-    repository = Repository(
+    repository = ConnectedRepository(
         id=source_repository_id,
         project_id=project_id,
-        integration_id=connector_id,
-        provider=Provider.GITHUB,
+        connection_id=connector_id,
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("customer/api"),
         web_url="https://github.com/customer/api",
@@ -1035,11 +1035,11 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
         name=ProjectName("sample"),
     )
     repository_id = uuid4()
-    repository = Repository(
+    repository = ConnectedRepository(
         id=repository_id,
         project_id=project_id,
-        integration_id=connector_id,
-        provider=Provider.GITHUB,
+        connection_id=connector_id,
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("customer/api"),
         web_url="https://github.com/customer/api",
@@ -1075,12 +1075,16 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
     services.get.return_value = service
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", user_id
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        user_id,
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="connector-token"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     source_preparations = AsyncMock()
     source_preparations.get.return_value = SimpleNamespace(
@@ -1135,11 +1139,11 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
 def test_merged_configuration_is_accepted_only_after_a_current_head_approval():
     project_id, organization_id, user_id, connector_id = uuid4(), uuid4(), uuid4(), uuid4()
     repository_id = uuid4()
-    repository = Repository(
+    repository = ConnectedRepository(
         id=repository_id,
         project_id=project_id,
-        integration_id=connector_id,
-        provider=Provider.GITHUB,
+        connection_id=connector_id,
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("customer/api"),
         web_url="https://github.com/customer/api",
@@ -1177,12 +1181,16 @@ def test_merged_configuration_is_accepted_only_after_a_current_head_approval():
     services.get.return_value = service
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "customer", user_id
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "customer",
+        user_id,
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="connector-token"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     github.get_pull_request_review_status.return_value = GitHubPullRequestReviewStatus(
         number=17,

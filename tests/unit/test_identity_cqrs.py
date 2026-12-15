@@ -36,12 +36,12 @@ class Passwords:
 
 
 def test_create_internal_user_handler_builds_normalized_domain_name() -> None:
-    class Repository:
+    class ConnectedRepository:
         async def add(self, user, password_hash):
             self.values = (user.username.value, password_hash, user.created_at)
             return uuid4()
 
-    repository = Repository()
+    repository = ConnectedRepository()
     asyncio.run(
         CreateUserHandler(repository, Passwords()).execute(
             CreateUserCommand(username=" Developer ", password="long-enough-password")
@@ -52,7 +52,7 @@ def test_create_internal_user_handler_builds_normalized_domain_name() -> None:
 
 
 def test_membership_command_validates_project_role_before_persistence() -> None:
-    class Repository:
+    class ConnectedRepository:
         async def set_membership(self, **values):
             raise AssertionError(f"unexpected persistence call: {values}")
 
@@ -61,7 +61,7 @@ def test_membership_command_validates_project_role_before_persistence() -> None:
     with pytest.raises(InvalidProjectRole, match="role"):
         asyncio.run(
             ManageProjectMembershipHandler(
-                Repository(), AuthenticatedPrincipal(actor_id, uuid4())
+                ConnectedRepository(), AuthenticatedPrincipal(actor_id, uuid4())
             ).execute(
                 ManageProjectMembershipCommand(
                     project_id=project_id,
@@ -102,7 +102,7 @@ def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) 
         Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def load_authentication_state(self, **values):
             self.values = values
             return state
@@ -110,7 +110,7 @@ def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) 
         async def save(self, _session):
             raise AssertionError("unchanged session should not be saved")
 
-    repository = Repository()
+    repository = ConnectedRepository()
 
     class FixedDateTime:
         @staticmethod
@@ -140,12 +140,12 @@ def test_session_validation_is_internal_and_checks_signed_identity(monkeypatch) 
 def test_mutating_session_validation_requires_csrf_before_database_access(monkeypatch) -> None:
     user_id, session_id = uuid4(), uuid4()
 
-    class Repository:
+    class ConnectedRepository:
         async def load_authentication_state(self, **values):
             self.values = values
             raise AssertionError("missing CSRF must fail before loading session state")
 
-    repository = Repository()
+    repository = ConnectedRepository()
     with pytest.raises(SessionAuthenticationRejected):
         asyncio.run(
             session_validation.authenticate_session(
@@ -162,7 +162,7 @@ def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None
         Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def load_authentication_state(self, **_values):
             return state
 
@@ -175,7 +175,7 @@ def test_valid_session_needs_no_project_or_membership_facts(monkeypatch) -> None
     monkeypatch.setattr(session_validation, "datetime", FixedDateTime)
     principal = asyncio.run(
         session_validation.authenticate_session(
-            Repository(),
+            ConnectedRepository(),
             type("Hasher", (), {"digest": lambda _self, value: f"digest:{value}"})(),
             "private-session",
             user_id,
@@ -204,7 +204,7 @@ def test_session_expiring_while_loading_locked_state_is_rejected(monkeypatch) ->
             assert tz is UTC
             return Clock.current
 
-    class Repository:
+    class ConnectedRepository:
         async def load_authentication_state(self, **_values):
             Clock.current = NOW.replace(minute=2)
             return state
@@ -213,7 +213,7 @@ def test_session_expiring_while_loading_locked_state_is_rejected(monkeypatch) ->
     with pytest.raises(SessionAuthenticationRejected):
         asyncio.run(
             session_validation.authenticate_session(
-                Repository(),
+                ConnectedRepository(),
                 type("Hasher", (), {"digest": lambda _self, value: f"digest:{value}"})(),
                 "private-session",
                 user_id,
@@ -229,7 +229,7 @@ def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
         Session.start(session_id, user, NOW), user, "stored-csrf-digest"
     )
 
-    class Repository:
+    class ConnectedRepository:
         async def load_authentication_state(self, **_values):
             return state
 
@@ -254,7 +254,7 @@ def test_mutation_rejects_mismatched_csrf_digest(monkeypatch) -> None:
     with pytest.raises(SessionAuthenticationRejected):
         asyncio.run(
             session_validation.authenticate_session(
-                Repository(),
+                ConnectedRepository(),
                 hasher,
                 "private-session",
                 user_id,

@@ -156,7 +156,7 @@ def test_existing_blueprint_selections_backfill_fingerprints_and_hosting_complet
         connection.execute(
             text(
                 "INSERT INTO platform_connectors "
-                "(id, project_id, provider, external_account_id, credential_ciphertext, "
+                "(id, project_id, provider, account_login, credential_ciphertext, "
                 "credential_key_id, connected_by, connected, created_at) "
                 "VALUES (:id, :project_id, 'github', 'account', :ciphertext, 'key-v1', "
                 ":user_id, true, :created_at)"

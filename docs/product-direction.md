@@ -547,55 +547,28 @@ Record the accepted blueprint version and validated customer parameters.
 
 Generated configuration must be reproducible and inspectable.
 
-## 15. Extend GitHub integration
+## 15. Source control through GitHub App
 
-Reuse the existing GitHub provider, GitHub App authentication, installation-token handling, encrypted credentials, repository connections, pull request functionality, and workflow monitoring.
+Ownlayer supports GitHub App installation authorization as its only persistent source-control
+connection. Customers start from a project administrator session, install the Ownlayer App, and
+complete GitHub user authorization through the official interface. The API binds single-use state
+to the Ownlayer user, browser session, and project; uses PKCE; verifies the installation and the
+GitHub user's access to it; and stores only verified account and installation identifiers.
+Temporary user tokens are never persisted. Existing token-backed connections are disconnected by
+migration `ab41d9e05c22` and must be reauthorized.
 
-Inspect:
+The implementation lives under `src/hub/application/source_control/`,
+`src/hub/domain/source_control/`, `src/hub/infra/source_control/github/`, and
+`src/api/hub/source_control/`. Installation tokens are used for repository discovery, source
+retrieval, repository creation, pull requests, workflow operations, and deployment configuration.
+GitHub permissions remain the final authority; repository creation requires the appropriate App
+permission. Existing repository configuration is proposed on a branch and pull request for customer
+review. Ownlayer does not automatically merge customer changes or alter branch protections.
 
-```text
-hub/application/interfaces/integrations.py
-hub/application/integrations/
-hub/infra/github.py
-hub/infra/security/provider_credentials.py
-```
-
-Add the capabilities required for customer onboarding:
-
-- Connect an existing repository.
-- Create a private customer-owned repository.
-- Initialize a repository from imported source code.
-- Read existing deployment configuration.
-- Create a configuration branch.
-- Publish generated configuration files.
-- Open a configuration pull request.
-- Inspect pull request approval and merge status.
-- Configure supported GitHub deployment environments.
-- Configure authorized deployment secrets.
-- Dispatch and monitor generated workflows.
-
-Verify the appropriate GitHub authentication mechanism and permissions for each action.
-
-Repository creation, workflow modification, and installation access may have different authorization requirements.
-
-Do not assume the existing read-oriented GitHub App token supports every new write operation.
-
-Use narrowly scoped permissions and explicit customer authorization.
-
-### Existing repository protection
-
-Do not overwrite existing customer files without review.
-
-For existing repositories:
-
-1. Inspect relevant files.
-2. Generate proposed configuration changes.
-3. Create a dedicated branch.
-4. Open a pull request.
-5. Wait for the required approval and merge.
-6. Continue onboarding using the verified merged configuration.
-
-Do not automatically merge customer pull requests or alter branch protection settings without explicit authorization.
+Localhost HTTP callbacks are allowed only for local and test settings. Production callbacks and
+frontend origins require HTTPS and secure browser cookies. See
+[`github-app-local-development.md`](infrastructure/github-app-local-development.md) for App
+registration and end-to-end testing steps.
 
 ## 16. Support local source-code import
 

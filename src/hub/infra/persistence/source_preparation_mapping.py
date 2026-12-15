@@ -1,7 +1,7 @@
 """Map durable source preparations and bounded inspection snapshots."""
 
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.domain.integrations.source_preparation import (
+from hub.domain.source_control.source_preparation import (
     SourceInspection,
     SourcePreparation,
     SourcePreparationStatus,

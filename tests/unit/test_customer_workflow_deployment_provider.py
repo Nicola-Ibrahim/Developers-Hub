@@ -12,7 +12,7 @@ from hub.application.interfaces.delivery import (
     GitHubWorkflow,
     GitHubWorkflowRun,
 )
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.domain.delivery.artifact import OciImageArtifact
 from hub.domain.delivery.build import Build
 from hub.domain.delivery.deployment import Deployment
@@ -22,8 +22,6 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
@@ -31,6 +29,8 @@ from hub.domain.projects.environment import (
     EnvironmentLifetime,
     EnvironmentName,
 )
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from hub.infra.delivery.github_actions_deployment import GitHubActionsDeploymentProvider
 
 NOW = datetime(2026, 12, 14, tzinfo=UTC)
@@ -98,32 +98,40 @@ def customer_deployment() -> tuple[Deployment, Environment]:
     return deployment, environment
 
 
-class IntegrationRepositoryFake:
+class SourceControlRepositoryFake:
     def __init__(self) -> None:
         self.project_id = None
         self.connector_id = uuid4()
 
     async def get_repository_state(self, *, project_id, repository_id):
         self.project_id = project_id
-        return Repository(
+        return ConnectedRepository(
             id=repository_id,
             project_id=project_id,
-            integration_id=self.connector_id,
-            provider=Provider.GITHUB,
+            connection_id=self.connector_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="123456",
             slug=RepositorySlug("example/api"),
             web_url="https://github.com/example/api",
             default_branch="main",
         )
 
-    async def get_provider_integration(self, *, project_id, connector_id):
+    async def get_source_control_connection(self, *, project_id, connector_id):
         assert project_id == self.project_id
-        return ProviderIntegration(connector_id, project_id, Provider.GITHUB, "example", uuid4())
+        return SourceControlConnection(
+            connector_id,
+            project_id,
+            SourceControlProvider.GITHUB,
+            "example",
+            uuid4(),
+            installation_id=456,
+            account_id=789,
+        )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
+    async def get_installation(self, *, project_id, connector_id):
         assert project_id == self.project_id
         assert connector_id == self.connector_id
-        return ProviderCredential(access_token="credential")
+        return GitHubInstallation(installation_id=456)
 
 
 class GitHubFake:
@@ -154,10 +162,10 @@ class GitHubFake:
 
 
 def make_provider(monkeypatch, github: GitHubFake, project) -> GitHubActionsDeploymentProvider:
-    integrations = IntegrationRepositoryFake()
+    integrations = SourceControlRepositoryFake()
     monkeypatch.setattr(
-        "hub.infra.delivery.github_actions_deployment.SQLAlchemyIntegrationRepository",
-        lambda _session, _cipher: integrations,
+        "hub.infra.delivery.github_actions_deployment.SQLAlchemySourceControlRepository",
+        lambda _session: integrations,
     )
     monkeypatch.setattr(
         "hub.infra.delivery.github_actions_deployment.SQLAlchemyProjectRepository",
@@ -187,7 +195,7 @@ def make_provider(monkeypatch, github: GitHubFake, project) -> GitHubActionsDepl
         def __call__(self):
             return session_context()
 
-    return GitHubActionsDeploymentProvider(Sessions(), None, github)
+    return GitHubActionsDeploymentProvider(Sessions(), github)
 
 
 async def _get(project):
@@ -206,7 +214,7 @@ def test_dispatch_pins_persistent_deployment_to_immutable_artifact_and_environme
     asyncio.run(provider.dispatch(deployment))
 
     credential, slug, workflow_id, branch, inputs = github.dispatched[0]
-    assert credential == ProviderCredential(access_token="credential")
+    assert credential == GitHubInstallation(installation_id=456)
     assert (slug, workflow_id, branch) == ("example/api", "456", "main")
     assert inputs == {
         "operation_id": str(deployment.id),

@@ -5,7 +5,7 @@ import pytest
 
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.errors import DomainError
-from hub.domain.integrations.source_preparation import (
+from hub.domain.source_control.source_preparation import (
     SourceInspection,
     SourcePreparation,
     SourcePreparationStatus,

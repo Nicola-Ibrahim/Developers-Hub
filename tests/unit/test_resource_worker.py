@@ -348,7 +348,7 @@ class Queue:
         return True
 
 
-class Provider(DatabaseProvider, ComputeProvider):
+class SourceControlProvider(DatabaseProvider, ComputeProvider):
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.endpoint = ResourceProviderEndpoint("127.0.0.1", 54321)
@@ -407,7 +407,7 @@ def test_virtual_machine_claim_does_not_generate_database_credentials():
     credential_generator = CredentialGenerator()
     worker = ResourceWorkerHandler(
         Queue(virtual_machine_job),
-        {"aws-vm": Provider()},
+        {"aws-vm": SourceControlProvider()},
         allow_guard(),
         virtual_machine_job.installation_id,
         OperationRetryPolicy(),
@@ -435,7 +435,7 @@ def test_worker_applies_due_policy_after_locked_candidate_is_loaded():
             next_attempt_at=candidate.observed_at + timedelta(seconds=30),
         ),
     )
-    worker = make_worker(queue, Provider(), allow_guard())
+    worker = make_worker(queue, SourceControlProvider(), allow_guard())
 
     result = asyncio.run(worker.claim_operation(claimed.operation_id))
 
@@ -454,7 +454,7 @@ def test_worker_heartbeat_uses_operation_domain_transition(monkeypatch: pytest.M
         return
 
     monkeypatch.setattr("hub.application.resources.provisioning.asyncio.sleep", no_wait)
-    worker = make_worker(queue, Provider(), allow_guard())
+    worker = make_worker(queue, SourceControlProvider(), allow_guard())
 
     asyncio.run(worker._heartbeat(claimed))
 
@@ -469,7 +469,7 @@ def test_worker_heartbeat_uses_operation_domain_transition(monkeypatch: pytest.M
 def test_tick_claims_and_provisions_only_after_fence():
     claimed = job()
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
 
     assert asyncio.run(make_worker(queue, provider, allow_guard()).tick())
     assert [call[0] for call in queue.calls] == [
@@ -492,7 +492,7 @@ def test_worker_applies_resource_readiness_to_associated_environment_domain_stat
     queue = Queue(claimed)
     queue.include_environment = True
 
-    assert asyncio.run(make_worker(queue, Provider(), allow_guard()).tick())
+    assert asyncio.run(make_worker(queue, SourceControlProvider(), allow_guard()).tick())
 
     (expected,) = queue.calls[-1][1]["expected_environments"]
     (updated,) = queue.calls[-1][1]["environments"]
@@ -505,7 +505,7 @@ def test_worker_applies_resource_readiness_to_associated_environment_domain_stat
 def test_worker_selects_the_operator_configured_target_provider():
     claimed = job(target_id="region_eu_1")
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
     worker = ResourceWorkerHandler(
         queue,
         {"region_eu_1": provider},
@@ -522,7 +522,7 @@ def test_worker_selects_the_operator_configured_target_provider():
 def test_process_claims_only_the_requested_operation():
     claimed = job()
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
 
     assert asyncio.run(make_worker(queue, provider, allow_guard()).process(claimed.operation_id))
     assert queue.calls[0] == ("claim_candidate", claimed.operation_id, None)
@@ -531,7 +531,7 @@ def test_process_claims_only_the_requested_operation():
 def test_database_reconciliation_uses_idempotent_provider_ensure_and_delete_records_observation():
     reconcile = job("reconcile")
     queue = Queue(reconcile)
-    provider = Provider()
+    provider = SourceControlProvider()
     worker = make_worker(queue, provider, allow_guard())
 
     assert asyncio.run(worker.tick())
@@ -540,7 +540,7 @@ def test_database_reconciliation_uses_idempotent_provider_ensure_and_delete_reco
 
     deletion = job("delete")
     queue = Queue(deletion)
-    provider = Provider()
+    provider = SourceControlProvider()
     assert asyncio.run(make_worker(queue, provider, allow_guard()).tick())
     assert [call[0] for call in provider.calls] == ["delete"]
     assert queue.calls[-1][0] == "persist_deletion"
@@ -551,7 +551,7 @@ def test_database_reconciliation_uses_idempotent_provider_ensure_and_delete_reco
 def test_unconfirmed_deletion_keeps_reservation_and_credentials():
     deletion = job("delete")
     queue = Queue(deletion)
-    provider = Provider()
+    provider = SourceControlProvider()
     provider.observation = DeletionObservation(absent=False, observed_owned_object=True)
 
     assert asyncio.run(make_worker(queue, provider, allow_guard()).tick())
@@ -584,7 +584,7 @@ def test_confirmed_absence_cancels_never_started_provisioning_operation():
         return candidate
 
     queue.deletion_candidate = deletion_candidate
-    worker = make_worker(queue, Provider(), allow_guard())
+    worker = make_worker(queue, SourceControlProvider(), allow_guard())
 
     asyncio.run(
         worker.record_deleted(
@@ -628,7 +628,7 @@ def test_absent_provider_observation_preserves_uncertain_provisioning_outcome():
         return candidate
 
     queue.deletion_candidate = deletion_candidate
-    worker = make_worker(queue, Provider(), allow_guard())
+    worker = make_worker(queue, SourceControlProvider(), allow_guard())
 
     asyncio.run(
         worker.record_deleted(
@@ -688,7 +688,7 @@ def test_confirmed_resource_deletion_updates_associated_environment_state():
         )
 
     queue.deletion_candidate = deletion_candidate
-    provider = Provider()
+    provider = SourceControlProvider()
 
     asyncio.run(
         make_worker(queue, provider, allow_guard()).record_deleted(deletion, provider.observation)
@@ -746,7 +746,7 @@ def test_resource_readiness_requests_preview_handoff_in_application_orchestratio
     queue.environment_candidates = (environment,)
 
     asyncio.run(
-        make_worker(queue, Provider(), allow_guard()).record_ready(
+        make_worker(queue, SourceControlProvider(), allow_guard()).record_ready(
             claimed, ResourceProviderEndpoint("127.0.0.1", 54321)
         )
     )
@@ -759,7 +759,7 @@ def test_resource_readiness_requests_preview_handoff_in_application_orchestratio
 def test_busy_guard_and_provider_errors_are_persisted_without_leaking_details():
     claimed = job()
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
 
     @asynccontextmanager
     async def busy_guard(_resource_id):
@@ -772,7 +772,7 @@ def test_busy_guard_and_provider_errors_are_persisted_without_leaking_details():
     assert failed[1]["operation"].provider_outcome_uncertain is True
 
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
     provider.error = ProviderFailure("sanitized", uncertain=True)
     assert asyncio.run(make_worker(queue, provider, allow_guard()).tick())
     assert queue.calls[-1][0] == "persist_failure"
@@ -781,7 +781,7 @@ def test_busy_guard_and_provider_errors_are_persisted_without_leaking_details():
 
 def test_empty_queue_does_not_start_provider():
     queue = Queue(None)
-    provider = Provider()
+    provider = SourceControlProvider()
     assert not asyncio.run(make_worker(queue, provider, allow_guard()).tick())
     assert queue.calls == [
         ("claim_candidate", None, "delete"),
@@ -794,7 +794,7 @@ def test_reconciliation_discovers_provider_state_before_opening_queue_reconcilia
     installation_id = uuid4()
     resource_ids = (uuid4(), uuid4())
     queue = Queue(None)
-    provider = Provider()
+    provider = SourceControlProvider()
     provider.discovered = resource_ids
     worker = make_worker(queue, provider, allow_guard(), installation_id)
 
@@ -810,8 +810,8 @@ def test_reconciliation_discovers_provider_state_before_opening_queue_reconcilia
 def test_reconciliation_scopes_each_candidate_query_to_its_provider_target():
     installation_id = uuid4()
     queue = Queue(None)
-    docker = Provider()
-    ec2 = Provider()
+    docker = SourceControlProvider()
+    ec2 = SourceControlProvider()
     docker.discovered = (uuid4(),)
     ec2.discovered = (uuid4(),)
     worker = ResourceWorkerHandler(
@@ -859,7 +859,7 @@ def test_reconciliation_requests_inspection_for_ready_resources_even_when_provid
             now,
         ),
     )
-    provider = Provider()
+    provider = SourceControlProvider()
     worker = make_worker(queue, provider, allow_guard(), target_resource.installation_id)
 
     asyncio.run(worker.reconcile())
@@ -913,7 +913,7 @@ def test_reappearing_deleted_resource_gets_a_new_generation_cleanup_operation():
     queue.reconciliation_candidate_values = (
         ResourceReconciliationCandidate(deleted, True, old_deletion, None, now),
     )
-    provider = Provider()
+    provider = SourceControlProvider()
     provider.discovered = (deleted.id,)
     worker = make_worker(queue, provider, allow_guard(), deleted.installation_id)
 
@@ -945,7 +945,10 @@ def test_expiration_decision_and_lifecycle_transition_are_orchestrated_by_handle
     queue = Queue(None)
     queue.expired_candidates = (ExpiredResourceCandidate(resource, None, now),)
 
-    assert asyncio.run(make_worker(queue, Provider(), allow_guard()).expire_resources()) == 1
+    assert (
+        asyncio.run(make_worker(queue, SourceControlProvider(), allow_guard()).expire_resources())
+        == 1
+    )
     assert [call[0] for call in queue.calls] == ["find_expired_resources", "schedule_deletion"]
     transition = queue.calls[-1][1]
     assert transition["expected_revision"] == resource.revision
@@ -957,7 +960,7 @@ def test_expiration_decision_and_lifecycle_transition_are_orchestrated_by_handle
 def test_stale_worker_is_cancelled_and_cleanup_is_scheduled_before_provider_effect():
     claimed = job()
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
     now = datetime.now(UTC)
     current = asyncio.run(queue.operation_candidate(claimed))
     expired = Resource.request(
@@ -989,7 +992,7 @@ def test_stale_worker_is_cancelled_and_cleanup_is_scheduled_before_provider_effe
 def test_unconfigured_target_fails_closed_without_provider_execution():
     claimed = job(target_id="unconfigured")
     queue = Queue(claimed)
-    provider = Provider()
+    provider = SourceControlProvider()
 
     assert asyncio.run(make_worker(queue, provider, allow_guard()).tick())
     assert provider.calls == []

@@ -31,7 +31,7 @@ class HubTaskiqRuntimeProvider(Provider):
         # Importing task modules registers their stable outbox topics before lookup.
         from hub.infra.infrastructure import tasks as _infrastructure_tasks
         from hub.infra.infrastructure.taskiq_broker import broker as infrastructure_broker
-        from hub.infra.integrations import source_preparation_tasks as _source_preparation_tasks
+        from hub.infra.source_control import source_preparation_tasks as _source_preparation_tasks
         from shared.taskiq.broker import broker
 
         _ = _infrastructure_tasks

@@ -115,7 +115,7 @@ def test_password_adapter_keeps_legacy_scrypt_verification_and_requests_rehash()
 def test_login_handler_records_rejected_credentials_before_returning_rejection():
     events = []
 
-    class Repository:
+    class ConnectedRepository:
         async def get_credentials_by_username(self, username):
             events.append(("find", username.value))
             return None
@@ -141,8 +141,8 @@ def test_login_handler_records_rejected_credentials_before_returning_rejection()
             return "session-jwt"
 
     handler = LoginHandler(
-        Repository(),
-        Repository(),
+        ConnectedRepository(),
+        ConnectedRepository(),
         Argon2idPasswordHasher(),
         Tokens(),
         PepperedTokenHasher("synthetic-pepper-for-login-tests" * 2),

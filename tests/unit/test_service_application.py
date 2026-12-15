@@ -16,9 +16,9 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.integrations.integration import Provider
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.services.active_release import ActiveServiceRelease
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlProvider
 
 
 def specification(*, port: int = 8000) -> DeploymentSpecification:
@@ -91,11 +91,11 @@ class IntegrationStore:
 
 def test_create_service_persists_project_owned_connected_repository() -> None:
     project_id, repository_id = uuid4(), uuid4()
-    repository = Repository(
+    repository = ConnectedRepository(
         id=repository_id,
         project_id=project_id,
-        integration_id=uuid4(),
-        provider=Provider.GITHUB,
+        connection_id=uuid4(),
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("example/api"),
         web_url="https://github.com/example/api",
@@ -122,11 +122,11 @@ def test_create_service_persists_project_owned_connected_repository() -> None:
 
 def test_create_service_rejects_repository_from_another_project() -> None:
     project_id, repository_project_id = uuid4(), uuid4()
-    repository = Repository(
+    repository = ConnectedRepository(
         id=uuid4(),
         project_id=repository_project_id,
-        integration_id=uuid4(),
-        provider=Provider.GITHUB,
+        connection_id=uuid4(),
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("example/api"),
         web_url="https://github.com/example/api",
@@ -148,11 +148,11 @@ def test_create_service_rejects_repository_from_another_project() -> None:
 
 def test_update_service_keeps_identity_and_increments_configuration_revision() -> None:
     project_id, repository_id = uuid4(), uuid4()
-    repository = Repository(
+    repository = ConnectedRepository(
         id=repository_id,
         project_id=project_id,
-        integration_id=uuid4(),
-        provider=Provider.GITHUB,
+        connection_id=uuid4(),
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("example/api"),
         web_url="https://github.com/example/api",

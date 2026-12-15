@@ -60,7 +60,7 @@ def resource(
     )
 
 
-class Repository:
+class ConnectedRepository:
     def __init__(self, value: Resource) -> None:
         self.value = value
 
@@ -75,7 +75,7 @@ class Repository:
 def test_endpoint_is_returned_for_a_ready_vm_in_its_project() -> None:
     vm = resource()
     result = asyncio.run(
-        GetVirtualMachineEndpointHandler(Repository(vm)).execute(
+        GetVirtualMachineEndpointHandler(ConnectedRepository(vm)).execute(
             GetVirtualMachineEndpointQuery(project_id=vm.project_id, resource_id=vm.id)
         )
     )
@@ -90,7 +90,7 @@ def test_endpoint_read_hides_resources_outside_the_requested_project() -> None:
     vm = resource()
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetVirtualMachineEndpointHandler(Repository(vm)).execute(
+            GetVirtualMachineEndpointHandler(ConnectedRepository(vm)).execute(
                 GetVirtualMachineEndpointQuery(project_id=uuid4(), resource_id=vm.id)
             )
         )
@@ -101,7 +101,7 @@ def test_endpoint_read_rejects_non_vm_resources() -> None:
     database = resource(virtual_machine=False)
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetVirtualMachineEndpointHandler(Repository(database)).execute(
+            GetVirtualMachineEndpointHandler(ConnectedRepository(database)).execute(
                 GetVirtualMachineEndpointQuery(
                     project_id=database.project_id, resource_id=database.id
                 )
@@ -114,7 +114,7 @@ def test_endpoint_read_rejects_vm_that_is_not_ready() -> None:
     vm = resource(status=ResourceStatus.PROVISIONING)
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            GetVirtualMachineEndpointHandler(Repository(vm)).execute(
+            GetVirtualMachineEndpointHandler(ConnectedRepository(vm)).execute(
                 GetVirtualMachineEndpointQuery(project_id=vm.project_id, resource_id=vm.id)
             )
         )

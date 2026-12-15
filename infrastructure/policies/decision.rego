@@ -1,6 +1,6 @@
 package devops.authorization
 
-decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": reason, "visibility": data.devops.integrations.repository_visibility} if {
+decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": reason, "visibility": data.devops.source_control.repository_visibility} if {
 	results := [
 		data.devops.identity.allow,
 		data.devops.organizations.allow,
@@ -8,7 +8,7 @@ decision := {"allow": allowed, "policy_revision": "authorization-v1", "reason": 
 		data.devops.projects.allow,
 		data.devops.environments.allow,
 		data.devops.resources.allow,
-		data.devops.integrations.allow,
+		data.devops.source_control.allow,
 		data.devops.delivery.allow,
 		data.devops.infrastructure.allow,
 		data.devops.onboarding.allow,
@@ -35,7 +35,7 @@ has_target_not_found if {
 }
 
 has_target_not_found if {
-	data.devops.integrations.target_not_found
+	data.devops.source_control.target_not_found
 }
 
 has_target_not_found if {

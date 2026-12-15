@@ -6,8 +6,10 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from dishka.integrations.taskiq import FromDishka, inject
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.delivery.process_customer_deployment import CustomerWorkflowDeploymentWorker
-from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.delivery.deployments.process_customer_deployment import (
+    CustomerWorkflowDeploymentWorker,
+)
+from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.environments.process_preview_deployment import (
     ProcessPreviewDeploymentHandler,
 )

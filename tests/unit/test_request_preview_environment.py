@@ -12,13 +12,11 @@ from hub.application.environments.request_preview import (
     ResolvedPreviewSource,
 )
 from hub.application.interfaces.delivery import GitHubPullRequest
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.resources.catalog import ApprovedResourceCatalog, PostgresOption
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.build import BuildStatus
 from hub.domain.environments.instance import EnvironmentInstanceStatus
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.projects.environment import EnvironmentName
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity
@@ -27,6 +25,8 @@ from hub.domain.resources.target import (
     InfrastructureTarget,
     TargetCapability,
 )
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from identity.contracts import AuthenticatedPrincipal
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
@@ -35,22 +35,30 @@ NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
 class IntegrationStore:
     async def get_repository_state(self, *, project_id, repository_id):
         self.connector_id = uuid4()
-        return Repository(
+        return ConnectedRepository(
             id=repository_id,
             project_id=project_id,
-            integration_id=self.connector_id,
-            provider=Provider.GITHUB,
+            connection_id=self.connector_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="123",
             slug=RepositorySlug("owner/repo"),
             web_url="https://github.com/owner/repo",
             default_branch="main",
         )
 
-    async def get_provider_integration(self, *, project_id, connector_id):
-        return ProviderIntegration(connector_id, project_id, Provider.GITHUB, "owner", uuid4())
+    async def get_source_control_connection(self, *, project_id, connector_id):
+        return SourceControlConnection(
+            connector_id,
+            project_id,
+            SourceControlProvider.GITHUB,
+            "owner",
+            uuid4(),
+            installation_id=456,
+            account_id=789,
+        )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
-        return ProviderCredential(access_token="secret")
+    async def get_installation(self, *, project_id, connector_id):
+        return GitHubInstallation(installation_id=456)
 
 
 class GitHub:
@@ -219,7 +227,7 @@ def test_preview_request_resolves_open_pull_request_and_schedules_exact_commit_b
 
     instance = store.instances[accepted.environment_id]
     build = store.builds[accepted.build_id]
-    assert github.calls == [(ProviderCredential(access_token="secret"), "owner/repo", 42)]
+    assert github.calls == [(GitHubInstallation(installation_id=456), "owner/repo", 42)]
     assert accepted.source_commit_sha == "a" * 40
     assert accepted.expires_at == instance.expires_at
     assert instance.source_repository_id == command.repository_id

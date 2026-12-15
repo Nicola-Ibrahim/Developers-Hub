@@ -3,19 +3,27 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.integrations.grant_repository_access import (
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.access import (
     GrantRepositoryAccessCommand,
     GrantRepositoryAccessHandler,
 )
-from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipState, ProjectRole
+from hub.domain.source_control.connected_repository import ConnectedRepository
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 
 
-class IntegrationRepository:
+class SourceControlRepository:
     def __init__(self) -> None:
-        integration = ProviderIntegration(uuid4(), uuid4(), Provider.GITHUB, "owner", uuid4())
+        integration = SourceControlConnection(
+            uuid4(),
+            uuid4(),
+            SourceControlProvider.GITHUB,
+            "owner",
+            uuid4(),
+            installation_id=456,
+            account_id=789,
+        )
         self.project_id = integration.project_id
         self.repository = integration.connect_repository(
             repository_id=uuid4(),
@@ -27,7 +35,9 @@ class IntegrationRepository:
         self.grants = []
         self.events = []
 
-    async def get_repository_state(self, *, project_id, repository_id) -> Repository | None:
+    async def get_repository_state(
+        self, *, project_id, repository_id
+    ) -> ConnectedRepository | None:
         self.events.append("repository")
         if project_id == self.project_id and repository_id == self.repository.id:
             return self.repository
@@ -51,7 +61,7 @@ class MembershipRepository:
 
 
 def test_repository_access_requires_active_project_member() -> None:
-    integrations = IntegrationRepository()
+    integrations = SourceControlRepository()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)
     memberships = MembershipRepository(
@@ -79,7 +89,7 @@ def test_repository_access_requires_active_project_member() -> None:
 
 
 def test_repository_access_is_granted_to_active_project_member() -> None:
-    integrations = IntegrationRepository()
+    integrations = SourceControlRepository()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)
     memberships = MembershipRepository(
@@ -106,7 +116,7 @@ def test_repository_access_is_granted_to_active_project_member() -> None:
 
 
 def test_repository_access_is_not_restored_while_repository_is_disconnected() -> None:
-    integrations = IntegrationRepository()
+    integrations = SourceControlRepository()
     integrations.repository = integrations.repository.disconnect()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)

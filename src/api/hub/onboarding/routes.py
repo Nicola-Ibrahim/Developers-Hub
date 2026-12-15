@@ -9,37 +9,37 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.core.dependencies import ProjectCredentials
 from api.core.errors import error_responses, raise_application_error
-from hub.application.onboarding.accept_merged_configuration import (
+from hub.application.hosting.accept_merged_configuration import (
     AcceptMergedConfigurationCommand,
     AcceptMergedConfigurationResult,
 )
-from hub.application.onboarding.configure_deployment_environments import (
+from hub.application.hosting.configure_deployment_environments import (
     ConfigureDeploymentEnvironmentsCommand,
     ConfigureDeploymentEnvironmentsResult,
 )
-from hub.application.onboarding.disconnect_delivery import (
+from hub.application.hosting.disconnect_delivery import (
     DisconnectDeliveryCommand,
     DisconnectDeliveryResult,
 )
-from hub.application.onboarding.get_configuration_pull_request_status import (
+from hub.application.hosting.get_configuration_pull_request_status import (
     ConfigurationPullRequestStatusResult,
     GetConfigurationPullRequestStatusQuery,
+)
+from hub.application.hosting.list_hosting_blueprints import (
+    HostingBlueprintResult,
+    ListHostingBlueprintsQuery,
+)
+from hub.application.hosting.propose_hosting_configuration import (
+    ProposeHostingConfigurationCommand,
+    ProposeHostingConfigurationResult,
+)
+from hub.application.hosting.select_hosting_blueprint import (
+    SelectHostingBlueprintCommand,
+    SelectHostingBlueprintResult,
 )
 from hub.application.onboarding.get_project_onboarding import (
     GetProjectOnboardingQuery,
     ProjectOnboardingResult,
-)
-from hub.application.onboarding.list_hosting_blueprints import (
-    HostingBlueprintResult,
-    ListHostingBlueprintsQuery,
-)
-from hub.application.onboarding.propose_hosting_configuration import (
-    ProposeHostingConfigurationCommand,
-    ProposeHostingConfigurationResult,
-)
-from hub.application.onboarding.select_hosting_blueprint import (
-    SelectHostingBlueprintCommand,
-    SelectHostingBlueprintResult,
 )
 from hub.contracts import HubFacade
 

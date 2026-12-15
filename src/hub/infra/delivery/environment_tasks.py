@@ -7,9 +7,11 @@ from hub.application.environments.delete_instance import (
     DeleteEnvironmentInstanceCommand,
     DeleteEnvironmentInstanceHandler,
 )
-from hub.application.integrations.repository_provider_access import get_repository_provider_access
-from hub.application.interfaces.integrations import GitHubProvider, ProviderCredentialCipher
+from hub.application.interfaces.source_control import GitHubProvider
 from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.provider_access import (
+    get_repository_provider_access,
+)
 from hub.infra.persistence.outbox import (
     SqlAlchemyDeploymentTaskScheduler,
     SqlAlchemyResourceOperationScheduler,
@@ -19,8 +21,8 @@ from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentR
 from hub.infra.persistence.repositories.environments import (
     SQLAlchemyEnvironmentInstanceRepository,
 )
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 from shared.taskiq.broker import broker
 
 
@@ -77,12 +79,9 @@ async def expire_environment_instances(
 @inject(patch_module=True)
 async def cleanup_closed_pull_request_previews(
     sessions: FromDishka[async_sessionmaker[AsyncSession]],
-    cipher: FromDishka[ProviderCredentialCipher | None],
     github: FromDishka[GitHubProvider],
 ) -> int:
     """Request cleanup when GitHub confirms the preview's pull request is closed."""
-    if cipher is None:
-        return 0
     deleted = 0
     after = None
     while True:
@@ -99,12 +98,12 @@ async def cleanup_closed_pull_request_previews(
             try:
                 async with sessions() as session:
                     access = await get_repository_provider_access(
-                        SQLAlchemyIntegrationRepository(session, cipher),
+                        SQLAlchemySourceControlRepository(session),
                         project_id=instance.project_id,
                         repository_id=instance.source_repository_id,
                     )
                 pull_request = await github.get_pull_request(
-                    access.credential,
+                    access.installation,
                     access.slug,
                     instance.pull_request_number,
                 )
@@ -149,8 +148,8 @@ async def cleanup_pull_request_preview(
 ) -> int:
     """Request durable cleanup for previews named by a verified GitHub webhook."""
     async with sessions() as session:
-        repositories = await SQLAlchemyIntegrationRepository(
-            session, cipher=None
+        repositories = await SQLAlchemySourceControlRepository(
+            session
         ).find_repositories_by_provider_id(provider_repository_id=provider_repository_id)
 
     deleted = 0

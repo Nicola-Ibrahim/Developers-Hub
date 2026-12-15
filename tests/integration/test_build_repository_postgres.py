@@ -11,30 +11,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.integrations.disconnect_provider import (
-    DisconnectProviderCommand,
-    DisconnectProviderHandler,
+from hub.application.source_control.connections.disconnect import (
+    DisconnectGitHubCommand,
+    DisconnectGitHubHandler,
 )
 from hub.domain.delivery.artifact import OciImageArtifact
 from hub.domain.delivery.build import Build
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.errors import DomainError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import (
     InfrastructureProvider,
     InfrastructureTarget,
     TargetCapability,
 )
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from hub.infra.persistence.models.build import BuildExecutionLogRow
-from hub.infra.persistence.models.integrations import (
-    ProviderIntegrationRow,
+from hub.infra.persistence.models.project import ProjectMembershipRow, ProjectRow
+from hub.infra.persistence.models.source_control import (
     RepositoryAccessRow,
     RepositoryRow,
+    SourceControlConnectionRow,
 )
-from hub.infra.persistence.models.project import ProjectMembershipRow, ProjectRow
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 from identity.infra.persistence.models.user import UserRow
 
 pytestmark = pytest.mark.postgres
@@ -56,11 +56,11 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
         )
         session.flush()
         session.add(
-            ProviderIntegrationRow(
+            SourceControlConnectionRow(
                 id=connector_id,
                 project_id=project_id,
                 provider="github",
-                external_account_id="build-test-account",
+                account_login="build-test-account",
                 credential_ciphertext=b"test-ciphertext",
                 credential_key_id="test",
                 connected_by=user_id,
@@ -215,7 +215,7 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 == ()
             )
         async with AsyncSession(database) as session, session.begin():
-            integrations = SQLAlchemyIntegrationRepository(session, None)
+            integrations = SQLAlchemySourceControlRepository(session, None)
             repository_state = await integrations.get_repository_state(
                 project_id=project_id, repository_id=repository_id
             )
@@ -240,12 +240,14 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 project_id=project_id, repository_id=repository_id
             )
             assert disconnected is not None
-            candidate = ProviderIntegration(
+            candidate = SourceControlConnection(
                 connector_id,
                 project_id,
-                Provider.GITHUB,
+                SourceControlProvider.GITHUB,
                 "build-test-account",
                 user_id,
+                installation_id=456,
+                account_id=789,
             ).connect_repository(
                 repository_id=uuid4(),
                 provider_repository_id=disconnected.provider_repository_id,
@@ -276,7 +278,7 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
         asyncio.run(database.dispose())
 
 
-def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgres_engine):
+def test_disconnect_source_control_disables_its_repositories_and_revokes_access(postgres_engine):
     user_id, project_id, connector_id, repository_id = (uuid4() for _ in range(4))
     with Session(postgres_engine) as session, session.begin():
         organization_id = add_test_organization(session, user_id)
@@ -293,11 +295,11 @@ def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgr
         session.flush()
         session.add_all(
             [
-                ProviderIntegrationRow(
+                SourceControlConnectionRow(
                     id=connector_id,
                     project_id=project_id,
                     provider="github",
-                    external_account_id="disconnect-test-account",
+                    account_login="disconnect-test-account",
                     credential_ciphertext=b"encrypted-credential",
                     credential_key_id="test",
                     connected_by=user_id,
@@ -331,16 +333,16 @@ def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgr
 
     async def disconnect() -> None:
         async with AsyncSession(database) as session, session.begin():
-            integrations = SQLAlchemyIntegrationRepository(session, None)
-            result = await DisconnectProviderHandler(integrations).execute(
-                DisconnectProviderCommand(
+            integrations = SQLAlchemySourceControlRepository(session, None)
+            result = await DisconnectGitHubHandler(integrations).execute(
+                DisconnectGitHubCommand(
                     project_id=project_id,
                     connector_id=connector_id,
                 )
             )
             assert result.project_id == project_id
             assert result.connector_id == connector_id
-            connector = await integrations.get_provider_integration(
+            connector = await integrations.get_source_control_connection(
                 project_id=project_id,
                 connector_id=connector_id,
             )
@@ -351,7 +353,7 @@ def test_disconnect_provider_disables_its_repositories_and_revokes_access(postgr
             assert connector is not None and not connector.connected
             assert repository is not None and not repository.connected
             assert await session.get(RepositoryAccessRow, (repository_id, user_id)) is None
-            row = await session.get(ProviderIntegrationRow, connector_id)
+            row = await session.get(SourceControlConnectionRow, connector_id)
             assert row is not None
             assert row.credential_ciphertext == b""
             assert row.credential_key_id == ""
@@ -386,11 +388,11 @@ def test_project_membership_deletion_cascades_repository_access(postgres_engine)
             )
         )
         session.add(
-            ProviderIntegrationRow(
+            SourceControlConnectionRow(
                 id=connector_id,
                 project_id=project_id,
                 provider="github",
-                external_account_id=f"account-{connector_id}",
+                account_login=f"account-{connector_id}",
                 credential_ciphertext=b"test-ciphertext",
                 credential_key_id="test",
                 connected_by=user_id,

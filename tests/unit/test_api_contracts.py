@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.app import create_app
-from api.hub.integrations.schemas import ConnectProviderRequest
 from api.hub.resources.schemas import RenewRequest, ResourceRequest, ResourceView
 from api.settings.config import APISettings, BrowserCookiePolicy, get_api_settings
 from backend_settings import BackendSettings
@@ -253,15 +252,10 @@ def test_customer_terraform_api_is_disabled_until_execution_is_enabled():
     assert approval_schema["properties"]["acknowledge_customer_cloud_costs"]["const"] is True
 
 
-def test_github_connector_accepts_exactly_one_token_or_installation_id():
-    assert ConnectProviderRequest(installation_id=123).installation_id == 123
-    assert ConnectProviderRequest(access_token="provider-token").access_token is not None
-    with pytest.raises(ValidationError):
-        ConnectProviderRequest()
-    with pytest.raises(ValidationError):
-        ConnectProviderRequest(access_token="provider-token", installation_id=123)
-    with pytest.raises(ValidationError):
-        ConnectProviderRequest(installation_id=True)
+def test_github_manual_credential_submission_contract_is_removed():
+    from api.hub import source_control
+
+    assert not hasattr(source_control.schemas, "ConnectProviderRequest")
 
 
 def test_api_settings_load_prefixed_environment_and_configure_fastapi(monkeypatch):

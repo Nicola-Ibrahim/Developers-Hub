@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_ALLOWED_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
@@ -36,6 +37,8 @@ class APISettings(BaseSettings):
     allowed_origins: tuple[str, ...]
     trusted_hosts: tuple[str, ...]
     cookie_secure: bool
+    environment: Literal["local", "test", "server"] = "local"
+    frontend_origin: str = "http://localhost:3000"
     metrics_token: SecretStr | None = None
 
     @field_validator("allowed_origins")
@@ -52,6 +55,24 @@ class APISettings(BaseSettings):
         if any(not host or "/" in host or " " in host for host in value):
             raise ValueError("Trusted hosts must be host names or supported wildcard patterns")
         return value
+
+    @field_validator("frontend_origin")
+    @classmethod
+    def validate_frontend_origin(cls, value: str) -> str:
+        if not _is_http_origin(value.rstrip("/")):
+            raise ValueError("Frontend origin must be an absolute HTTP(S) origin")
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def secure_cookie_origins(self) -> "APISettings":
+        if self.environment == "server" and not self.cookie_secure:
+            raise ValueError("Production browser sessions require secure cookies")
+        if self.environment == "server" and (
+            not self.frontend_origin.startswith("https://")
+            or any(not origin.startswith("https://") for origin in self.allowed_origins)
+        ):
+            raise ValueError("Secure browser sessions require HTTPS frontend and allowed origins")
+        return self
 
 
 def _is_http_origin(value: str) -> bool:

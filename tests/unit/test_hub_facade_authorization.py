@@ -6,19 +6,19 @@ from uuid import uuid4
 from dishka import Scope
 from handler_registries import HUB_HANDLERS
 
-from hub.application.delivery.list_workflows import ListWorkflowsQuery
-from hub.application.integrations.connect_repository import ConnectRepositoryCommand
-from hub.application.integrations.list_repositories import ListRepositoriesQuery
-from hub.application.integrations.review_source_import import (
-    ReviewSourceImportHandler,
-    ReviewSourceImportQuery,
-)
+from hub.application.delivery.workflows.list_workflows import ListWorkflowsQuery
 from hub.application.projects.get_project import GetProjectHandler, GetProjectQuery
 from hub.application.projects.get_project_summary import (
     GetProjectSummaryHandler,
     GetProjectSummaryQuery,
 )
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.repositories.connect import ConnectRepositoryCommand
+from hub.application.source_control.repositories.queries import ListRepositoriesQuery
+from hub.application.source_control.source.inspection import (
+    ReviewSourceImportHandler,
+    ReviewSourceImportQuery,
+)
 from hub.infra.facade import HubFacade
 from hub.infra.persistence.authorization_facts import AuthorizationFactsReader
 from identity.contracts import (
@@ -249,7 +249,7 @@ def test_opa_denial_prevents_source_archive_inspection():
     assert result.is_fail
     assert calls == []
     assert container.commits == 0
-    assert authorizer.requests[0].action == "integrations.source_import.review"
+    assert authorizer.requests[0].action == "source_control.source_import.review"
 
 
 def test_authorized_query_dispatches_with_trusted_actor_inside_action():

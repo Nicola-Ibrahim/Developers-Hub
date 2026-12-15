@@ -6,23 +6,23 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from hub.application.interfaces.infrastructure import SshPrivateKey
-from hub.application.interfaces.integrations import ProviderCredential
-from hub.application.onboarding.configure_deployment_environments import (
+from hub.application.hosting.configure_deployment_environments import (
     ConfigureDeploymentEnvironmentsCommand,
     ConfigureDeploymentEnvironmentsHandler,
 )
-from hub.application.onboarding.disconnect_delivery import (
+from hub.application.hosting.disconnect_delivery import (
     DisconnectDeliveryCommand,
     DisconnectDeliveryHandler,
 )
+from hub.application.interfaces.infrastructure import SshPrivateKey
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.specification import (
     ApplicationHealthCheck,
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.infrastructure.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
+from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
 from hub.domain.infrastructure.server import (
     DEPLOYMENT_SSH_USERNAME,
     CustomerServerStatus,
@@ -30,8 +30,6 @@ from hub.domain.infrastructure.server import (
     VpsInspection,
 )
 from hub.domain.infrastructure.server_configuration import ServerConfigurationStatus
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
@@ -41,6 +39,8 @@ from hub.domain.projects.environment import (
 )
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.services.service import Service
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from hub.infra.persistence.onboarding_mapping import onboarding_from_row, onboarding_values
 
 NOW = datetime(2026, 12, 14, tzinfo=UTC)
@@ -148,11 +148,11 @@ def _fixture():
             approved_review_count=1,
         )
     )
-    repository = Repository(
+    repository = ConnectedRepository(
         id=repository_id,
         project_id=project_id,
-        integration_id=uuid4(),
-        provider=Provider.GITHUB,
+        connection_id=uuid4(),
+        provider=SourceControlProvider.GITHUB,
         provider_repository_id="123",
         slug=RepositorySlug("customer/api"),
         web_url="https://github.com/customer/api",
@@ -160,16 +160,16 @@ def _fixture():
     )
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        repository.integration_id,
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        repository.connection_id,
         project_id,
-        Provider.GITHUB,
+        SourceControlProvider.GITHUB,
         "customer",
         uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="github-credential"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     projects = AsyncMock()
     projects.get.return_value = project
     onboardings = AsyncMock()
@@ -351,16 +351,16 @@ def test_disconnect_delivery_revokes_managed_secrets_without_destroying_customer
     services.get.return_value = handler._services.get.return_value
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
-    integrations.get_provider_integration.return_value = ProviderIntegration(
-        repository.integration_id,
+    integrations.get_source_control_connection.return_value = SourceControlConnection(
+        repository.connection_id,
         repository.project_id,
-        Provider.GITHUB,
+        SourceControlProvider.GITHUB,
         "customer",
         uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    integrations.get_provider_credential.return_value = ProviderCredential(
-        access_token="github-credential"
-    )
+    integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
     disconnector = DisconnectDeliveryHandler(projects, onboardings, services, integrations, github)
     command = DisconnectDeliveryCommand(project_id=onboarding.project_id)

@@ -5,23 +5,22 @@ from typing import Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.integrations.repository_provider_access import (
-    get_repository_provider_access,
-)
 from hub.application.interfaces.delivery import (
     CustomerWorkflowBuildProvider,
     ExternalBuildObservation,
     ExternalBuildProviderFailure,
     GitHubWorkflowRun,
 )
-from hub.application.interfaces.integrations import (
+from hub.application.interfaces.source_control import (
+    GitHubInstallation,
     GitHubProvider,
-    ProviderCredential,
-    ProviderCredentialCipher,
 )
 from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.provider_access import (
+    get_repository_provider_access,
+)
 from hub.domain.delivery.build import Build, BuildExecutionStrategy
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 
 _WORKFLOW_PATH = ".github/workflows/developers-hub-build.yml"
 _RUN_VISIBILITY_TIMEOUT = timedelta(minutes=10)
@@ -38,11 +37,9 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
         github: GitHubProvider,
     ) -> None:
         self._sessions = sessions
-        self._cipher = cipher
         self._github = github
 
     async def dispatch(self, build: Build) -> None:
@@ -209,10 +206,10 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
                 retryable=error.kind in {"unavailable", "upstream_failure", "not_found"},
             ) from error
 
-    async def _provider_access(self, build: Build) -> tuple[str, str, ProviderCredential]:
+    async def _provider_access(self, build: Build) -> tuple[str, str, GitHubInstallation]:
         try:
             async with self._sessions() as session, session.begin():
-                integrations = SQLAlchemyIntegrationRepository(session, self._cipher)
+                integrations = SQLAlchemySourceControlRepository(session)
                 repository = await integrations.get_repository_state(
                     project_id=build.project_id,
                     repository_id=build.repository_id,
@@ -224,14 +221,14 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
                     project_id=build.project_id,
                     repository_id=build.repository_id,
                 )
-                return access.slug, repository.default_branch, access.credential
+                return access.slug, repository.default_branch, access.installation
         except HubApplicationError as error:
             raise ExternalBuildProviderFailure(
                 error.code,
                 retryable=error.code not in _NON_RETRYABLE_ACCESS_ERRORS,
             ) from error
 
-    async def _workflow_id(self, credential: ProviderCredential, repository_slug: str) -> str:
+    async def _workflow_id(self, credential: GitHubInstallation, repository_slug: str) -> str:
         try:
             workflows = await self._github.list_workflows(credential, repository_slug)
         except HubApplicationError as error:

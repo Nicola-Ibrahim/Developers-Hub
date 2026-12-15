@@ -15,9 +15,9 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine
 from taskiq_redis import ListRedisScheduleSource, RedisStreamBroker
 
-from hub.application.delivery.process_build import BuildWorkerHandler
-from hub.application.delivery.process_customer_build import CustomerWorkflowBuildWorker
-from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.delivery.builds.process_build import BuildWorkerHandler
+from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
     BuildSourceProvider,

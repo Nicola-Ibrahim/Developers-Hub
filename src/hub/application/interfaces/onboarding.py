@@ -4,10 +4,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from uuid import UUID
 
-from hub.domain.infrastructure.blueprint import HostingBlueprint, HostingBlueprintParameters
-from hub.domain.integrations.source_preparation import SourceInspection
+from hub.domain.hosting.blueprint import HostingBlueprint, HostingBlueprintParameters
 from hub.domain.onboarding.project_onboarding import ProjectOnboarding
 from hub.domain.services.service import Service
+from hub.domain.source_control.source_preparation import SourceInspection
 
 
 @dataclass(frozen=True, slots=True)

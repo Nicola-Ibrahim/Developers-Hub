@@ -24,13 +24,15 @@ class BackendSettings(BaseSettings):
     installation_id: UUID | None = None
     resource_key: SecretStr | None = None
     resource_key_id: str
-    provider_credential_key: SecretStr | None = None
-    provider_credential_key_id: str | None = None
     customer_server_credential_key: SecretStr | None = None
     customer_server_credential_key_id: str | None = None
     terraform_execution_enabled: bool = False
     github_app_id: str | None = None
     github_app_private_key: SecretStr | None = None
+    github_app_slug: str | None = None
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = None
+    github_callback_url: str | None = None
     github_webhook_secret: SecretStr | None = Field(default=None, min_length=32)
     docker_url: str
     docker_target_id: str = "local"
@@ -291,6 +293,34 @@ class BackendSettings(BaseSettings):
             raise ValueError("GitHub App ID and private key must be configured together")
         if self.github_app_id is not None and not re.fullmatch(r"[0-9]{1,20}", self.github_app_id):
             raise ValueError("GitHub App ID must be numeric")
+        configured = (
+            self.github_app_slug,
+            self.github_client_id,
+            self.github_client_secret,
+            self.github_callback_url,
+        )
+        if any(value is not None for value in configured) and any(
+            value is None for value in configured
+        ):
+            raise ValueError(
+                "GitHub App slug, OAuth client credentials, and callback URL are required together"
+            )
+        if self.github_callback_url is not None and self.github_app_id is None:
+            raise ValueError(
+                "GitHub App ID and private key are required for interactive authorization"
+            )
+        if self.github_callback_url is not None:
+            from urllib.parse import urlsplit
+
+            callback = urlsplit(self.github_callback_url)
+            local = callback.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                callback.scheme
+                != ("http" if local and self.environment in {"local", "test"} else "https")
+                or not callback.hostname
+                or callback.fragment
+            ):
+                raise ValueError("GitHub callback must use HTTPS except on local development hosts")
         return self
 
     @model_validator(mode="after")

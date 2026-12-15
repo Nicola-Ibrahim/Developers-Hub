@@ -5,7 +5,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import pytest
 
 from hub.application.shared.errors import HubApplicationError
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
 
 
 def archive_with(*entries: tuple[str, bytes, int | None]) -> bytes:

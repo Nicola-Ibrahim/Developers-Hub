@@ -914,39 +914,6 @@
         "title": "ConfigureDeploymentEnvironmentsResult",
         "type": "object"
       },
-      "ConnectProviderRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "access_token": {
-            "anyOf": [
-              {
-                "format": "password",
-                "type": "string",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Token"
-          },
-          "installation_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 9.223372036854776e+18,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Installation Id"
-          }
-        },
-        "title": "ConnectProviderRequest",
-        "type": "object"
-      },
       "ConnectRepositoryRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1006,54 +973,6 @@
           "instructions"
         ],
         "title": "ConnectionView",
-        "type": "object"
-      },
-      "ConnectorView": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "title": "Account",
-            "type": "string"
-          },
-          "connected": {
-            "title": "Connected",
-            "type": "boolean"
-          },
-          "connected_at": {
-            "format": "date-time",
-            "title": "Connected At",
-            "type": "string"
-          },
-          "connected_by": {
-            "format": "uuid",
-            "title": "Connected By",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "project_id": {
-            "format": "uuid",
-            "title": "Project Id",
-            "type": "string"
-          },
-          "provider": {
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "provider",
-          "account",
-          "connected_by",
-          "connected_at",
-          "connected"
-        ],
-        "title": "ConnectorView",
         "type": "object"
       },
       "CreateOrganizationBody": {
@@ -4643,6 +4562,54 @@
           "current"
         ],
         "title": "SessionResponse",
+        "type": "object"
+      },
+      "SourceControlConnectionView": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connected_at": {
+            "format": "date-time",
+            "title": "Connected At",
+            "type": "string"
+          },
+          "connected_by": {
+            "format": "uuid",
+            "title": "Connected By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "provider",
+          "account",
+          "connected_by",
+          "connected_at",
+          "connected"
+        ],
+        "title": "SourceControlConnectionView",
         "type": "object"
       },
       "SourceImportFileReview": {
@@ -8535,7 +8502,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/ConnectorView"
+                    "$ref": "#/components/schemas/SourceControlConnectionView"
                   },
                   "title": "Response List Connectors Api V1 Projects  Project Id  Connectors Get",
                   "type": "array"
@@ -8557,13 +8524,13 @@
         },
         "summary": "List Connectors",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
-    "/api/v1/projects/{project_id}/connectors/github": {
+    "/api/v1/projects/{project_id}/connectors/github/authorization": {
       "post": {
-        "operationId": "connect_github_api_v1_projects__project_id__connectors_github_post",
+        "operationId": "start_github_connection_api_v1_projects__project_id__connectors_github_authorization_post",
         "parameters": [
           {
             "in": "path",
@@ -8576,23 +8543,11 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectProviderRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectorView"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -8617,25 +8572,15 @@
             },
             "description": "Forbidden"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Validation Error"
           },
           "503": {
             "content": {
@@ -8648,9 +8593,9 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Connect Github",
+        "summary": "Start Github Connection",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -8736,7 +8681,7 @@
         },
         "summary": "Disconnect Github",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -8793,7 +8738,7 @@
         },
         "summary": "Available Repositories",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -9002,7 +8947,7 @@
         },
         "summary": "Publish Source Import",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -9116,7 +9061,7 @@
         },
         "summary": "Review Source Import",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -11027,7 +10972,7 @@
         },
         "summary": "List Repositories",
         "tags": [
-          "integrations"
+          "source control"
         ]
       },
       "post": {
@@ -11128,7 +11073,7 @@
         },
         "summary": "Connect Repository",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -11231,7 +11176,7 @@
         },
         "summary": "Create Private Repository",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -11317,7 +11262,7 @@
         },
         "summary": "Disconnect Repository",
         "tags": [
-          "integrations"
+          "source control"
         ]
       },
       "get": {
@@ -11368,7 +11313,7 @@
         },
         "summary": "Get Repository",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -13041,7 +12986,7 @@
         },
         "summary": "List Repository Members",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -13137,7 +13082,7 @@
         },
         "summary": "Revoke Repository Access",
         "tags": [
-          "integrations"
+          "source control"
         ]
       },
       "put": {
@@ -13251,7 +13196,7 @@
         },
         "summary": "Grant Repository Access",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -13824,7 +13769,7 @@
         },
         "summary": "Request Source Preparation",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -15529,7 +15474,7 @@
         },
         "summary": "Get Source Preparation",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },
@@ -16053,6 +15998,135 @@
         ]
       }
     },
+    "/api/v1/source-control/github/complete": {
+      "get": {
+        "operationId": "complete_github_connection_api_v1_source_control_github_complete_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "installation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Installation Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Complete Github Connection",
+        "tags": [
+          "source control"
+        ]
+      }
+    },
     "/api/v1/webhooks/github": {
       "post": {
         "operationId": "receive_github_webhook_api_v1_webhooks_github_post",
@@ -16134,7 +16208,7 @@
         },
         "summary": "Receive Github Webhook",
         "tags": [
-          "integrations"
+          "source control"
         ]
       }
     },

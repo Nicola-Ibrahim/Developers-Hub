@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     ContainerDeploymentProvider,
     DeploymentClaim,

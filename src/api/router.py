@@ -9,13 +9,13 @@ from api.hub.catalog.routes import router as catalog_router
 from api.hub.delivery.routes import router as delivery_router
 from api.hub.environments.routes import router as environments_router
 from api.hub.infrastructure.routes import router as infrastructure_router
-from api.hub.integrations.routes import router as integrations_router
 from api.hub.onboarding.routes import router as onboarding_router
 from api.hub.operations.routes import router as operations_router
 from api.hub.organizations.routes import router as organizations_router
 from api.hub.projects.routes import router as projects_router
 from api.hub.resources.routes import router as resources_router
 from api.hub.services.routes import router as services_router
+from api.hub.source_control.routes import router as source_control_router
 from api.identity.authentication.routes import (
     router as authentication_router,
 )
@@ -42,7 +42,7 @@ router.include_router(identity_router)
 hub_router = APIRouter(prefix="/api/v1")
 hub_router.include_router(projects_router)
 hub_router.include_router(organizations_router)
-hub_router.include_router(integrations_router)
+hub_router.include_router(source_control_router)
 hub_router.include_router(infrastructure_router)
 hub_router.include_router(onboarding_router)
 hub_router.include_router(delivery_router)

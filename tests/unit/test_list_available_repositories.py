@@ -4,23 +4,29 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.integrations.list_available_repositories import (
+from hub.application.interfaces.source_control import GitHubInstallation, GitHubRepository
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.queries import (
     ListAvailableRepositoriesHandler,
     ListAvailableRepositoriesQuery,
 )
-from hub.application.interfaces.integrations import GitHubRepository, ProviderCredential
-from hub.application.shared.errors import HubApplicationError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 
 
 def test_available_repository_listing_excludes_connected_repositories_only():
     project_id, connector_id = uuid4(), uuid4()
-    credential = ProviderCredential(installation_id=37)
+    credential = GitHubInstallation(installation_id=37)
     repository = AsyncMock()
-    repository.get_provider_integration.return_value = ProviderIntegration(
-        connector_id, project_id, Provider.GITHUB, "team", uuid4()
+    repository.get_source_control_connection.return_value = SourceControlConnection(
+        connector_id,
+        project_id,
+        SourceControlProvider.GITHUB,
+        "team",
+        uuid4(),
+        installation_id=456,
+        account_id=789,
     )
-    repository.get_provider_credential.return_value = credential
+    repository.get_installation.return_value = credential
     repository.connected_provider_repository_ids.return_value = frozenset({"connected-id"})
     github = AsyncMock()
     github.list_repositories.return_value = (
@@ -57,7 +63,7 @@ def test_available_repository_listing_excludes_connected_repositories_only():
 
 def test_available_repository_listing_rejects_missing_connector_before_loading_credential():
     repository = AsyncMock()
-    repository.get_provider_integration.return_value = None
+    repository.get_source_control_connection.return_value = None
     handler = ListAvailableRepositoriesHandler(repository, AsyncMock())
 
     with pytest.raises(HubApplicationError) as error:
@@ -68,4 +74,4 @@ def test_available_repository_listing_rejects_missing_connector_before_loading_c
         )
 
     assert error.value.code == "connector_not_found"
-    repository.get_provider_credential.assert_not_awaited()
+    repository.get_installation.assert_not_awaited()

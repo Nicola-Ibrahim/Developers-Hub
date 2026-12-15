@@ -7,10 +7,6 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend_settings import BackendSettings
-from hub.application.integrations.get_repository import GetRepositoryReader
-from hub.application.integrations.list_provider_integrations import ListProviderIntegrationsReader
-from hub.application.integrations.list_repositories import ListRepositoriesReader
-from hub.application.integrations.list_repository_members import ListRepositoryMembersReader
 from hub.application.interfaces.delivery import (
     BuildLogReader,
     BuildRepository,
@@ -40,12 +36,6 @@ from hub.application.interfaces.infrastructure import (
     TerraformStackRepository,
     VpsVerificationProvider,
 )
-from hub.application.interfaces.integrations import (
-    GitHubProvider,
-    IntegrationRepository,
-    ProviderCredentialCipher,
-    SourceArchiveInspector,
-)
 from hub.application.interfaces.onboarding import (
     HostingConfigurationRenderer,
     ProjectOnboardingRepository,
@@ -57,6 +47,12 @@ from hub.application.interfaces.resources import (
     ResourceRepository,
 )
 from hub.application.interfaces.services import ServiceRepository
+from hub.application.interfaces.source_control import (
+    GitHubAuthorizationSettings,
+    GitHubProvider,
+    SourceArchiveInspector,
+    SourceControlRepository,
+)
 from hub.application.interfaces.source_preparation import (
     SourcePreparationRepository,
     SourcePreparationScheduler,
@@ -70,6 +66,12 @@ from hub.application.projects.list_projects import ListProjectsReader
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.resources.get_operation import OperationProgressReader
 from hub.application.resources.reader import ResourceReader
+from hub.application.source_control.connections.queries import ListSourceControlConnectionsReader
+from hub.application.source_control.repositories.queries import (
+    GetRepositoryReader,
+    ListRepositoriesReader,
+    ListRepositoryMembersReader,
+)
 from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.delivery.build import BuildRetryPolicy
 from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration
@@ -79,7 +81,6 @@ from hub.domain.resources.target import (
     TargetCapability,
 )
 from hub.infra.facade import HubFacade
-from hub.infra.github import GitHubProviderAdapter
 from hub.infra.hosting.renderer import FastApiVpsHostingConfigurationRenderer
 from hub.infra.infrastructure.aws_connection import AwsCustomerAccountVerifier
 from hub.infra.infrastructure.openssh import OpenSshVpsVerifier
@@ -109,22 +110,22 @@ from hub.infra.persistence.repositories.infrastructure import (
     SQLAlchemyTerraformRunRepository,
     SQLAlchemyTerraformStackRepository,
 )
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.memberships import SQLAlchemyProjectMembershipRepository
 from hub.infra.persistence.repositories.onboarding import SQLAlchemyProjectOnboardingRepository
 from hub.infra.persistence.repositories.organizations import SQLAlchemyOrganizationRepository
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.persistence.repositories.services import SQLAlchemyServiceRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 from hub.infra.persistence.repositories.source_preparations import (
     SQLAlchemySourcePreparationRepository,
 )
-from hub.infra.security.provider_credentials import FernetProviderCredentialCipher
 from hub.infra.security.server_credentials import (
     Ed25519DeploymentKeyGenerator,
     FernetServerCredentialCipher,
 )
-from hub.infra.source_archive import ZipSourceArchiveInspector
+from hub.infra.source_control.archive import ZipSourceArchiveInspector
+from hub.infra.source_control.github.adapter import GitHubAdapter
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.contracts import IdentityUserDirectory
 from shared.authorization.credentials import RequestCredentials
@@ -181,18 +182,7 @@ class HubModule(Provider):
     def project_quota_policy(self) -> ProjectQuotaConfiguration:
         return ProjectQuotaConfiguration()
 
-    @provide(scope=Scope.APP)
-    def provider_credential_cipher(
-        self, settings: BackendSettings
-    ) -> ProviderCredentialCipher | None:
-        if settings.provider_credential_key is None or settings.provider_credential_key_id is None:
-            return None
-        return FernetProviderCredentialCipher(
-            settings.provider_credential_key.get_secret_value(),
-            settings.provider_credential_key_id,
-        )
-
-    @provide(scope=Scope.APP, provides=ServerCredentialCipher)
+    @provide(scope=Scope.APP, provides=ServerCredentialCipher | None)
     def server_credential_cipher(self, settings: BackendSettings) -> ServerCredentialCipher | None:
         if (
             settings.customer_server_credential_key is None
@@ -407,7 +397,7 @@ class HubModule(Provider):
 
     @provide(scope=Scope.APP)
     def github_provider(self, settings: BackendSettings) -> GitHubProvider:
-        return GitHubProviderAdapter(
+        return GitHubAdapter(
             settings.github_api_url,
             app_id=settings.github_app_id,
             app_private_key=(
@@ -415,13 +405,26 @@ class HubModule(Provider):
                 if settings.github_app_private_key is not None
                 else None
             ),
+            oauth_client_id=settings.github_client_id,
+            oauth_client_secret=(
+                settings.github_client_secret.get_secret_value()
+                if settings.github_client_secret is not None
+                else None
+            ),
+            oauth_callback_url=settings.github_callback_url,
         )
+
+    @provide(scope=Scope.APP, provides=GitHubAuthorizationSettings)
+    def github_authorization_settings(
+        self, settings: BackendSettings
+    ) -> GitHubAuthorizationSettings:
+        return settings
 
     @provide(scope=Scope.APP, provides=SourceArchiveInspector)
     def source_archive_inspector(self) -> SourceArchiveInspector:
         return ZipSourceArchiveInspector()
 
-    integration_repository = provide(SQLAlchemyIntegrationRepository, scope=Scope.ACTION)
+    integration_repository = provide(SQLAlchemySourceControlRepository, scope=Scope.ACTION)
     source_preparation_repository = provide(
         SQLAlchemySourcePreparationRepository, scope=Scope.ACTION
     )
@@ -495,10 +498,10 @@ class HubModule(Provider):
     ) -> EnvironmentInstanceReader:
         return repository
 
-    @provide(scope=Scope.ACTION, provides=IntegrationRepository)
+    @provide(scope=Scope.ACTION, provides=SourceControlRepository)
     def integration_write_repository(
-        self, repository: SQLAlchemyIntegrationRepository
-    ) -> IntegrationRepository:
+        self, repository: SQLAlchemySourceControlRepository
+    ) -> SourceControlRepository:
         return repository
 
     @provide(scope=Scope.ACTION, provides=ServiceRepository)
@@ -509,25 +512,25 @@ class HubModule(Provider):
 
     @provide(scope=Scope.ACTION, provides=GetRepositoryReader)
     def get_repository_reader(
-        self, repository: SQLAlchemyIntegrationRepository
+        self, repository: SQLAlchemySourceControlRepository
     ) -> GetRepositoryReader:
         return repository
 
-    @provide(scope=Scope.ACTION, provides=ListProviderIntegrationsReader)
+    @provide(scope=Scope.ACTION, provides=ListSourceControlConnectionsReader)
     def provider_integrations_reader(
-        self, repository: SQLAlchemyIntegrationRepository
-    ) -> ListProviderIntegrationsReader:
+        self, repository: SQLAlchemySourceControlRepository
+    ) -> ListSourceControlConnectionsReader:
         return repository
 
     @provide(scope=Scope.ACTION, provides=ListRepositoriesReader)
     def repositories_reader(
-        self, repository: SQLAlchemyIntegrationRepository
+        self, repository: SQLAlchemySourceControlRepository
     ) -> ListRepositoriesReader:
         return repository
 
     @provide(scope=Scope.ACTION, provides=ListRepositoryMembersReader)
     def repository_members_reader(
-        self, repository: SQLAlchemyIntegrationRepository
+        self, repository: SQLAlchemySourceControlRepository
     ) -> ListRepositoryMembersReader:
         return repository
 

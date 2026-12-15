@@ -16,8 +16,8 @@ from hub.infra.persistence.deployment_mapping import (
     specification_from_data,
     specification_to_data,
 )
-from hub.infra.persistence.models.integrations import RepositoryAccessRow
 from hub.infra.persistence.models.services import ActiveServiceReleaseRow, ServiceRow
+from hub.infra.persistence.models.source_control import RepositoryAccessRow
 
 
 class SQLAlchemyServiceRepository(ServiceRepository):

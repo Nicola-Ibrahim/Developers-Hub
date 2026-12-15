@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.integrations.list_repository_members import (
+from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.queries import (
     ListRepositoryMembersHandler,
     ListRepositoryMembersQuery,
     ListRepositoryMembersReader,
 )
-from hub.application.shared.errors import HubApplicationError
 
 
 def test_missing_repository_is_translated_at_query_handler_boundary():

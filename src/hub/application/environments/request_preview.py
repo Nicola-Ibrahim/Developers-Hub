@@ -6,14 +6,13 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from hub.application.integrations.repository_provider_access import get_repository_provider_access
 from hub.application.interfaces.delivery import (
     BuildRepository,
     BuildTaskScheduler,
 )
 from hub.application.interfaces.environments import EnvironmentInstanceRepository
-from hub.application.interfaces.integrations import GitHubProvider, IntegrationRepository
 from hub.application.interfaces.projects import ProjectRepository
+from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.resources.request_resource import (
     RequestResourceCommand,
@@ -22,6 +21,9 @@ from hub.application.resources.request_resource import (
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.repositories.provider_access import (
+    get_repository_provider_access,
+)
 from hub.domain.delivery.build import Build, BuildStatus
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.delivery.specification import (
@@ -114,7 +116,7 @@ class RequestPreviewEnvironmentCommand(BaseModel, Command[PreviewEnvironmentAcce
 class RequestPreviewEnvironmentHandler:
     def __init__(
         self,
-        integrations: IntegrationRepository,
+        integrations: SourceControlRepository,
         github: GitHubProvider,
         projects: ProjectRepository,
         environments: EnvironmentInstanceRepository,
@@ -146,7 +148,7 @@ class RequestPreviewEnvironmentHandler:
 
         async def invoke() -> ResolvedPreviewSource:
             pull_request = await github.get_pull_request(
-                access.credential, access.slug, command.pull_request_number
+                access.installation, access.slug, command.pull_request_number
             )
             return ResolvedPreviewSource(
                 pull_request_number=pull_request.number,

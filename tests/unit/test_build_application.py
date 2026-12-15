@@ -4,9 +4,9 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.delivery.get_build import BuildResult
-from hub.application.delivery.request_build import RequestBuildCommand, RequestBuildHandler
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.delivery.builds.get_build import BuildResult
+from hub.application.delivery.builds.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.domain.delivery.build import BuildCapacity, BuildStatus
 from hub.domain.delivery.specification import (
@@ -15,8 +15,6 @@ from hub.domain.delivery.specification import (
     DeploymentSpecification,
 )
 from hub.domain.errors import DomainError
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.resources.capacity import Capacity
 from hub.domain.resources.target import (
     InfrastructureProvider,
@@ -25,6 +23,8 @@ from hub.domain.resources.target import (
     TargetCapability,
 )
 from hub.domain.services.service import Service
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 
@@ -67,25 +67,33 @@ class BuildRepositoryFake:
         return True
 
 
-class IntegrationRepositoryFake:
+class SourceControlRepositoryFake:
     async def get_repository_state(self, *, project_id, repository_id):
         self.connector_id = uuid4()
-        return Repository(
+        return ConnectedRepository(
             id=repository_id,
             project_id=project_id,
-            integration_id=self.connector_id,
-            provider=Provider.GITHUB,
+            connection_id=self.connector_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="123",
             slug=RepositorySlug("owner/repository"),
             web_url="https://github.com/owner/repository",
             default_branch="main",
         )
 
-    async def get_provider_integration(self, *, project_id, connector_id):
-        return ProviderIntegration(connector_id, project_id, Provider.GITHUB, "owner", uuid4())
+    async def get_source_control_connection(self, *, project_id, connector_id):
+        return SourceControlConnection(
+            connector_id,
+            project_id,
+            SourceControlProvider.GITHUB,
+            "owner",
+            uuid4(),
+            installation_id=456,
+            account_id=789,
+        )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
-        return ProviderCredential(access_token="token")
+    async def get_installation(self, *, project_id, connector_id):
+        return GitHubInstallation(installation_id=456)
 
 
 class BuildTaskSchedulerFake:
@@ -124,7 +132,7 @@ def handler(target: InfrastructureTarget, *, active_builds: int = 0, service=Non
     return (
         RequestBuildHandler(
             repository,
-            IntegrationRepositoryFake(),
+            SourceControlRepositoryFake(),
             ServiceRepositoryFake(service),
             scheduler,
             ApprovedResourceCatalog(targets=(target,)),

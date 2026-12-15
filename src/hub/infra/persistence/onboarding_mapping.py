@@ -1,7 +1,7 @@
 """Map durable onboarding rows to and from the domain aggregate."""
 
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.infrastructure.blueprint import (
+from hub.domain.hosting.blueprint import (
     SUPPORTED_FASTAPI_VPS_POSTGRESQL,
     HostingBlueprintParameters,
 )

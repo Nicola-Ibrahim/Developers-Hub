@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.delivery.delete_deployment import DeleteDeploymentCommand
+from hub.application.delivery.deployments.delete_deployment import DeleteDeploymentCommand
 from hub.application.environments.delete_instance import (
     DeleteEnvironmentInstanceCommand,
     DeleteEnvironmentInstanceHandler,
@@ -41,23 +41,23 @@ from hub.domain.resources.target import (
 )
 from hub.infra.persistence.authorization_facts import SQLAlchemyAuthorizationFactsReader
 from hub.infra.persistence.models.deployments import DeploymentExecutionLogRow
-from hub.infra.persistence.models.integrations import (
-    ProviderIntegrationRow,
-    RepositoryAccessRow,
-    RepositoryRow,
-)
 from hub.infra.persistence.models.project import (
     ProjectEnvironmentRow,
     ProjectMembershipRow,
     ProjectRow,
+)
+from hub.infra.persistence.models.source_control import (
+    RepositoryAccessRow,
+    RepositoryRow,
+    SourceControlConnectionRow,
 )
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
 from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentRepository
 from hub.infra.persistence.repositories.environments import (
     SQLAlchemyEnvironmentInstanceRepository,
 )
-from hub.infra.persistence.repositories.integrations import SQLAlchemyIntegrationRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
+from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 from identity.infra.authority import SQLAlchemyIdentityUserDirectory
 from identity.infra.persistence.models.user import UserRow
 
@@ -139,11 +139,11 @@ def test_environment_cleanup_cancels_running_build_in_the_action_session(postgre
             )
         )
         session.add(
-            ProviderIntegrationRow(
+            SourceControlConnectionRow(
                 id=connector_id,
                 project_id=project_id,
                 provider="github",
-                external_account_id=f"cleanup-account-{connector_id}",
+                account_login=f"cleanup-account-{connector_id}",
                 credential_ciphertext=b"test-ciphertext",
                 credential_key_id="test",
                 connected_by=user_id,
@@ -264,11 +264,11 @@ def test_environment_and_deployment_repositories_preserve_scoped_lifecycles(post
             )
         )
         session.add(
-            ProviderIntegrationRow(
+            SourceControlConnectionRow(
                 id=connector_id,
                 project_id=project_id,
                 provider="github",
-                external_account_id=f"account-{connector_id}",
+                account_login=f"account-{connector_id}",
                 credential_ciphertext=b"test-ciphertext",
                 credential_key_id="test",
                 connected_by=user_id,
@@ -413,7 +413,7 @@ def test_environment_and_deployment_repositories_preserve_scoped_lifecycles(post
                 pull_request_number=27,
             )
             assert tuple(item.id for item in preview_matches) == (environment_id,)
-            connected_repositories = await SQLAlchemyIntegrationRepository(
+            connected_repositories = await SQLAlchemySourceControlRepository(
                 session, cipher=None
             ).find_repositories_by_provider_id(provider_repository_id=provider_repository_id)
             assert tuple(item.id for item in connected_repositories) == (repository_id,)

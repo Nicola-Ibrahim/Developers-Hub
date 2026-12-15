@@ -8,19 +8,16 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from hub.application.interfaces.integrations import (
-    ProviderCredentialCipher,
-    ProviderCredentialError,
-)
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.interfaces.source_preparation import (
     SourcePreparationClaim,
     SourcePreparationExecutionQueue,
     SourcePreparationRepository,
 )
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.integrations.repository import RepositorySlug
-from hub.domain.integrations.source_preparation import SourcePreparation, SourcePreparationStatus
-from hub.infra.persistence.models.integrations import ProviderIntegrationRow, RepositoryRow
+from hub.domain.source_control.connected_repository import RepositorySlug
+from hub.domain.source_control.source_preparation import SourcePreparation, SourcePreparationStatus
+from hub.infra.persistence.models.source_control import RepositoryRow, SourceControlConnectionRow
 from hub.infra.persistence.models.source_preparation import SourcePreparationRow
 from hub.infra.persistence.outbox import enqueue_source_preparation
 from hub.infra.persistence.source_preparation_mapping import (
@@ -93,10 +90,8 @@ class SQLAlchemySourcePreparationExecutionQueue(SourcePreparationExecutionQueue)
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        cipher: ProviderCredentialCipher | None,
     ) -> None:
         self._sessions = sessions
-        self._cipher = cipher
 
     async def claim_candidate(
         self, *, preparation_id: UUID, generation: int
@@ -146,28 +141,18 @@ class SQLAlchemySourcePreparationExecutionQueue(SourcePreparationExecutionQueue)
                         claimed, token, None, None, "repository_disconnected"
                     )
                 connector = await session.scalar(
-                    select(ProviderIntegrationRow).where(
-                        ProviderIntegrationRow.project_id == claimed.project_id,
-                        ProviderIntegrationRow.id == repository_row.connector_id,
-                        ProviderIntegrationRow.connected.is_(True),
-                        ProviderIntegrationRow.provider == "github",
+                    select(SourceControlConnectionRow).where(
+                        SourceControlConnectionRow.project_id == claimed.project_id,
+                        SourceControlConnectionRow.id == repository_row.connector_id,
+                        SourceControlConnectionRow.connected.is_(True),
+                        SourceControlConnectionRow.provider == "github",
                     )
                 )
                 if connector is None:
                     return SourcePreparationClaim(
                         claimed, token, None, None, "connector_disconnected"
                     )
-                if self._cipher is None:
-                    return SourcePreparationClaim(
-                        claimed, token, None, None, "connector_credentials_unavailable"
-                    )
-                try:
-                    credential = self._cipher.decrypt(
-                        connector.id,
-                        connector.credential_ciphertext,
-                        connector.credential_key_id,
-                    )
-                except ProviderCredentialError:
+                if connector.installation_id is None:
                     return SourcePreparationClaim(
                         claimed, token, None, None, "connector_credentials_unavailable"
                     )
@@ -175,7 +160,7 @@ class SQLAlchemySourcePreparationExecutionQueue(SourcePreparationExecutionQueue)
                     claimed,
                     token,
                     RepositorySlug(repository_row.slug),
-                    credential,
+                    GitHubInstallation(connector.installation_id),
                 )
         except SQLAlchemyError as error:
             raise ledger_unavailable() from error

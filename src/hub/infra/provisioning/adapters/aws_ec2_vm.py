@@ -564,7 +564,7 @@ class AwsEc2VirtualMachineProvider(ComputeProvider):
     def _delete(self, job: ComputeProvisioningJob) -> DeletionObservation:
         self._validate_job(job)
         # A delete request advances the domain generation to fence stale workers.
-        # Provider objects carry the generation on which they were provisioned,
+        # SourceControlProvider objects carry the generation on which they were provisioned,
         # so cleanup must find every older owned generation for this resource.
         instances = self._find_job_instances(job, include_older_generations=True)
         if not instances:

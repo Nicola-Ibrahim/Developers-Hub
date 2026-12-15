@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from hub.application.delivery.process_build import BuildWorkerHandler
-from hub.application.delivery.process_deployment import DeploymentWorkerHandler
+from hub.application.delivery.builds.process_build import BuildWorkerHandler
+from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.environments.delete_instance import (
     DeleteEnvironmentInstanceCommand,
     DeleteEnvironmentInstanceHandler,
@@ -38,7 +38,7 @@ from hub.application.interfaces.delivery import (
     GitHubSourceArchive,
     PublishedImage,
 )
-from hub.application.interfaces.integrations import ProviderCredential
+from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.resources.catalog import ApprovedResourceCatalog, PostgresOption
 from hub.application.resources.request_resource import AcceptedResourceRequest
 from hub.domain.delivery.build import Build, BuildRetryPolicy
@@ -48,8 +48,6 @@ from hub.domain.delivery.deployment import (
     DeploymentStatus,
 )
 from hub.domain.environments.instance import EnvironmentInstance, EnvironmentInstanceStatus
-from hub.domain.integrations.integration import Provider, ProviderIntegration
-from hub.domain.integrations.repository import Repository, RepositorySlug
 from hub.domain.projects.environment import EnvironmentName
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import Capacity
@@ -60,6 +58,8 @@ from hub.domain.resources.target import (
     InfrastructureTarget,
     TargetCapability,
 )
+from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
 from identity.contracts import AuthenticatedPrincipal
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
@@ -167,24 +167,30 @@ class PreviewScenario:
 
     async def get_repository_state(self, *, project_id, repository_id):
         assert (project_id, repository_id) == (self.project_id, self.repository_id)
-        return Repository(
+        return ConnectedRepository(
             id=repository_id,
             project_id=project_id,
-            integration_id=self.installation_id,
-            provider=Provider.GITHUB,
+            connection_id=self.installation_id,
+            provider=SourceControlProvider.GITHUB,
             provider_repository_id="123",
             slug=RepositorySlug("developers/preview-project"),
             web_url="https://github.com/developers/preview-project",
             default_branch="main",
         )
 
-    async def get_provider_integration(self, *, project_id, connector_id):
-        return ProviderIntegration(
-            connector_id, project_id, Provider.GITHUB, "developers", self.user_id
+    async def get_source_control_connection(self, *, project_id, connector_id):
+        return SourceControlConnection(
+            connector_id,
+            project_id,
+            SourceControlProvider.GITHUB,
+            "developers",
+            self.user_id,
+            installation_id=456,
+            account_id=789,
         )
 
-    async def get_provider_credential(self, *, project_id, connector_id):
-        return ProviderCredential(access_token="fixture-provider-token")
+    async def get_installation(self, *, project_id, connector_id):
+        return GitHubInstallation(installation_id=456)
 
     async def get_pull_request(self, _credential, _slug, number):
         assert number == 12

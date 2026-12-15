@@ -9,15 +9,15 @@ from hub.application.interfaces.onboarding import (
     HostingConfigurationRenderer,
 )
 from hub.domain.errors import DomainError
-from hub.domain.infrastructure.blueprint import (
+from hub.domain.hosting.blueprint import (
     FASTAPI_VPS_POSTGRESQL,
     FASTAPI_VPS_POSTGRESQL_V1_0,
     FASTAPI_VPS_POSTGRESQL_V1_2,
     HostingBlueprint,
     HostingBlueprintParameters,
 )
-from hub.domain.integrations.source_preparation import SourceInspection
 from hub.domain.services.service import Service
+from hub.domain.source_control.source_preparation import SourceInspection
 
 
 class FastApiVpsHostingConfigurationRenderer(HostingConfigurationRenderer):
