@@ -55,6 +55,8 @@ OPA supplies repository-list visibility as part of its decision: project adminis
 
 GitHub-backed delivery and repository-discovery operations first authorize the request and load connector credentials in a short ACTION transaction. The ACTION scope closes before the provider call. Operations that persist provider-derived state open a new ACTION, recheck authorization, and persist the validated result. Mutating requests revalidate the browser session before provider I/O and again before local persistence. A provider effect already in flight may finish after a later revocation; new requests and not-yet-started local persistence are denied.
 
+Repository discovery loads the installation repository list once and checks the authorizing GitHub user’s current write permission in bounded batches. It compares GitHub’s stable numeric user ID as well as the login before association. GitHub’s user-authorized installation repository endpoint returns each repository’s permissions, but it requires a GitHub App user access token. Those tokens expire after eight hours by default and require refresh-token lifecycle management for continued use. Ownlayer does not persist user or refresh tokens; it keeps installation credentials and performs current permission checks with them. The final association revalidates the connector and repository under the ACTION transaction.
+
 ```mermaid
 sequenceDiagram
     participant H as HubFacade

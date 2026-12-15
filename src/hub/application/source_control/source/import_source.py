@@ -9,13 +9,18 @@ from pydantic import BaseModel, ConfigDict, Field, SecretBytes
 from hub.application.interfaces.source_control import (
     MAX_SOURCE_ARCHIVE_BYTES,
     MAX_SOURCE_IMPORT_CONTENT_BYTES,
-    GitHubInstallation,
-    GitHubProvider,
+    ConnectedRepositoryRepository,
+    GitHubAuthorizationProvider,
+    GitHubRepositoryProvider,
     SourceArchiveInspector,
-    SourceControlRepository,
+    SourceControlConnectionRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.connections.queries import (
+    get_github_authorizing_user,
+    get_github_connection_access,
+)
 from hub.application.source_control.repositories.connect import associate_repository
 from hub.domain.source_control.repository import ConnectedRepository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
@@ -57,52 +62,31 @@ class PublishSourceImportCommand(BaseModel, Command[PublishSourceImportResult]):
 class PublishSourceImportHandler:
     def __init__(
         self,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        connections: SourceControlConnectionRepository,
+        repositories: ConnectedRepositoryRepository,
+        github_repositories: GitHubRepositoryProvider,
+        github_authorization: GitHubAuthorizationProvider,
         inspector: SourceArchiveInspector,
     ) -> None:
-        self._integrations = integrations
-        self._github = github
+        self._connections = connections
+        self._repositories = repositories
+        self._github_repositories = github_repositories
+        self._github_authorization = github_authorization
         self._inspector = inspector
 
     async def prepare_external(
         self, command: PublishSourceImportCommand
     ) -> ExternalCall[ConnectedRepository]:
-        integration = await self._integrations.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+        integration, credential = await get_github_connection_access(
+            self._connections, project_id=command.project_id, connector_id=command.connector_id
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected", "The GitHub connector is disconnected", kind="unavailable"
-            )
-        credential = (
-            GitHubInstallation(integration.installation_id)
-            if integration.installation_id is not None
-            else None
-        )
-        if credential is None:
-            raise HubApplicationError(
-                "connector_credential_unavailable",
-                "The GitHub connector credential is unavailable",
-                kind="unavailable",
-            )
-        if integration.github_user_login is None:
-            raise HubApplicationError(
-                "connector_user_identity_unavailable",
-                "Reconnect GitHub to verify the authorizing user's repository access",
-                kind="unavailable",
-            )
-
-        github_user_login = integration.github_user_login
+        github_user_id, github_user_login = get_github_authorizing_user(integration)
         archive = command.archive.get_secret_value()
         if len(archive) > MAX_SOURCE_ARCHIVE_BYTES:
             raise self._archive_too_large()
         inspector = self._inspector
-        github = self._github
+        github_repositories = self._github_repositories
+        github_authorization = self._github_authorization
 
         async def publish() -> ConnectedRepository:
             inspection = await asyncio.to_thread(inspector.inspect, archive)
@@ -145,7 +129,7 @@ class PublishSourceImportHandler:
             files = await asyncio.to_thread(inspector.read_files, archive, paths)
             if sum(len(item.content) for item in files) > MAX_SOURCE_IMPORT_CONTENT_BYTES:
                 raise self._archive_too_large()
-            provider_repository = await github.import_private_repository(
+            provider_repository = await github_repositories.import_private_repository(
                 credential,
                 account=integration.account_login,
                 name=command.repository_name,
@@ -162,8 +146,8 @@ class PublishSourceImportHandler:
                     "GitHub repository does not match the connected account",
                     kind="conflict",
                 )
-            if not await github.has_repository_write_access(
-                credential, provider_repository.slug, github_user_login
+            if not await github_authorization.has_repository_write_access(
+                credential, provider_repository.slug, github_user_id, github_user_login
             ):
                 raise HubApplicationError(
                     "github_repository_access_denied",
@@ -194,7 +178,8 @@ class PublishSourceImportHandler:
                 kind="conflict",
             )
         created = await associate_repository(
-            self._integrations,
+            self._connections,
+            self._repositories,
             created,
             allow_existing=True,
             conflict_message="Imported repository could not be connected to this project",

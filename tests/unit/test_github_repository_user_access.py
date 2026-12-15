@@ -4,22 +4,24 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hub.application.interfaces.source_control import GitHubInstallation
-from hub.infra.source_control.github.adapter import GitHubAdapter
+from hub.infra.source_control.github.authorization import GitHubAuthorization
+from hub.infra.source_control.github.client import GitHubClient
 
 
 @pytest.mark.parametrize("permission", ["write", "maintain", "admin"])
 def test_authorizing_github_user_requires_repository_write_permission(permission: str):
-    github = GitHubAdapter()
-    github._authorization.client.request = AsyncMock(return_value={"permission": permission})
+    client = GitHubClient()
+    github = GitHubAuthorization(client)
+    client.request = AsyncMock(return_value={"permission": permission, "user": {"id": 456}})
 
     allowed = asyncio.run(
         github.has_repository_write_access(
-            GitHubInstallation(installation_id=123), "owner/repo", "octocat"
+            GitHubInstallation(installation_id=123), "owner/repo", 456, "octocat"
         )
     )
 
     assert allowed is True
-    github._authorization.client.request.assert_awaited_once_with(
+    client.request.assert_awaited_once_with(
         GitHubInstallation(installation_id=123),
         "GET",
         "/repos/owner/repo/collaborators/octocat/permission",
@@ -28,12 +30,13 @@ def test_authorizing_github_user_requires_repository_write_permission(permission
 
 @pytest.mark.parametrize("permission", ["read", "triage", "none", None])
 def test_authorizing_github_user_without_write_permission_is_rejected(permission: str | None):
-    github = GitHubAdapter()
-    github._authorization.client.request = AsyncMock(return_value={"permission": permission})
+    client = GitHubClient()
+    github = GitHubAuthorization(client)
+    client.request = AsyncMock(return_value={"permission": permission, "user": {"id": 456}})
 
     allowed = asyncio.run(
         github.has_repository_write_access(
-            GitHubInstallation(installation_id=123), "owner/repo", "octocat"
+            GitHubInstallation(installation_id=123), "owner/repo", 456, "octocat"
         )
     )
 
@@ -41,12 +44,48 @@ def test_authorizing_github_user_without_write_permission_is_rejected(permission
 
 
 def test_invalid_repository_and_user_fail_closed():
-    github = GitHubAdapter()
-    github._authorization.client.request = AsyncMock(return_value={"permission": "admin"})
+    client = GitHubClient()
+    github = GitHubAuthorization(client)
+    client.request = AsyncMock(return_value={"permission": "admin"})
 
     allowed = asyncio.run(
-        github.has_repository_write_access(GitHubInstallation(installation_id=123), "../repo", "")
+        github.has_repository_write_access(
+            GitHubInstallation(installation_id=123), "../repo", 456, ""
+        )
     )
 
     assert allowed is False
-    github._authorization.client.request.assert_not_awaited()
+    client.request.assert_not_awaited()
+
+
+def test_authorizing_github_user_requires_response_identity_to_match_stored_id():
+    client = GitHubClient()
+    github = GitHubAuthorization(client)
+    client.request = AsyncMock(return_value={"permission": "admin", "user": {"id": 999}})
+
+    allowed = asyncio.run(
+        github.has_repository_write_access(
+            GitHubInstallation(installation_id=123), "owner/repo", 456, "octocat"
+        )
+    )
+
+    assert allowed is False
+
+
+@pytest.mark.parametrize("response_user_id", [True, "456", None, 999])
+def test_authorizing_github_user_rejects_non_numeric_or_mismatched_response_identity(
+    response_user_id,
+):
+    client = GitHubClient()
+    github = GitHubAuthorization(client)
+    client.request = AsyncMock(
+        return_value={"permission": "admin", "user": {"id": response_user_id}}
+    )
+
+    allowed = asyncio.run(
+        github.has_repository_write_access(
+            GitHubInstallation(installation_id=123), "owner/repo", 456, "octocat"
+        )
+    )
+
+    assert allowed is False

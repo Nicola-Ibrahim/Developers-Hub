@@ -6,9 +6,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
+    SourceControlQueries,
+)
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
@@ -42,7 +45,7 @@ class ListWorkflowsQuery(BaseModel, Query[ListWorkflowsResult]):
 
 @external_query_handler(ListWorkflowsQuery)
 class ListWorkflowsHandler:
-    def __init__(self, integrations: SourceControlRepository, github: GitHubProvider) -> None:
+    def __init__(self, integrations: SourceControlQueries, github: GitHubDeliveryProvider) -> None:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(
@@ -109,7 +112,7 @@ class ListWorkflowRunsQuery(BaseModel, Query[ListWorkflowRunsResult]):
 
 @external_query_handler(ListWorkflowRunsQuery)
 class ListWorkflowRunsHandler:
-    def __init__(self, integrations: SourceControlRepository, github: GitHubProvider) -> None:
+    def __init__(self, integrations: SourceControlQueries, github: GitHubDeliveryProvider) -> None:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(
@@ -149,26 +152,7 @@ class ListWorkflowRunsHandler:
         return ExternalCall(invoke)
 
 
-class GetWorkflowRunResult(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: str
-    workflow_id: str
-    workflow_name: str
-    display_title: str | None = None
-    operation_id: UUID | None = None
-    build_id: UUID | None = None
-    status: str
-    conclusion: str | None
-    event: str
-    branch: str
-    commit_sha: str
-    web_url: str
-    created_at: datetime
-    updated_at: datetime
-
-
-class GetWorkflowRunQuery(BaseModel, Query[GetWorkflowRunResult]):
+class GetWorkflowRunQuery(BaseModel, Query[WorkflowRunResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="delivery.workflow_runs.get", resource="workflow"
@@ -183,22 +167,20 @@ class GetWorkflowRunQuery(BaseModel, Query[GetWorkflowRunResult]):
 class GetWorkflowRunHandler:
     def __init__(
         self,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: SourceControlQueries,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self.integrations, self.github = integrations, github
 
-    async def prepare_external(
-        self, query: GetWorkflowRunQuery
-    ) -> ExternalCall[GetWorkflowRunResult]:
+    async def prepare_external(self, query: GetWorkflowRunQuery) -> ExternalCall[WorkflowRunResult]:
         access = await get_repository_provider_access(
             self.integrations, project_id=query.project_id, repository_id=query.repository_id
         )
         github = self.github
 
-        async def invoke() -> GetWorkflowRunResult:
+        async def invoke() -> WorkflowRunResult:
             row = await github.get_workflow_run(access.installation, access.slug, query.run_id)
-            return GetWorkflowRunResult(
+            return WorkflowRunResult(
                 id=row.id,
                 workflow_id=row.workflow_id,
                 workflow_name=row.workflow_name,
@@ -244,7 +226,7 @@ class GetWorkflowLogsQuery(BaseModel, Query[GetWorkflowLogsResult]):
 
 @external_query_handler(GetWorkflowLogsQuery)
 class GetWorkflowLogsHandler:
-    def __init__(self, integrations: SourceControlRepository, github: GitHubProvider) -> None:
+    def __init__(self, integrations: SourceControlQueries, github: GitHubDeliveryProvider) -> None:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(

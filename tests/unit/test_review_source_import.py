@@ -9,7 +9,7 @@ from hub.application.interfaces.source_control import (
     SourceArchiveInspection,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.source.inspection import (
+from hub.application.source_control.source.review_import import (
     ReviewSourceImportHandler,
     ReviewSourceImportQuery,
 )

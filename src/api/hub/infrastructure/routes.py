@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from api.core.dependencies import Credentials
 from api.core.errors import error_responses, raise_application_error
-from hub.application.infrastructure.connections.connect_aws_account import (
+from hub.application.infrastructure.connect_aws import (
     AwsCustomerConnectionResult,
     ConnectAwsAccountCommand,
 )

@@ -7,13 +7,15 @@ from hub.application.interfaces.delivery import (
     BuildSourceProvider,
     GitHubSourceArchive,
 )
-from hub.application.interfaces.source_control import GitHubProvider
+from hub.application.interfaces.source_control import GitHubSourceProvider
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.build import Build
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
+from hub.infra.persistence.repositories.source_control_connection import (
+    SQLAlchemySourceControlQueries,
+)
 
 _NON_RETRYABLE_SOURCE_ERRORS = {
     "repository_not_found",
@@ -28,7 +30,7 @@ class GitHubBuildSourceProvider(BuildSourceProvider):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubSourceProvider,
     ) -> None:
         self._sessions = sessions
         self._github = github
@@ -36,7 +38,7 @@ class GitHubBuildSourceProvider(BuildSourceProvider):
     async def source_archive(self, build: Build) -> GitHubSourceArchive:
         try:
             async with self._sessions() as session, session.begin():
-                repository = SQLAlchemySourceControlRepository(session)
+                repository = SQLAlchemySourceControlQueries(session)
                 access = await get_repository_provider_access(
                     repository,
                     project_id=build.project_id,

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.delivery.deployments.delete_deployment import DeleteDeploymentCommand
+from hub.application.delivery.deployments.delete import DeleteDeploymentCommand
 from hub.application.environments.delete_instance import (
     DeleteEnvironmentInstanceCommand,
     DeleteEnvironmentInstanceHandler,
@@ -52,12 +52,14 @@ from hub.infra.persistence.models.source_control import (
     SourceControlConnectionRow,
 )
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
+from hub.infra.persistence.repositories.connected_repository import (
+    SQLAlchemyConnectedRepositoryRepository,
+)
 from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentRepository
 from hub.infra.persistence.repositories.environments import (
     SQLAlchemyEnvironmentInstanceRepository,
 )
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
 from identity.infra.authority import SQLAlchemyIdentityUserDirectory
 from identity.infra.persistence.models.user import UserRow
 
@@ -413,8 +415,8 @@ def test_environment_and_deployment_repositories_preserve_scoped_lifecycles(post
                 pull_request_number=27,
             )
             assert tuple(item.id for item in preview_matches) == (environment_id,)
-            connected_repositories = await SQLAlchemySourceControlRepository(
-                session, cipher=None
+            connected_repositories = await SQLAlchemyConnectedRepositoryRepository(
+                session
             ).find_repositories_by_provider_id(provider_repository_id=provider_repository_id)
             assert tuple(item.id for item in connected_repositories) == (repository_id,)
             observed_capacity = await deployments.lock_capacity(

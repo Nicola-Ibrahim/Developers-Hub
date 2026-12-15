@@ -15,7 +15,7 @@ from hub.application.projects.get_project_summary import (
 from hub.application.shared.external_execution import ExternalCall
 from hub.application.source_control.repositories.connect import ConnectRepositoryCommand
 from hub.application.source_control.repositories.queries import ListRepositoriesQuery
-from hub.application.source_control.source.inspection import (
+from hub.application.source_control.source.review_import import (
     ReviewSourceImportHandler,
     ReviewSourceImportQuery,
 )

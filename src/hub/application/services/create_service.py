@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.services import ServiceRepository
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import ConnectedRepositoryRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.specification import DeploymentSpecification
 from hub.domain.services.active_release import ActiveServiceRelease
@@ -44,7 +44,9 @@ class CreateServiceCommand(BaseModel, Command[ServiceResult]):
 
 @command_handler(CreateServiceCommand)
 class CreateServiceHandler:
-    def __init__(self, services: ServiceRepository, integrations: SourceControlRepository) -> None:
+    def __init__(
+        self, services: ServiceRepository, integrations: ConnectedRepositoryRepository
+    ) -> None:
         self._services = services
         self._integrations = integrations
 

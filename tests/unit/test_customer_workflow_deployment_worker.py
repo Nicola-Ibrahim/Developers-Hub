@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from hub.application.delivery.deployments.process_customer_deployment import (
+from hub.application.delivery.deployments.process_customer import (
     CustomerWorkflowDeploymentWorker,
 )
 from hub.application.interfaces.delivery import (

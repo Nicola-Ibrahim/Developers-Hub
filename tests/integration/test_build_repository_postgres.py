@@ -34,7 +34,13 @@ from hub.infra.persistence.models.source_control import (
     SourceControlConnectionRow,
 )
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
+from hub.infra.persistence.repositories.connected_repository import (
+    SQLAlchemyConnectedRepositoryRepository,
+)
+from hub.infra.persistence.repositories.source_control_connection import (
+    SQLAlchemySourceControlConnectionRepository,
+    SQLAlchemySourceControlQueries,
+)
 from identity.infra.persistence.models.user import UserRow
 
 pytestmark = pytest.mark.postgres
@@ -61,8 +67,10 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 project_id=project_id,
                 provider="github",
                 account_login="build-test-account",
-                credential_ciphertext=b"test-ciphertext",
-                credential_key_id="test",
+                installation_id=456,
+                account_id=789,
+                github_user_id=987654,
+                github_user_login="build-owner",
                 connected_by=user_id,
             )
         )
@@ -78,6 +86,19 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 default_branch="main",
             )
         )
+
+    async def verify_provider_context() -> None:
+        async with AsyncSession(async_engine_for(postgres_engine)) as session:
+            provider_context = await SQLAlchemySourceControlQueries(
+                session
+            ).get_repository_provider_context(project_id=project_id, repository_id=repository_id)
+            assert provider_context is not None
+            assert provider_context.repository_slug == "build-test/repository"
+            assert provider_context.repository_connected
+            assert provider_context.connector_connected
+            assert provider_context.installation_id == 456
+
+    asyncio.run(verify_provider_context())
 
     now = datetime.now(UTC)
     target = InfrastructureTarget(
@@ -215,7 +236,7 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 == ()
             )
         async with AsyncSession(database) as session, session.begin():
-            integrations = SQLAlchemySourceControlRepository(session, None)
+            integrations = SQLAlchemyConnectedRepositoryRepository(session)
             repository_state = await integrations.get_repository_state(
                 project_id=project_id, repository_id=repository_id
             )
@@ -335,8 +356,9 @@ def test_disconnect_source_control_disables_its_repositories_and_revokes_access(
 
     async def disconnect() -> None:
         async with AsyncSession(database) as session, session.begin():
-            integrations = SQLAlchemySourceControlRepository(session, None)
-            result = await DisconnectGitHubHandler(integrations).execute(
+            integrations = SQLAlchemyConnectedRepositoryRepository(session)
+            connections = SQLAlchemySourceControlConnectionRepository(session)
+            result = await DisconnectGitHubHandler(connections, integrations).execute(
                 DisconnectGitHubCommand(
                     project_id=project_id,
                     connector_id=connector_id,
@@ -344,7 +366,7 @@ def test_disconnect_source_control_disables_its_repositories_and_revokes_access(
             )
             assert result.project_id == project_id
             assert result.connector_id == connector_id
-            connector = await integrations.get_source_control_connection(
+            connector = await connections.get_source_control_connection(
                 project_id=project_id,
                 connector_id=connector_id,
             )

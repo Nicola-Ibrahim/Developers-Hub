@@ -4,10 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.interfaces.source_control import (
-    GitHubRepository,
-    SourceControlRepository,
-)
+from hub.application.interfaces.source_control import GitHubRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.application.source_control.connections.disconnect import (
     DisconnectGitHubCommand,
@@ -46,12 +43,12 @@ def test_disconnect_handler_persists_domain_lifecycle_without_deleting_identity(
             default_branch="main",
         ),
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration
     repository.list_repositories_for_connector.return_value = repositories
     repository.save_repository.return_value = True
     repository.disconnect_source_control.return_value = True
-    handler = DisconnectGitHubHandler(repository)
+    handler = DisconnectGitHubHandler(repository, repository)
 
     result = asyncio.run(
         handler.execute(
@@ -108,12 +105,12 @@ def test_disconnect_handler_clears_grants_for_already_disconnected_repositories(
         web_url="https://github.com/owner/repository",
         default_branch="main",
     ).disconnect()
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration.disconnect()
     repository.list_repositories_for_connector.return_value = (disconnected_repository,)
 
     asyncio.run(
-        DisconnectGitHubHandler(repository).execute(
+        DisconnectGitHubHandler(repository, repository).execute(
             DisconnectGitHubCommand(project_id=integration.project_id, connector_id=integration.id)
         )
     )
@@ -125,12 +122,12 @@ def test_disconnect_handler_clears_grants_for_already_disconnected_repositories(
 
 
 def test_disconnect_handler_reports_missing_connector_at_application_boundary() -> None:
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = None
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
-            DisconnectGitHubHandler(repository).execute(
+            DisconnectGitHubHandler(repository, repository).execute(
                 DisconnectGitHubCommand(project_id=uuid4(), connector_id=uuid4())
             )
         )
@@ -187,11 +184,11 @@ def test_connect_repository_revalidates_connector_and_persists_domain_repository
         github_user_id=987654,
         github_user_login="octocat",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration
     repository.get_repository_by_provider_id.return_value = None
     repository.connect_repository.return_value = True
-    handler = ConnectRepositoryHandler(repository, AsyncMock())
+    handler = ConnectRepositoryHandler(repository, repository, AsyncMock(), AsyncMock())
     provider_repository = integration.connect_repository(
         repository_id=uuid4(),
         provider_repository_id="123",
@@ -233,9 +230,9 @@ def test_connect_repository_rejects_connector_disconnected_before_persistence() 
         github_user_id=987654,
         github_user_login="octocat",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration.disconnect()
-    handler = ConnectRepositoryHandler(repository, AsyncMock())
+    handler = ConnectRepositoryHandler(repository, repository, AsyncMock(), AsyncMock())
     provider_repository = integration.connect_repository(
         repository_id=uuid4(),
         provider_repository_id="123",
@@ -272,7 +269,7 @@ def test_connect_repository_fails_closed_when_authorizing_user_lacks_write_permi
         github_user_id=987654,
         github_user_login="octocat",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration
     github = AsyncMock()
     github.list_repositories.return_value = (
@@ -285,7 +282,7 @@ def test_connect_repository_fails_closed_when_authorizing_user_lacks_write_permi
         ),
     )
     github.has_repository_write_access.return_value = False
-    handler = ConnectRepositoryHandler(repository, github)
+    handler = ConnectRepositoryHandler(repository, repository, github, github)
     command = ConnectRepositoryCommand(
         project_id=integration.project_id,
         connector_id=integration.id,
@@ -312,8 +309,8 @@ def test_connect_repository_rejects_external_result_outside_requested_scope() ->
         github_user_id=987654,
         github_user_login="octocat",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
-    handler = ConnectRepositoryHandler(repository, AsyncMock())
+    repository = AsyncMock()
+    handler = ConnectRepositoryHandler(repository, repository, AsyncMock(), AsyncMock())
     provider_repository = integration.connect_repository(
         repository_id=uuid4(),
         provider_repository_id="123",
@@ -350,11 +347,11 @@ def test_connect_repository_maps_concurrent_insert_conflict() -> None:
         github_user_id=987654,
         github_user_login="octocat",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration
     repository.get_repository_by_provider_id.return_value = None
     repository.connect_repository.return_value = False
-    handler = ConnectRepositoryHandler(repository, AsyncMock())
+    handler = ConnectRepositoryHandler(repository, repository, AsyncMock(), AsyncMock())
     provider_repository = integration.connect_repository(
         repository_id=uuid4(),
         provider_repository_id="123",
@@ -397,7 +394,7 @@ def test_repository_disconnect_revokes_access_but_keeps_domain_identity() -> Non
         web_url="https://github.com/owner/repository",
         default_branch="main",
     )
-    repository = AsyncMock(spec=SourceControlRepository)
+    repository = AsyncMock()
     repository.get_repository_state.return_value = repository_state
     handler = DisconnectRepositoryHandler(repository)
 

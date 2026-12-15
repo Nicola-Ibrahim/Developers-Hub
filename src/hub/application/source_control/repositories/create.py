@@ -6,12 +6,17 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.source_control import (
-    GitHubInstallation,
-    GitHubProvider,
-    SourceControlRepository,
+    ConnectedRepositoryRepository,
+    GitHubAuthorizationProvider,
+    GitHubRepositoryProvider,
+    SourceControlConnectionRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.connections.queries import (
+    get_github_authorizing_user,
+    get_github_connection_access,
+)
 from hub.application.source_control.repositories.connect import associate_repository
 from hub.domain.source_control.repository import ConnectedRepository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
@@ -44,48 +49,31 @@ class CreatePrivateRepositoryCommand(BaseModel, Command[CreatePrivateRepositoryR
 
 @external_command_handler(CreatePrivateRepositoryCommand, persists_result=True)
 class CreatePrivateRepositoryHandler:
-    def __init__(self, repository: SourceControlRepository, github: GitHubProvider) -> None:
-        self._repository = repository
-        self._github = github
+    def __init__(
+        self,
+        connections: SourceControlConnectionRepository,
+        repositories: ConnectedRepositoryRepository,
+        github_repositories: GitHubRepositoryProvider,
+        github_authorization: GitHubAuthorizationProvider,
+    ) -> None:
+        self._connections = connections
+        self._repositories = repositories
+        self._github_repositories = github_repositories
+        self._github_authorization = github_authorization
 
     async def prepare_external(
         self, command: CreatePrivateRepositoryCommand
     ) -> ExternalCall[ConnectedRepository]:
-        integration = await self._repository.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+        integration, credential = await get_github_connection_access(
+            self._connections, project_id=command.project_id, connector_id=command.connector_id
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected", "The GitHub connector is disconnected", kind="unavailable"
-            )
-        credential = (
-            GitHubInstallation(integration.installation_id)
-            if integration.installation_id is not None
-            else None
-        )
-        if credential is None:
-            raise HubApplicationError(
-                "connector_credential_unavailable",
-                "The GitHub connector credential is unavailable",
-                kind="unavailable",
-            )
-        if integration.github_user_login is None:
-            raise HubApplicationError(
-                "connector_user_identity_unavailable",
-                "Reconnect GitHub to verify the authorizing user's repository access",
-                kind="unavailable",
-            )
-
-        github_user_login = integration.github_user_login
-        github = self._github
+        github_user_id, github_user_login = get_github_authorizing_user(integration)
+        github_repositories = self._github_repositories
+        github_authorization = self._github_authorization
 
         async def invoke() -> ConnectedRepository:
             expected_slug = f"{integration.account_login}/{command.name}".casefold()
-            repositories = await github.list_repositories(credential)
+            repositories = await github_repositories.list_repositories(credential)
             created = next(
                 (item for item in repositories if item.slug.casefold() == expected_slug),
                 None,
@@ -99,7 +87,7 @@ class CreatePrivateRepositoryHandler:
                 )
             if created is None:
                 try:
-                    created = await github.create_private_repository(
+                    created = await github_repositories.create_private_repository(
                         credential,
                         integration.account_login,
                         command.name,
@@ -110,7 +98,7 @@ class CreatePrivateRepositoryHandler:
                     # the response is lost. Read the exact account/name to recover it.
                     if error.code not in {"provider_unavailable", "provider_request_invalid"}:
                         raise
-                    repositories = await github.list_repositories(credential)
+                    repositories = await github_repositories.list_repositories(credential)
                     created = next(
                         (item for item in repositories if item.slug.casefold() == expected_slug),
                         None,
@@ -123,8 +111,8 @@ class CreatePrivateRepositoryHandler:
                     "GitHub repository does not match the authorized account and private target",
                     kind="conflict",
                 )
-            if not await github.has_repository_write_access(
-                credential, created.slug, github_user_login
+            if not await github_authorization.has_repository_write_access(
+                credential, created.slug, github_user_id, github_user_login
             ):
                 raise HubApplicationError(
                     "github_repository_access_denied",
@@ -155,7 +143,8 @@ class CreatePrivateRepositoryHandler:
                 kind="conflict",
             )
         created = await associate_repository(
-            self._repository,
+            self._connections,
+            self._repositories,
             created,
             allow_existing=True,
             conflict_message="Created GitHub repository is already connected to this project",

@@ -15,7 +15,7 @@ from hub.application.interfaces.resources import (
 )
 from hub.application.resources.get_operation import GetOperationResult
 from hub.application.resources.get_resource import GetResourceResult
-from hub.application.resources.list_resources import ListResourcesResult, ResourceSummary
+from hub.application.resources.list_resources import ListResourcesResult
 from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import ledger_unavailable, resource_not_found
 from hub.domain.resources.capacity import Capacity, ResourceAdmission
@@ -214,7 +214,7 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
             if status is not None:
                 statement = statement.where(ResourceRow.status == status)
             rows = await self._session.scalars(statement.order_by(ResourceRow.id).limit(limit))
-            return ListResourcesResult(items=tuple(self._resource_summary(row) for row in rows))
+            return ListResourcesResult(items=tuple(self._get_resource_result(row) for row in rows))
         except SQLAlchemyError as exc:
             raise ledger_unavailable() from exc
 
@@ -253,25 +253,6 @@ class SQLAlchemyResourceRepository(ResourceRepository, ResourceReader):
     @staticmethod
     def _get_resource_result(row: ResourceRow) -> GetResourceResult:
         return GetResourceResult(
-            id=row.id,
-            project_id=row.project_id,
-            environment_id=row.environment_id,
-            owner_id=row.owner_id,
-            display_name=row.display_name,
-            template_id=row.template_id,
-            target_id=row.target_id,
-            size_id=row.size_id,
-            desired_state=row.desired_state,
-            status=row.status,
-            revision=row.revision,
-            created_at=row.created_at,
-            expires_at=row.expires_at,
-            failure_code=row.failure_code,
-        )
-
-    @staticmethod
-    def _resource_summary(row: ResourceRow) -> ResourceSummary:
-        return ResourceSummary(
             id=row.id,
             project_id=row.project_id,
             environment_id=row.environment_id,

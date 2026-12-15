@@ -26,7 +26,6 @@ from hub.application.projects.update_environment_policy import (
     UpdateEnvironmentPolicyCommand,
     UpdateEnvironmentPolicyHandler,
 )
-from hub.application.projects.update_project import EnvironmentResult as UpdatedEnvironmentResult
 from hub.application.projects.update_project import UpdateProjectCommand, UpdateProjectHandler
 from hub.application.resources.catalog import (
     ApprovedResourceCatalog,
@@ -428,10 +427,10 @@ class RequestApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             updated.environments,
             (
-                UpdatedEnvironmentResult(
+                ProjectEnvironmentResult(
                     id=UUID(int=81), name="dev", maximum_lifetime_seconds=86_400
                 ),
-                UpdatedEnvironmentResult(
+                ProjectEnvironmentResult(
                     id=UUID(int=82), name="prod", maximum_lifetime_seconds=86_400
                 ),
             ),

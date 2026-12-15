@@ -12,7 +12,7 @@ from hub.application.environments.request_preview import (
     ResolvedPreviewSource,
 )
 from hub.application.interfaces.delivery import GitHubPullRequest
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.resources.catalog import ApprovedResourceCatalog, PostgresOption
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.build import BuildStatus
@@ -61,6 +61,15 @@ class IntegrationStore:
 
     async def get_installation(self, *, project_id, connector_id):
         return GitHubInstallation(installation_id=456)
+
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        self.scope = (project_id, repository_id)
+        return RepositoryProviderContext(
+            repository_slug="owner/repo",
+            repository_connected=True,
+            connector_connected=True,
+            installation_id=456,
+        )
 
 
 class GitHub:

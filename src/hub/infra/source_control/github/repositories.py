@@ -8,23 +8,21 @@ from uuid import UUID
 
 from hub.application.interfaces.source_control import (
     MAX_SOURCE_IMPORT_CONTENT_BYTES,
+    GitHubAuthorizationProvider,
     GitHubInstallation,
     GitHubRepository,
     SourceArchiveContent,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.infra.source_control.github.authorization import GitHubAuthorizationOperations
-from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
-from hub.infra.source_control.github.configuration import _REPOSITORY_PATH
+from hub.infra.source_control.github.client import GitHubClient
 
 _MAX_GITHUB_LIST_PAGES = 100
+_REPOSITORY_PATH = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 
 
-class GitHubRepositoryOperations(GitHubOperations):
-    def __init__(
-        self, transport: GitHubTransport, authorization: GitHubAuthorizationOperations
-    ) -> None:
-        super().__init__(transport)
+class GitHubRepositories:
+    def __init__(self, client: GitHubClient, authorization: GitHubAuthorizationProvider) -> None:
+        self.client = client
         self._authorization = authorization
 
     async def _repository_creation_path(self, credential: GitHubInstallation, account: str) -> str:
@@ -361,7 +359,7 @@ class GitHubRepositoryOperations(GitHubOperations):
 
     @classmethod
     def _created_repository(cls, data: dict[str, object] | list[object]) -> GitHubRepository:
-        row = GitHubTransport.response_object(data)
+        row = GitHubClient.response_object(data)
         repository_id = row.get("id")
         slug = row.get("full_name")
         description = row.get("description")
@@ -378,11 +376,11 @@ class GitHubRepositoryOperations(GitHubOperations):
             or (description is not None and not isinstance(description, str))
             or (branch is not None and not isinstance(branch, str))
         ):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return GitHubRepository(
             provider_repository_id=str(repository_id),
             slug=slug.casefold(),
-            web_url=GitHubTransport.https(row.get("html_url")),
+            web_url=GitHubClient.https(row.get("html_url")),
             default_branch=branch or "main",
             private=True,
             description=description,

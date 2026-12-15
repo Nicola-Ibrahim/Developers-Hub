@@ -11,11 +11,11 @@ from hub.application.interfaces.delivery import (
     ExternalDeploymentProviderFailure,
 )
 from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
     GitHubInstallation,
-    GitHubProvider,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.deployment import (
@@ -26,9 +26,14 @@ from hub.domain.delivery.deployment import (
 from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import Environment, EnvironmentLifetime
 from hub.domain.source_control.connection import SourceControlProvider
+from hub.infra.persistence.repositories.connected_repository import (
+    SQLAlchemyConnectedRepositoryRepository,
+)
 from hub.infra.persistence.repositories.onboarding import SQLAlchemyProjectOnboardingRepository
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
+from hub.infra.persistence.repositories.source_control_connection import (
+    SQLAlchemySourceControlQueries,
+)
 
 _WORKFLOW_PATH = ".github/workflows/developers-hub-deploy.yml"
 _RUN_VISIBILITY_TIMEOUT = timedelta(minutes=10)
@@ -45,7 +50,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self._sessions = sessions
         self._github = github
@@ -238,7 +243,8 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                     raise ExternalDeploymentProviderFailure(
                         "unsupported_deployment_environment", retryable=False
                     )
-                integrations = SQLAlchemySourceControlRepository(session)
+                integrations = SQLAlchemyConnectedRepositoryRepository(session)
+                source_control_queries = SQLAlchemySourceControlQueries(session)
                 repository = await integrations.get_repository_state(
                     project_id=deployment.project_id,
                     repository_id=deployment.repository_id,
@@ -252,7 +258,7 @@ class GitHubActionsDeploymentProvider(CustomerWorkflowDeploymentProvider):
                         "github_repository_required", retryable=False
                     )
                 access = await get_repository_provider_access(
-                    integrations,
+                    source_control_queries,
                     project_id=deployment.project_id,
                     repository_id=deployment.repository_id,
                 )

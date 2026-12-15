@@ -98,7 +98,7 @@ def customer_deployment() -> tuple[Deployment, Environment]:
     return deployment, environment
 
 
-class SourceControlRepositoryFake:
+class SourceControlStateFake:
     def __init__(self) -> None:
         self.project_id = None
         self.connector_id = uuid4()
@@ -114,6 +114,16 @@ class SourceControlRepositoryFake:
             slug=RepositorySlug("example/api"),
             web_url="https://github.com/example/api",
             default_branch="main",
+        )
+
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        from hub.application.interfaces.source_control import RepositoryProviderContext
+
+        return RepositoryProviderContext(
+            repository_slug="example/api",
+            repository_connected=True,
+            connector_connected=True,
+            installation_id=456,
         )
 
     async def get_source_control_connection(self, *, project_id, connector_id):
@@ -164,9 +174,13 @@ class GitHubFake:
 
 
 def make_provider(monkeypatch, github: GitHubFake, project) -> GitHubActionsDeploymentProvider:
-    integrations = SourceControlRepositoryFake()
+    integrations = SourceControlStateFake()
     monkeypatch.setattr(
-        "hub.infra.delivery.github_actions_deployment.SQLAlchemySourceControlRepository",
+        "hub.infra.delivery.github_actions_deployment.SQLAlchemySourceControlQueries",
+        lambda _session: integrations,
+    )
+    monkeypatch.setattr(
+        "hub.infra.delivery.github_actions_deployment.SQLAlchemyConnectedRepositoryRepository",
         lambda _session: integrations,
     )
     monkeypatch.setattr(

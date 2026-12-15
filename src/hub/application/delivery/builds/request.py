@@ -7,10 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.delivery import BuildRepository, BuildTaskScheduler
 from hub.application.interfaces.services import ServiceRepository
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import SourceControlQueries
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.build import Build, BuildExecutionStrategy, BuildStatus
@@ -53,7 +53,7 @@ class RequestBuildHandler:
     def __init__(
         self,
         repository: BuildRepository,
-        integrations: SourceControlRepository,
+        integrations: SourceControlQueries,
         services: ServiceRepository,
         scheduler: BuildTaskScheduler,
         catalog: ApprovedResourceCatalog,

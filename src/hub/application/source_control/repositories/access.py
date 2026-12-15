@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.projects import ProjectMembershipRepository
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import ConnectedRepositoryRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.source_control.repository_access import RepositoryRole
@@ -37,7 +37,7 @@ class GrantRepositoryAccessCommand(BaseModel, Command[GrantRepositoryAccessResul
 class GrantRepositoryAccessHandler:
     def __init__(
         self,
-        repository: SourceControlRepository,
+        repository: ConnectedRepositoryRepository,
         memberships: ProjectMembershipRepository,
     ) -> None:
         self.repository = repository
@@ -98,7 +98,7 @@ class RevokeRepositoryAccessCommand(BaseModel, Command[RepositoryAccessRevoked])
 
 @command_handler(RevokeRepositoryAccessCommand)
 class RevokeRepositoryAccessHandler:
-    def __init__(self, repository: SourceControlRepository) -> None:
+    def __init__(self, repository: ConnectedRepositoryRepository) -> None:
         self.repository = repository
 
     async def execute(self, command: RevokeRepositoryAccessCommand) -> RepositoryAccessRevoked:

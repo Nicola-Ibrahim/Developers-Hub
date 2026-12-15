@@ -1,38 +1,19 @@
-from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hub.application.resources.get_resource import GetResourceResult
 from hub.application.resources.reader import ResourceReader
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.resources.resource import ResourceStatus
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
-class ResourceSummary(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    project_id: UUID
-    environment_id: UUID | None
-    owner_id: UUID
-    display_name: str
-    template_id: str
-    target_id: str
-    size_id: str
-    desired_state: str
-    status: str
-    revision: int
-    created_at: datetime
-    expires_at: datetime
-    failure_code: str | None
-
-
 class ListResourcesResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[ResourceSummary, ...]
+    items: tuple[GetResourceResult, ...]
 
 
 class ListResourcesQuery(BaseModel, Query[ListResourcesResult]):

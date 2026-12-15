@@ -4,13 +4,13 @@ import re
 from datetime import UTC, datetime
 from uuid import UUID
 
-from hub.application.interfaces.source_control import GitHubProvider, SourceArchiveInspector
+from hub.application.interfaces.source_control import GitHubSourceProvider, SourceArchiveInspector
 from hub.application.interfaces.source_preparation import (
     SourcePreparationClaim,
     SourcePreparationExecutionQueue,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.source.inspect_repository import inspect_source_archive
+from hub.application.source_control.source.inspection import inspect_source_archive
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.domain.errors import DomainError
 
@@ -21,7 +21,7 @@ class ProcessSourcePreparationHandler:
     def __init__(
         self,
         queue: SourcePreparationExecutionQueue,
-        github: GitHubProvider,
+        github: GitHubSourceProvider,
         inspector: SourceArchiveInspector,
     ) -> None:
         self._queue = queue

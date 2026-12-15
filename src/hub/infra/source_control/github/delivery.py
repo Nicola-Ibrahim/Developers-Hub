@@ -25,7 +25,7 @@ from hub.application.interfaces.source_control import (
     GitHubInstallation,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
+from hub.infra.source_control.github.client import GitHubClient
 
 _DEVELOPERS_HUB_BUILD_TITLE = re.compile(
     r"Developers-Hub build ([0-9a-fA-F-]{36}) ([0-9a-fA-F-]{36})\Z"
@@ -36,7 +36,10 @@ _DEVELOPERS_HUB_DEPLOYMENT_TITLE = re.compile(
 _MAX_GITHUB_LIST_PAGES = 100
 
 
-class GitHubDeliveryOperations(GitHubOperations):
+class GitHubDelivery:
+    def __init__(self, client: GitHubClient) -> None:
+        self.client = client
+
     async def list_pull_requests(
         self, credential: GitHubInstallation, repository: str, state: str = "open"
     ) -> tuple[GitHubPullRequest, ...]:
@@ -103,7 +106,7 @@ class GitHubDeliveryOperations(GitHubOperations):
                 "pull_request_invalid", "Pull request number is invalid", kind="invalid"
             )
         data = await self.client.request(credential, "GET", f"/repos/{repository}/pulls/{number}")
-        return GitHubTransport.pull_request(self.client.response_object(data))
+        return GitHubClient.pull_request(self.client.response_object(data))
 
     async def get_pull_request_review_status(
         self, credential: GitHubInstallation, repository: str, number: int
@@ -469,7 +472,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return []
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         reviewer_rule = next(
             (
                 rule
@@ -482,11 +485,11 @@ class GitHubDeliveryOperations(GitHubOperations):
         if reviewers is None:
             return []
         if not isinstance(reviewers, list):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         normalized: list[dict[str, object]] = []
         for reviewer in reviewers:
             if not isinstance(reviewer, dict) or not isinstance(reviewer.get("reviewer"), dict):
-                raise GitHubTransport.invalid_response()
+                raise GitHubClient.invalid_response()
             reviewer_type = reviewer.get("type")
             reviewer_id = reviewer["reviewer"].get("id")
             if (
@@ -495,7 +498,7 @@ class GitHubDeliveryOperations(GitHubOperations):
                 or not isinstance(reviewer_id, int)
                 or reviewer_id < 1
             ):
-                raise GitHubTransport.invalid_response()
+                raise GitHubClient.invalid_response()
             normalized.append({"type": reviewer_type, "id": reviewer_id})
         return normalized
 
@@ -505,7 +508,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return False
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         reviewer_rule = next(
             (
                 rule
@@ -518,7 +521,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return False
         prevent = reviewer_rule.get("prevent_self_review")
         if not isinstance(prevent, bool):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return prevent
 
     @staticmethod
@@ -527,7 +530,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return 0
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         wait_rule = next(
             (
                 rule
@@ -542,7 +545,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             or not isinstance(wait_timer, int)
             or not 0 <= wait_timer <= 43_200
         ):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return wait_timer
 
     async def list_deployments(
@@ -596,16 +599,16 @@ class GitHubDeliveryOperations(GitHubOperations):
     @classmethod
     def _workflow(cls, row: dict[str, object]) -> GitHubWorkflow:
         return GitHubWorkflow(
-            id=GitHubTransport.identifier(row.get("id")),
-            name=GitHubTransport.string(row.get("name")),
-            path=GitHubTransport.string(row.get("path")),
-            state=GitHubTransport.string(row.get("state")),
-            html_url=GitHubTransport.https(row.get("html_url")),
+            id=GitHubClient.identifier(row.get("id")),
+            name=GitHubClient.string(row.get("name")),
+            path=GitHubClient.string(row.get("path")),
+            state=GitHubClient.string(row.get("state")),
+            html_url=GitHubClient.https(row.get("html_url")),
         )
 
     @classmethod
     def _workflow_run(cls, row: dict[str, object]) -> GitHubWorkflowRun:
-        display_title = GitHubTransport.optional_string(row.get("display_title"))
+        display_title = GitHubClient.optional_string(row.get("display_title"))
         operation_id = None
         build_id = None
         deployment_id = None
@@ -624,104 +627,100 @@ class GitHubDeliveryOperations(GitHubOperations):
                     except ValueError:
                         pass
         return GitHubWorkflowRun(
-            id=GitHubTransport.identifier(row.get("id")),
-            workflow_id=GitHubTransport.identifier(row.get("workflow_id")),
-            workflow_name=GitHubTransport.string(row.get("name")),
+            id=GitHubClient.identifier(row.get("id")),
+            workflow_id=GitHubClient.identifier(row.get("workflow_id")),
+            workflow_name=GitHubClient.string(row.get("name")),
             display_title=display_title,
             operation_id=operation_id,
             build_id=build_id,
             deployment_id=deployment_id,
-            status=GitHubTransport.string(row.get("status")),
-            conclusion=GitHubTransport.optional_string(row.get("conclusion")),
-            event=GitHubTransport.string(row.get("event")),
-            branch=GitHubTransport.string(row.get("head_branch")),
-            commit_sha=GitHubTransport.string(row.get("head_sha")),
-            web_url=GitHubTransport.https(row.get("html_url")),
-            created_at=GitHubTransport.datetime(row.get("created_at")),
-            updated_at=GitHubTransport.datetime(row.get("updated_at")),
+            status=GitHubClient.string(row.get("status")),
+            conclusion=GitHubClient.optional_string(row.get("conclusion")),
+            event=GitHubClient.string(row.get("event")),
+            branch=GitHubClient.string(row.get("head_branch")),
+            commit_sha=GitHubClient.string(row.get("head_sha")),
+            web_url=GitHubClient.https(row.get("html_url")),
+            created_at=GitHubClient.datetime(row.get("created_at")),
+            updated_at=GitHubClient.datetime(row.get("updated_at")),
         )
 
     @classmethod
     def _deployment(cls, row: dict[str, object], latest: dict[str, object]) -> GitHubDeployment:
-        created_at = GitHubTransport.datetime(row.get("created_at"))
+        created_at = GitHubClient.datetime(row.get("created_at"))
         developers_hub = None
         customer_deployment = None
         payload = row.get("payload")
         if isinstance(payload, dict) and "developers_hub" in payload:
             raw_reference = payload["developers_hub"]
             if not isinstance(raw_reference, dict):
-                raise GitHubTransport.invalid_response()
+                raise GitHubClient.invalid_response()
             try:
                 if "deployment_id" in raw_reference:
                     customer_deployment = GitHubExternalDeploymentReference(
                         operation_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("operation_id"))
+                            GitHubClient.required_string(raw_reference.get("operation_id"))
                         ),
                         deployment_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("deployment_id"))
+                            GitHubClient.required_string(raw_reference.get("deployment_id"))
                         ),
-                        build_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("build_id"))
-                        ),
-                        workflow_run_id=GitHubTransport.optional_string(
+                        build_id=UUID(GitHubClient.required_string(raw_reference.get("build_id"))),
+                        workflow_run_id=GitHubClient.optional_string(
                             raw_reference.get("workflow_run_id")
                         ),
                         environment_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("environment_id"))
+                            GitHubClient.required_string(raw_reference.get("environment_id"))
                         ),
-                        image_digest=GitHubTransport.required_string(
+                        image_digest=GitHubClient.required_string(
                             raw_reference.get("image_digest")
                         ),
-                        endpoint_url=GitHubTransport.required_string(
+                        endpoint_url=GitHubClient.required_string(
                             raw_reference.get("endpoint_url")
                         ),
-                        source_commit_sha=GitHubTransport.required_string(
+                        source_commit_sha=GitHubClient.required_string(
                             raw_reference.get("source_commit_sha")
                         ),
-                        configuration_digest=GitHubTransport.required_string(
+                        configuration_digest=GitHubClient.required_string(
                             raw_reference.get("configuration_digest")
                         ),
-                        configuration_commit_sha=GitHubTransport.required_string(
+                        configuration_commit_sha=GitHubClient.required_string(
                             raw_reference.get("configuration_commit_sha")
                         ),
                     )
                 else:
                     developers_hub = GitHubDeploymentReference(
                         operation_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("operation_id"))
+                            GitHubClient.required_string(raw_reference.get("operation_id"))
                         ),
-                        build_id=UUID(
-                            GitHubTransport.required_string(raw_reference.get("build_id"))
-                        ),
-                        workflow_run_id=GitHubTransport.optional_string(
+                        build_id=UUID(GitHubClient.required_string(raw_reference.get("build_id"))),
+                        workflow_run_id=GitHubClient.optional_string(
                             raw_reference.get("workflow_run_id")
                         ),
-                        source_commit_sha=GitHubTransport.required_string(
+                        source_commit_sha=GitHubClient.required_string(
                             raw_reference.get("source_commit_sha")
                         ),
-                        configuration_digest=GitHubTransport.required_string(
+                        configuration_digest=GitHubClient.required_string(
                             raw_reference.get("configuration_digest")
                         ),
-                        configuration_commit_sha=GitHubTransport.optional_string(
+                        configuration_commit_sha=GitHubClient.optional_string(
                             raw_reference.get("configuration_commit_sha")
                         ),
-                        image_digest=GitHubTransport.optional_string(
+                        image_digest=GitHubClient.optional_string(
                             raw_reference.get("image_digest")
                         ),
                     )
             except ValueError as error:
-                raise GitHubTransport.invalid_response() from error
+                raise GitHubClient.invalid_response() from error
         return GitHubDeployment(
-            id=GitHubTransport.identifier(row.get("id")),
-            environment=GitHubTransport.required_string(row.get("environment")),
-            state=GitHubTransport.required_string(latest.get("state"))
+            id=GitHubClient.identifier(row.get("id")),
+            environment=GitHubClient.required_string(row.get("environment")),
+            state=GitHubClient.required_string(latest.get("state"))
             if latest.get("state")
             else "queued",
-            ref=GitHubTransport.string(row.get("ref")),
-            commit_sha=GitHubTransport.string(row.get("sha")),
-            web_url=GitHubTransport.optional_https(latest.get("target_url")),
+            ref=GitHubClient.string(row.get("ref")),
+            commit_sha=GitHubClient.string(row.get("sha")),
+            web_url=GitHubClient.optional_https(latest.get("target_url")),
             created_at=created_at,
-            updated_at=GitHubTransport.datetime(latest.get("created_at"))
+            updated_at=GitHubClient.datetime(latest.get("created_at"))
             if latest.get("created_at")
             else created_at,
             developers_hub=developers_hub,

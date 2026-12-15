@@ -17,15 +17,16 @@ from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.services import ServiceRepository
 from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    GitHubDeliveryProvider,
     GitHubDeploymentEnvironment,
     GitHubEnvironmentSecret,
     GitHubInstallation,
-    GitHubProvider,
-    SourceControlRepository,
+    SourceControlQueries,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.hosting.onboarding import ProjectOnboardingStage
@@ -87,16 +88,18 @@ class ConfigureDeploymentEnvironmentsHandler:
         projects: ProjectRepository,
         onboardings: ProjectOnboardingRepository,
         services: ServiceRepository,
-        integrations: SourceControlRepository,
+        integrations: ConnectedRepositoryRepository,
+        source_control_queries: SourceControlQueries,
         servers: CustomerVpsRepository,
         configurations: ServerConfigurationRepository,
         server_cipher: ServerCredentialCipher | None,
-        github: GitHubProvider,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self._projects = projects
         self._onboardings = onboardings
         self._services = services
         self._integrations = integrations
+        self._source_control_queries = source_control_queries
         self._servers = servers
         self._configurations = configurations
         self._server_cipher = server_cipher
@@ -191,7 +194,7 @@ class ConfigureDeploymentEnvironmentsHandler:
                 kind="conflict",
             )
         access = await get_repository_provider_access(
-            self._integrations,
+            self._source_control_queries,
             project_id=project.id,
             repository_id=repository.id,
         )

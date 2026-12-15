@@ -1,21 +1,65 @@
 """Project-scoped source-control and connected-repository queries."""
 
+import asyncio
 from typing import ClassVar, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    GitHubAuthorizationProvider,
+    GitHubDeliveryProvider,
     GitHubInstallation,
-    GitHubProvider,
     GitHubRepository,
+    GitHubRepositoryProvider,
+    RepositoryProviderAccess,
+    SourceControlConnectionRepository,
     SourceControlQueries,
-    SourceControlRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.connections.queries import (
+    get_github_authorizing_user,
+    get_github_connection_access,
+)
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler, query_handler
+
+
+async def get_repository_provider_access(
+    queries: SourceControlQueries, *, project_id: UUID, repository_id: UUID
+) -> RepositoryProviderAccess:
+    context = await queries.get_repository_provider_context(
+        project_id=project_id, repository_id=repository_id
+    )
+    if context is None:
+        raise HubApplicationError(
+            "repository_not_found", "Connected repository was not found", kind="not_found"
+        )
+    if not context.repository_connected:
+        raise HubApplicationError(
+            "repository_disconnected",
+            "The connected repository is disconnected",
+            kind="unavailable",
+        )
+    if context.connector_connected is None:
+        raise HubApplicationError(
+            "connector_not_found", "GitHub connector was not found", kind="not_found"
+        )
+    if not context.connector_connected:
+        raise HubApplicationError(
+            "connector_disconnected", "The GitHub connector is disconnected", kind="unavailable"
+        )
+    if context.installation_id is None:
+        raise HubApplicationError(
+            "connector_credential_unavailable",
+            "The GitHub connector credential is unavailable",
+            kind="unavailable",
+        )
+    return RepositoryProviderAccess(
+        context.repository_slug, GitHubInstallation(context.installation_id)
+    )
 
 
 class AvailableRepositoryResult(BaseModel):
@@ -46,59 +90,57 @@ class ListAvailableRepositoriesQuery(BaseModel, Query[ListAvailableRepositoriesR
 
 @external_query_handler(ListAvailableRepositoriesQuery)
 class ListAvailableRepositoriesHandler:
-    def __init__(self, repository: SourceControlRepository, github: GitHubProvider) -> None:
-        self.repository, self.github = repository, github
+    def __init__(
+        self,
+        connections: SourceControlConnectionRepository,
+        repositories: ConnectedRepositoryRepository,
+        github_repositories: GitHubRepositoryProvider,
+        github_authorization: GitHubAuthorizationProvider,
+    ) -> None:
+        self.connections = connections
+        self.repositories = repositories
+        self.github_repositories = github_repositories
+        self.github_authorization = github_authorization
 
     async def prepare_external(
         self, query: ListAvailableRepositoriesQuery
     ) -> ExternalCall[ListAvailableRepositoriesResult]:
-        integration = await self.repository.get_source_control_connection(
+        integration, credential = await get_github_connection_access(
+            self.connections, project_id=query.project_id, connector_id=query.connector_id
+        )
+        github_user_id, github_user_login = get_github_authorizing_user(integration)
+        connected_ids = await self.repositories.connected_provider_repository_ids(
             project_id=query.project_id, connector_id=query.connector_id
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected",
-                "The GitHub connector is disconnected",
-                kind="unavailable",
-            )
-        if integration.github_user_login is None:
-            raise HubApplicationError(
-                "connector_user_identity_unavailable",
-                "Reconnect GitHub to verify the authorizing user's repository access",
-                kind="unavailable",
-            )
-
-        github_user_login = integration.github_user_login
-        credential = (
-            GitHubInstallation(integration.installation_id)
-            if integration.installation_id is not None
-            else None
-        )
-        if credential is None:
-            raise HubApplicationError(
-                "connector_credential_unavailable",
-                "The GitHub connector credential is unavailable",
-                kind="unavailable",
-            )
-        connected_ids = await self.repository.connected_provider_repository_ids(
-            project_id=query.project_id, connector_id=query.connector_id
-        )
-        github = self.github
+        github_repositories = self.github_repositories
+        github_authorization = self.github_authorization
 
         async def invoke() -> ListAvailableRepositoriesResult:
-            repositories = await github.list_repositories(credential)
+            repositories = await github_repositories.list_repositories(credential)
+            candidates = tuple(
+                repository
+                for repository in repositories
+                if repository.provider_repository_id not in connected_ids
+            )
             available: list[AvailableRepositoryResult] = []
-            for provider_repository in repositories:
-                if provider_repository.provider_repository_id in connected_ids:
-                    continue
-                if await github.has_repository_write_access(
-                    credential, provider_repository.slug, github_user_login
-                ):
-                    available.append(self._result(provider_repository))
+            for offset in range(0, len(candidates), 8):
+                batch = candidates[offset : offset + 8]
+                permissions = await asyncio.gather(
+                    *(
+                        github_authorization.has_repository_write_access(
+                            credential,
+                            repository.slug,
+                            github_user_id,
+                            github_user_login,
+                        )
+                        for repository in batch
+                    )
+                )
+                available.extend(
+                    self._result(repository)
+                    for repository, has_write_access in zip(batch, permissions, strict=True)
+                    if has_write_access
+                )
             return ListAvailableRepositoriesResult(items=tuple(available))
 
         return ExternalCall(invoke)
@@ -155,24 +197,10 @@ class GetRepositoryHandler:
         return repository
 
 
-class RepositoryDetails(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    project_id: UUID
-    connector_id: UUID
-    provider: str
-    provider_repository_id: str
-    slug: str
-    web_url: str
-    default_branch: str
-    connected: bool
-
-
 class ListRepositoriesResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[RepositoryDetails, ...]
+    items: tuple[GetRepositoryResult, ...]
 
 
 class ListRepositoriesQuery(BaseModel, Query[ListRepositoriesResult]):
@@ -235,3 +263,49 @@ class ListRepositoryMembersHandler:
                 "repository_not_found", "Connected repository was not found", kind="not_found"
             )
         return result
+
+
+class BranchResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    name: str
+    commit_sha: str
+
+
+class ListBranchesResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    items: tuple[BranchResult, ...]
+
+
+class ListBranchesQuery(BaseModel, Query[ListBranchesResult]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.branches.list", resource="repository"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+
+
+@external_query_handler(ListBranchesQuery)
+class ListBranchesHandler:
+    def __init__(self, integrations: SourceControlQueries, github: GitHubDeliveryProvider) -> None:
+        self.integrations, self.github = integrations, github
+
+    async def prepare_external(self, query: ListBranchesQuery) -> ExternalCall[ListBranchesResult]:
+        access = await get_repository_provider_access(
+            self.integrations, project_id=query.project_id, repository_id=query.repository_id
+        )
+        github = self.github
+
+        async def invoke() -> ListBranchesResult:
+            branches = await github.list_branches(access.installation, access.slug)
+            return ListBranchesResult(
+                items=tuple(
+                    BranchResult(name=branch.name, commit_sha=branch.commit_sha)
+                    for branch in branches
+                )
+            )
+
+        return ExternalCall(invoke)

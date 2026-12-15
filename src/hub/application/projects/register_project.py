@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.resources import ResourceRepository
+from hub.application.projects.get_project import GetProjectResult, ProjectEnvironmentResult
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
 from hub.domain.projects.project import Project, ProjectName
@@ -14,25 +15,7 @@ from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class EnvironmentResult(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    name: str
-    lifetime: str = "ephemeral"
-    maximum_lifetime_seconds: int | None
-
-
-class RegisterProjectResult(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    project_id: UUID
-    organization_id: UUID
-    name: str
-    environments: tuple[EnvironmentResult, ...]
-
-
-class RegisterProjectCommand(BaseModel, Command[RegisterProjectResult]):
+class RegisterProjectCommand(BaseModel, Command[GetProjectResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="projects.create", resource="project", mode="internal"
     )
@@ -55,7 +38,7 @@ class RegisterProjectHandler:
         self.repository, self.resources = repository, resources
         self.quota_policy = quota_policy
 
-    async def execute(self, command: RegisterProjectCommand) -> RegisterProjectResult:
+    async def execute(self, command: RegisterProjectCommand) -> GetProjectResult:
         try:
             name = ProjectName(command.name)
             environment_names = Project.validate_environment_names(command.environments)
@@ -88,12 +71,12 @@ class RegisterProjectHandler:
         await self.resources.initialize_project_quota(
             project.id, self.quota_policy.default_capacity
         )
-        return RegisterProjectResult(
+        return GetProjectResult(
             project_id=project.id,
             organization_id=project.organization_id,
             name=project.name.value,
             environments=tuple(
-                EnvironmentResult(
+                ProjectEnvironmentResult(
                     id=environment.id,
                     name=environment.name.value,
                     lifetime=environment.lifetime.value,

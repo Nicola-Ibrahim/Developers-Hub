@@ -12,15 +12,20 @@ from hub.application.interfaces.delivery import (
     GitHubWorkflowRun,
 )
 from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
     GitHubInstallation,
-    GitHubProvider,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.build import Build, BuildExecutionStrategy
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
+from hub.infra.persistence.repositories.connected_repository import (
+    SQLAlchemyConnectedRepositoryRepository,
+)
+from hub.infra.persistence.repositories.source_control_connection import (
+    SQLAlchemySourceControlQueries,
+)
 
 _WORKFLOW_PATH = ".github/workflows/developers-hub-build.yml"
 _RUN_VISIBILITY_TIMEOUT = timedelta(minutes=10)
@@ -37,7 +42,7 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self._sessions = sessions
         self._github = github
@@ -209,7 +214,8 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
     async def _provider_access(self, build: Build) -> tuple[str, str, GitHubInstallation]:
         try:
             async with self._sessions() as session, session.begin():
-                integrations = SQLAlchemySourceControlRepository(session)
+                integrations = SQLAlchemyConnectedRepositoryRepository(session)
+                source_control_queries = SQLAlchemySourceControlQueries(session)
                 repository = await integrations.get_repository_state(
                     project_id=build.project_id,
                     repository_id=build.repository_id,
@@ -217,7 +223,7 @@ class GitHubActionsBuildProvider(CustomerWorkflowBuildProvider):
                 if repository is None or not repository.connected:
                     raise ExternalBuildProviderFailure("repository_disconnected", retryable=False)
                 access = await get_repository_provider_access(
-                    integrations,
+                    source_control_queries,
                     project_id=build.project_id,
                     repository_id=build.repository_id,
                 )

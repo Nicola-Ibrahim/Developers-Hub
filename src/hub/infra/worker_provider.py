@@ -6,12 +6,12 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend_settings import BackendSettings
-from hub.application.delivery.builds.process_build import BuildWorkerHandler
-from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
-from hub.application.delivery.deployments.process_customer_deployment import (
+from hub.application.delivery.builds.process import BuildWorkerHandler
+from hub.application.delivery.builds.process_customer import CustomerWorkflowBuildWorker
+from hub.application.delivery.deployments.process import DeploymentWorkerHandler
+from hub.application.delivery.deployments.process_customer import (
     CustomerWorkflowDeploymentWorker,
 )
-from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildExecutionQueue,
     BuildSourceProvider,
@@ -30,7 +30,10 @@ from hub.application.interfaces.provisioning import (
     ProvisioningQueue,
     ResourceCredentialCipher,
 )
-from hub.application.interfaces.source_control import GitHubProvider
+from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
+    GitHubSourceProvider,
+)
 from hub.application.interfaces.source_preparation import SourcePreparationExecutionQueue
 from hub.application.resources.provisioning import (
     ResourceWorkerHandler,
@@ -74,7 +77,9 @@ from hub.infra.provisioning.adapters.aws_rds_postgres import AwsRdsPostgresProvi
 from hub.infra.provisioning.adapters.docker_postgres import DockerPostgresProvider
 from hub.infra.security.credentials import SecureDatabaseCredentialGenerator
 from hub.infra.source_control.archive import ZipSourceArchiveInspector
-from hub.infra.source_control.github.adapter import GitHubAdapter
+from hub.infra.source_control.github.client import GitHubClient
+from hub.infra.source_control.github.delivery import GitHubDelivery
+from hub.infra.source_control.github.source import GitHubSource
 
 
 def _registry_authenticator(
@@ -263,9 +268,9 @@ class ResourceWorkerProvider(Provider):
         finally:
             provider.close()
 
-    @provide(scope=Scope.APP, provides=GitHubProvider)
-    def github_provider(self, settings: BackendSettings) -> GitHubProvider:
-        return GitHubAdapter(
+    @provide(scope=Scope.APP)
+    def github_client(self, settings: BackendSettings) -> GitHubClient:
+        return GitHubClient(
             settings.github_api_url,
             app_id=settings.github_app_id,
             app_private_key=(
@@ -282,11 +287,14 @@ class ResourceWorkerProvider(Provider):
             oauth_callback_url=settings.github_callback_url,
         )
 
+    github_source = provide(GitHubSource, provides=GitHubSourceProvider, scope=Scope.APP)
+    github_delivery = provide(GitHubDelivery, provides=GitHubDeliveryProvider, scope=Scope.APP)
+
     @provide(scope=Scope.APP, provides=BuildSourceProvider)
     def build_source_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubSourceProvider,
     ) -> BuildSourceProvider:
         return GitHubBuildSourceProvider(sessions, github)
 
@@ -294,7 +302,7 @@ class ResourceWorkerProvider(Provider):
     def customer_workflow_build_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubDeliveryProvider,
     ) -> GitHubActionsBuildProvider:
         return GitHubActionsBuildProvider(sessions, github)
 
@@ -302,7 +310,7 @@ class ResourceWorkerProvider(Provider):
     def customer_workflow_deployment_provider(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        github: GitHubProvider,
+        github: GitHubDeliveryProvider,
     ) -> GitHubActionsDeploymentProvider:
         return GitHubActionsDeploymentProvider(sessions, github)
 
@@ -356,7 +364,7 @@ class ResourceWorkerProvider(Provider):
     def source_preparation_worker(
         self,
         queue: SourcePreparationExecutionQueue,
-        github: GitHubProvider,
+        github: GitHubSourceProvider,
     ) -> ProcessSourcePreparationHandler:
         return ProcessSourcePreparationHandler(queue, github, ZipSourceArchiveInspector())
 

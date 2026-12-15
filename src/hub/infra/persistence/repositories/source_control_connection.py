@@ -1,0 +1,359 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from hub.application.interfaces.source_control import (
+    GitHubAuthorizationAttemptStore,
+    GitHubConnectionAttempt,
+    RepositoryProviderContext,
+    SourceControlConnectionRepository,
+    SourceControlQueries,
+)
+from hub.application.shared.errors import ledger_unavailable
+from hub.application.source_control.connections.queries import (
+    ListSourceControlConnectionsResult,
+    SourceControlConnectionDetails,
+)
+from hub.application.source_control.repositories.queries import (
+    GetRepositoryResult,
+    ListRepositoriesResult,
+    ListRepositoryMembersResult,
+    RepositoryMemberResult,
+)
+from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.infra.persistence.models.source_control import (
+    GitHubConnectionAttemptRow,
+    RepositoryAccessRow,
+    RepositoryRow,
+    SourceControlConnectionRow,
+)
+
+
+class SQLAlchemySourceControlConnectionRepository(SourceControlConnectionRepository):
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def connect_source_control(
+        self, *, integration: SourceControlConnection, now: datetime
+    ) -> bool:
+        try:
+            row = await self.session.scalar(
+                select(SourceControlConnectionRow)
+                .where(
+                    SourceControlConnectionRow.id == integration.id,
+                    SourceControlConnectionRow.project_id == integration.project_id,
+                )
+                .with_for_update()
+            )
+            if row is None:
+                result = await self.session.execute(
+                    insert(SourceControlConnectionRow)
+                    .values(
+                        id=integration.id,
+                        project_id=integration.project_id,
+                        provider=integration.provider.value,
+                        account_login=integration.account_login,
+                        installation_id=integration.installation_id,
+                        account_id=integration.account_id,
+                        github_user_id=integration.github_user_id,
+                        github_user_login=integration.github_user_login,
+                        connected_by=integration.connected_by,
+                        connected=integration.connected,
+                        created_at=now,
+                    )
+                    .on_conflict_do_nothing()
+                )
+                return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+            if (
+                row.connected
+                or row.provider != integration.provider.value
+                or (row.account_id is not None and row.account_id != integration.account_id)
+            ):
+                return False
+            result = await self.session.execute(
+                update(SourceControlConnectionRow)
+                .where(
+                    SourceControlConnectionRow.id == integration.id,
+                    SourceControlConnectionRow.project_id == integration.project_id,
+                    SourceControlConnectionRow.connected.is_(False),
+                    SourceControlConnectionRow.provider == integration.provider.value,
+                    or_(
+                        SourceControlConnectionRow.account_id.is_(None),
+                        SourceControlConnectionRow.account_id == integration.account_id,
+                    ),
+                )
+                .values(
+                    account_login=integration.account_login,
+                    installation_id=integration.installation_id,
+                    account_id=integration.account_id,
+                    github_user_id=integration.github_user_id,
+                    github_user_login=integration.github_user_login,
+                    connected_by=integration.connected_by,
+                    connected=integration.connected,
+                    created_at=now,
+                )
+            )
+            return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def disconnect_source_control(self, integration: SourceControlConnection) -> bool:
+        try:
+            result = await self.session.execute(
+                update(SourceControlConnectionRow)
+                .where(
+                    SourceControlConnectionRow.id == integration.id,
+                    SourceControlConnectionRow.project_id == integration.project_id,
+                    SourceControlConnectionRow.connected.is_(True),
+                )
+                .values(
+                    connected=integration.connected,
+                    installation_id=None,
+                )
+            )
+            return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+        except SQLAlchemyError as error:
+            raise ledger_unavailable() from error
+
+    async def get_source_control_connection(
+        self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
+    ) -> SourceControlConnection | None:
+        statement = select(SourceControlConnectionRow).where(
+            SourceControlConnectionRow.id == connector_id,
+            SourceControlConnectionRow.project_id == project_id,
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        row = await self.session.scalar(statement)
+        if row is None:
+            return None
+        return self._connection_from_row(row)
+
+    @staticmethod
+    def _connection_from_row(row: SourceControlConnectionRow) -> SourceControlConnection:
+        return SourceControlConnection(
+            id=row.id,
+            project_id=row.project_id,
+            provider=SourceControlProvider(row.provider),
+            account_login=row.account_login,
+            connected_by=row.connected_by,
+            connected=row.connected,
+            installation_id=row.installation_id,
+            account_id=row.account_id,
+            github_user_id=row.github_user_id,
+            github_user_login=row.github_user_login,
+        )
+
+    async def get_connection_by_account(
+        self, *, project_id: UUID, provider: str, account_id: int, account_login: str
+    ) -> SourceControlConnection | None:
+        row = await self.session.scalar(
+            select(SourceControlConnectionRow)
+            .where(
+                SourceControlConnectionRow.project_id == project_id,
+                SourceControlConnectionRow.provider == provider,
+                or_(
+                    SourceControlConnectionRow.account_id == account_id,
+                    and_(
+                        SourceControlConnectionRow.account_id.is_(None),
+                        SourceControlConnectionRow.account_login == account_login,
+                    ),
+                ),
+            )
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        return self._connection_from_row(row)
+
+
+class SQLAlchemyGitHubAuthorizationAttemptStore(GitHubAuthorizationAttemptStore):
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def add_connection_attempt(self, attempt: GitHubConnectionAttempt) -> None:
+        self.session.add(
+            GitHubConnectionAttemptRow(
+                **{
+                    "state_digest": attempt.state_digest,
+                    "project_id": attempt.project_id,
+                    "user_id": attempt.user_id,
+                    "session_id": attempt.session_id,
+                    "pkce_challenge": attempt.pkce_challenge,
+                    "status": attempt.status,
+                    "expires_at": attempt.expires_at,
+                }
+            )
+        )
+
+    async def get_connection_attempt(self, state_digest: str) -> GitHubConnectionAttempt | None:
+        row = await self.session.scalar(
+            select(GitHubConnectionAttemptRow)
+            .where(GitHubConnectionAttemptRow.state_digest == state_digest)
+            .with_for_update()
+        )
+        if row is None:
+            return None
+        return GitHubConnectionAttempt(
+            state_digest=row.state_digest,
+            project_id=row.project_id,
+            user_id=row.user_id,
+            session_id=row.session_id,
+            pkce_challenge=row.pkce_challenge,
+            status=row.status,  # type: ignore[arg-type]
+            expires_at=row.expires_at,
+            installation_id=row.installation_id,
+            account_id=row.account_id,
+            account_login=row.account_login,
+        )
+
+    async def update_connection_attempt(self, attempt: GitHubConnectionAttempt) -> None:
+        await self.session.execute(
+            update(GitHubConnectionAttemptRow)
+            .where(GitHubConnectionAttemptRow.state_digest == attempt.state_digest)
+            .values(
+                status=attempt.status,
+                installation_id=attempt.installation_id,
+                account_id=attempt.account_id,
+                account_login=attempt.account_login,
+            )
+        )
+
+    async def complete_connection_attempt(self, state_digest: str) -> None:
+        await self.session.execute(
+            delete(GitHubConnectionAttemptRow).where(
+                GitHubConnectionAttemptRow.state_digest == state_digest
+            )
+        )
+
+
+class SQLAlchemySourceControlQueries(SourceControlQueries):
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_repository_provider_context(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> RepositoryProviderContext | None:
+        row = await self.session.execute(
+            select(
+                RepositoryRow.slug,
+                RepositoryRow.connected,
+                SourceControlConnectionRow.connected,
+                SourceControlConnectionRow.installation_id,
+            )
+            .outerjoin(
+                SourceControlConnectionRow,
+                and_(
+                    SourceControlConnectionRow.id == RepositoryRow.connector_id,
+                    SourceControlConnectionRow.project_id == RepositoryRow.project_id,
+                ),
+            )
+            .where(RepositoryRow.id == repository_id, RepositoryRow.project_id == project_id)
+        )
+        value = row.one_or_none()
+        if value is None:
+            return None
+        return RepositoryProviderContext(
+            repository_slug=value[0],
+            repository_connected=value[1],
+            connector_connected=value[2],
+            installation_id=value[3],
+        )
+
+    async def list_source_control_connections(
+        self, *, project_id: UUID
+    ) -> ListSourceControlConnectionsResult:
+        rows = await self.session.scalars(
+            select(SourceControlConnectionRow)
+            .where(SourceControlConnectionRow.project_id == project_id)
+            .order_by(SourceControlConnectionRow.created_at, SourceControlConnectionRow.id)
+        )
+        return ListSourceControlConnectionsResult(
+            items=tuple(self._provider_integration_result(row) for row in rows)
+        )
+
+    async def get_repository(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> GetRepositoryResult | None:
+        row = await self.session.scalar(
+            select(RepositoryRow).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
+            )
+        )
+        if row is None:
+            return None
+        return self._repository_result(row)
+
+    async def list_repositories(
+        self,
+        *,
+        project_id: UUID,
+        user_id: UUID,
+        visibility: Literal["all", "assigned"],
+    ) -> ListRepositoriesResult:
+        statement = select(RepositoryRow).where(RepositoryRow.project_id == project_id)
+        if visibility == "assigned":
+            statement = statement.where(
+                select(RepositoryAccessRow.repository_id)
+                .where(
+                    RepositoryAccessRow.repository_id == RepositoryRow.id,
+                    RepositoryAccessRow.user_id == user_id,
+                )
+                .exists()
+            )
+        rows = await self.session.scalars(statement.order_by(RepositoryRow.slug, RepositoryRow.id))
+        return ListRepositoriesResult(items=tuple(self._repository_result(row) for row in rows))
+
+    @staticmethod
+    def _repository_result(row: RepositoryRow) -> GetRepositoryResult:
+        return GetRepositoryResult(
+            id=row.id,
+            project_id=row.project_id,
+            connector_id=row.connector_id,
+            provider=row.provider,
+            provider_repository_id=row.provider_repository_id,
+            slug=row.slug,
+            web_url=row.web_url,
+            default_branch=row.default_branch,
+            connected=row.connected,
+        )
+
+    async def list_repository_members(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> ListRepositoryMembersResult | None:
+        exists = await self.session.scalar(
+            select(RepositoryRow.id).where(
+                RepositoryRow.id == repository_id,
+                RepositoryRow.project_id == project_id,
+            )
+        )
+        if exists is None:
+            return None
+        rows = await self.session.scalars(
+            select(RepositoryAccessRow)
+            .where(RepositoryAccessRow.repository_id == repository_id)
+            .order_by(RepositoryAccessRow.user_id)
+        )
+        return ListRepositoryMembersResult(
+            items=tuple(RepositoryMemberResult(user_id=row.user_id, role=row.role) for row in rows)
+        )
+
+    @staticmethod
+    def _provider_integration_result(
+        row: SourceControlConnectionRow,
+    ) -> SourceControlConnectionDetails:
+        return SourceControlConnectionDetails(
+            id=row.id,
+            project_id=row.project_id,
+            provider=row.provider,
+            account=row.account_login,
+            connected_by=row.connected_by,
+            connected_at=row.created_at,
+            connected=row.connected,
+        )

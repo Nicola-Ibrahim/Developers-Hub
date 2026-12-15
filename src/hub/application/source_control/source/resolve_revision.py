@@ -6,10 +6,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import GitHubSourceProvider, SourceControlQueries
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.source_revision import SourceRevision
@@ -57,7 +57,7 @@ class ResolveSourceRevisionQuery(BaseModel, Query[ResolveSourceRevisionResult]):
 
 @external_query_handler(ResolveSourceRevisionQuery)
 class ResolveSourceRevisionHandler:
-    def __init__(self, integrations: SourceControlRepository, github: GitHubProvider) -> None:
+    def __init__(self, integrations: SourceControlQueries, github: GitHubSourceProvider) -> None:
         self.integrations, self.github = integrations, github
 
     async def prepare_external(

@@ -15,7 +15,7 @@ from hub.application.hosting.disconnect_delivery import (
     DisconnectDeliveryHandler,
 )
 from hub.application.interfaces.infrastructure import SshPrivateKey
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.specification import (
     ApplicationHealthCheck,
@@ -160,6 +160,12 @@ def _fixture():
     )
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
+    integrations.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=456,
+    )
     integrations.get_source_control_connection.return_value = SourceControlConnection(
         repository.connection_id,
         project_id,
@@ -213,6 +219,7 @@ def _fixture():
         projects,
         onboardings,
         services,
+        integrations,
         integrations,
         servers,
         configurations,
@@ -353,6 +360,12 @@ def test_disconnect_delivery_revokes_managed_secrets_without_destroying_customer
     services.get.return_value = handler._services.get.return_value
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
+    integrations.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=456,
+    )
     integrations.get_source_control_connection.return_value = SourceControlConnection(
         repository.connection_id,
         repository.project_id,
@@ -366,7 +379,9 @@ def test_disconnect_delivery_revokes_managed_secrets_without_destroying_customer
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
-    disconnector = DisconnectDeliveryHandler(projects, onboardings, services, integrations, github)
+    disconnector = DisconnectDeliveryHandler(
+        projects, onboardings, services, integrations, integrations, github
+    )
     command = DisconnectDeliveryCommand(project_id=onboarding.project_id)
 
     call = asyncio.run(disconnector.prepare_external(command))

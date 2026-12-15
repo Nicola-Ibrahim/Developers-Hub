@@ -14,15 +14,18 @@ from hub.application.interfaces.delivery import GitHubCommit, GitHubSourceArchiv
 from hub.application.interfaces.source_control import MAX_SOURCE_ARCHIVE_BYTES, GitHubInstallation
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
-from hub.infra.source_control.github.configuration import _REPOSITORY_PATH
+from hub.infra.source_control.github.client import GitHubClient
 
+_REPOSITORY_PATH = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 _MAX_ARCHIVE_FILES = 20_000
 _MAX_ARCHIVE_FILE_BYTES = 100_000_000
 _MAX_ARCHIVE_EXPANDED_BYTES = 500_000_000
 
 
-class GitHubSourceOperations(GitHubOperations):
+class GitHubSource:
+    def __init__(self, client: GitHubClient) -> None:
+        self.client = client
+
     async def resolve_commit(
         self, credential: GitHubInstallation, repository: str, ref: str
     ) -> GitHubCommit:
@@ -134,12 +137,12 @@ class GitHubSourceOperations(GitHubOperations):
     @classmethod
     def _validate_source_archive(cls, content: bytes) -> None:
         if not content or len(content) > MAX_SOURCE_ARCHIVE_BYTES:
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         try:
             with ZipFile(BytesIO(content)) as archive:
                 entries = archive.infolist()
                 if not entries or len(entries) > _MAX_ARCHIVE_FILES:
-                    raise GitHubTransport.invalid_response()
+                    raise GitHubClient.invalid_response()
                 root: str | None = None
                 path_types: dict[str, int] = {}
                 expanded_size = 0
@@ -154,53 +157,53 @@ class GitHubSourceOperations(GitHubOperations):
                         or name.startswith("/")
                         or any(ord(char) < 32 or ord(char) == 127 for char in name)
                     ):
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     parts = name.rstrip("/").split("/")
                     if (
                         not parts
                         or any(part in {"", ".", ".."} for part in parts)
                         or (root is not None and parts[0] != root)
                     ):
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     root = parts[0]
                     if len(parts) == 1 and not entry.is_dir():
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     canonical_path = "/".join(parts)
                     is_directory = entry.is_dir()
                     if canonical_path in path_types or any(
                         path_types.get("/".join(parts[:index])) == stat.S_IFREG
                         for index in range(1, len(parts))
                     ):
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     mode = entry.external_attr >> 16
                     file_type = stat.S_IFMT(mode)
                     if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     if (file_type == stat.S_IFDIR) != is_directory and file_type != 0:
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     if not is_directory and any(
                         path.startswith(canonical_path + "/") for path in path_types
                     ):
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                     path_types[canonical_path] = stat.S_IFDIR if is_directory else stat.S_IFREG
                     if is_directory:
                         continue
                     file_count += 1
                     if entry.file_size > _MAX_ARCHIVE_FILE_BYTES:
-                        raise GitHubTransport.archive_too_large()
+                        raise GitHubClient.archive_too_large()
                     expanded_size += entry.file_size
                     if expanded_size > _MAX_ARCHIVE_EXPANDED_BYTES:
-                        raise GitHubTransport.archive_too_large()
+                        raise GitHubClient.archive_too_large()
                     actual_size = 0
                     with archive.open(entry) as source_file:
                         while chunk := source_file.read(64 * 1024):
                             actual_size += len(chunk)
                             if actual_size > _MAX_ARCHIVE_FILE_BYTES:
-                                raise GitHubTransport.archive_too_large()
+                                raise GitHubClient.archive_too_large()
                     if actual_size != entry.file_size:
-                        raise GitHubTransport.invalid_response()
+                        raise GitHubClient.invalid_response()
                 if file_count == 0:
-                    raise GitHubTransport.invalid_response()
+                    raise GitHubClient.invalid_response()
         except (
             BadZipFile,
             EOFError,
@@ -210,4 +213,4 @@ class GitHubSourceOperations(GitHubOperations):
             ValueError,
             zlib.error,
         ) as error:
-            raise GitHubTransport.invalid_response() from error
+            raise GitHubClient.invalid_response() from error

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.delivery.deployments.request_deployment import (
+from hub.application.delivery.deployments.request import (
     DeploymentVariableInput,
     RequestDeploymentCommand,
     RequestDeploymentHandler,

@@ -31,7 +31,7 @@ from hub.application.interfaces.delivery import (
     GitHubPullRequest,
     GitHubPullRequestReviewStatus,
 )
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.projects.create_project import (
     CreateProjectCommand,
     CreateProjectHandler,
@@ -913,6 +913,12 @@ def _selection_fixture():
     services.get.return_value = service
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
+    integrations.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=456,
+    )
     server_repository = AsyncMock()
 
     async def get_server(*, organization_id, server_id):
@@ -1075,6 +1081,12 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
     services.get.return_value = service
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
+    integrations.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=456,
+    )
     integrations.get_source_control_connection.return_value = SourceControlConnection(
         connector_id,
         project_id,
@@ -1114,6 +1126,7 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
         onboardings,
         projects,
         services,
+        integrations,
         integrations,
         github,
         FastApiVpsHostingConfigurationRenderer(),
@@ -1183,6 +1196,12 @@ def test_merged_configuration_is_accepted_only_after_a_current_head_approval():
     services.get.return_value = service
     integrations = AsyncMock()
     integrations.get_repository_state.return_value = repository
+    integrations.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=456,
+    )
     integrations.get_source_control_connection.return_value = SourceControlConnection(
         connector_id,
         project_id,
@@ -1207,7 +1226,9 @@ def test_merged_configuration_is_accepted_only_after_a_current_head_approval():
         web_url="https://github.com/customer/api/pull/17",
         updated_at=NOW,
     )
-    handler = AcceptMergedConfigurationHandler(onboardings, services, integrations, github)
+    handler = AcceptMergedConfigurationHandler(
+        onboardings, services, integrations, integrations, github
+    )
     command = AcceptMergedConfigurationCommand(project_id=project_id)
 
     async def run():

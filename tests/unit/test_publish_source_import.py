@@ -62,7 +62,9 @@ def test_publish_import_requires_exact_review_and_persists_connected_repository(
         exclude_paths=(".env",),
         archive=archive,
     )
-    handler = PublishSourceImportHandler(integrations, github, ZipSourceArchiveInspector())
+    handler = PublishSourceImportHandler(
+        integrations, integrations, github, github, ZipSourceArchiveInspector()
+    )
 
     external_call = asyncio.run(handler.prepare_external(command))
     repository = asyncio.run(external_call.execute())
@@ -104,7 +106,9 @@ def test_publish_import_requires_review_decision_for_sensitive_files():
         repository_name="sample",
         archive=archive,
     )
-    handler = PublishSourceImportHandler(integrations, github, ZipSourceArchiveInspector())
+    handler = PublishSourceImportHandler(
+        integrations, integrations, github, github, ZipSourceArchiveInspector()
+    )
 
     external_call = asyncio.run(handler.prepare_external(command))
     with pytest.raises(HubApplicationError) as failure:
@@ -148,7 +152,9 @@ def test_publish_import_requires_explicit_acknowledgement_for_provider_workflows
         repository_name="sample",
         archive=archive,
     )
-    handler = PublishSourceImportHandler(integrations, github, ZipSourceArchiveInspector())
+    handler = PublishSourceImportHandler(
+        integrations, integrations, github, github, ZipSourceArchiveInspector()
+    )
 
     unreviewed = asyncio.run(handler.prepare_external(command))
     with pytest.raises(HubApplicationError) as failure:
@@ -189,7 +195,9 @@ def test_publish_import_rejects_archive_different_from_review_before_provider_wr
         repository_name="sample",
         archive=archive,
     )
-    handler = PublishSourceImportHandler(integrations, github, ZipSourceArchiveInspector())
+    handler = PublishSourceImportHandler(
+        integrations, integrations, github, github, ZipSourceArchiveInspector()
+    )
 
     external_call = asyncio.run(handler.prepare_external(command))
     with pytest.raises(HubApplicationError) as failure:

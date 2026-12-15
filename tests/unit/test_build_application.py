@@ -6,7 +6,7 @@ import pytest
 
 from hub.application.delivery.builds.queries import BuildResult
 from hub.application.delivery.builds.request import RequestBuildCommand, RequestBuildHandler
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.domain.delivery.build import BuildCapacity, BuildStatus
 from hub.domain.delivery.specification import (
@@ -67,7 +67,7 @@ class BuildRepositoryFake:
         return True
 
 
-class SourceControlRepositoryFake:
+class SourceControlStateFake:
     async def get_repository_state(self, *, project_id, repository_id):
         self.connector_id = uuid4()
         return ConnectedRepository(
@@ -96,6 +96,15 @@ class SourceControlRepositoryFake:
 
     async def get_installation(self, *, project_id, connector_id):
         return GitHubInstallation(installation_id=456)
+
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        self.scope = (project_id, repository_id)
+        return RepositoryProviderContext(
+            repository_slug="owner/repository",
+            repository_connected=True,
+            connector_connected=True,
+            installation_id=456,
+        )
 
 
 class BuildTaskSchedulerFake:
@@ -134,7 +143,7 @@ def handler(target: InfrastructureTarget, *, active_builds: int = 0, service=Non
     return (
         RequestBuildHandler(
             repository,
-            SourceControlRepositoryFake(),
+            SourceControlStateFake(),
             ServiceRepositoryFake(service),
             scheduler,
             ApprovedResourceCatalog(targets=(target,)),

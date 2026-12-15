@@ -6,16 +6,16 @@ from io import BytesIO
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.builds.process_customer import CustomerWorkflowBuildWorker
 from hub.application.delivery.builds.request import RequestBuildCommand, RequestBuildHandler
-from hub.application.delivery.deployments.process_customer_deployment import (
+from hub.application.delivery.deployments.process_customer import (
     CustomerWorkflowDeploymentWorker,
 )
-from hub.application.delivery.deployments.promote_deployment import (
+from hub.application.delivery.deployments.promote import (
     PromoteDeploymentCommand,
     PromoteDeploymentHandler,
 )
-from hub.application.delivery.deployments.request_persistent_deployment import (
+from hub.application.delivery.deployments.request_persistent import (
     RequestPersistentDeploymentCommand,
     RequestPersistentDeploymentHandler,
 )
@@ -50,7 +50,7 @@ from hub.application.interfaces.delivery import (
     GitHubSourceArchive,
 )
 from hub.application.interfaces.infrastructure import SshDeploymentKeyPair, SshPrivateKey
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.interfaces.source_preparation import SourcePreparationClaim
 from hub.application.source_control.source.preparation import (
     RequestSourcePreparationCommand,
@@ -485,6 +485,19 @@ class IntegrationStore:
             return self.scenario.repository
         return None
 
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        repository = await self.get_repository_state(
+            project_id=project_id, repository_id=repository_id
+        )
+        if repository is None:
+            return None
+        return RepositoryProviderContext(
+            repository_slug=repository.slug.value,
+            repository_connected=repository.connected,
+            connector_connected=True,
+            installation_id=456,
+        )
+
     async def get_source_control_connection(self, *, project_id, connector_id):
         assert (project_id, connector_id) == (
             self.scenario.project_id,
@@ -672,6 +685,7 @@ def test_source_revision_flows_through_reviewed_fastapi_hosting_configuration():
             ProjectStore(scenario),
             ServiceStore(scenario),
             IntegrationStore(scenario),
+            IntegrationStore(scenario),
             scenario.github,
             FastApiVpsHostingConfigurationRenderer(),
             PreparationStore(scenario),
@@ -696,6 +710,7 @@ def test_source_revision_flows_through_reviewed_fastapi_hosting_configuration():
         accept = AcceptMergedConfigurationHandler(
             OnboardingStore(scenario),
             ServiceStore(scenario),
+            IntegrationStore(scenario),
             IntegrationStore(scenario),
             scenario.github,
         )
@@ -745,6 +760,7 @@ def test_source_revision_flows_through_reviewed_fastapi_hosting_configuration():
             ProjectStore(scenario),
             OnboardingStore(scenario),
             ServiceStore(scenario),
+            IntegrationStore(scenario),
             IntegrationStore(scenario),
             servers,
             configurations,

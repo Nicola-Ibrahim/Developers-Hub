@@ -10,10 +10,13 @@ from hub.application.interfaces.source_control import (
     GitHubInstallationAccount,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
+from hub.infra.source_control.github.client import GitHubClient
 
 
-class GitHubAuthorizationOperations(GitHubOperations):
+class GitHubAuthorization:
+    def __init__(self, client: GitHubClient) -> None:
+        self.client = client
+
     async def verify_installation(self, installation_id: int) -> GitHubInstallationAccount:
         login, account_type, account_id, suspended = await self._installation_account_details(
             installation_id
@@ -50,8 +53,8 @@ class GitHubAuthorizationOperations(GitHubOperations):
                         "code_verifier": verifier,
                     },
                 )
-                GitHubTransport.check_response(response)
-                payload = GitHubTransport.response_object(response.json())
+                GitHubClient.check_response(response)
+                payload = GitHubClient.response_object(response.json())
                 token = payload.get("access_token")
                 if not isinstance(token, str) or not token.startswith("ghu_"):
                     return None
@@ -60,8 +63,8 @@ class GitHubAuthorizationOperations(GitHubOperations):
                     "Accept": "application/vnd.github+json",
                 }
                 user = await client.get(f"{transport.api_url}/user", headers=headers)
-                GitHubTransport.check_response(user)
-                user_data = GitHubTransport.response_object(user.json())
+                GitHubClient.check_response(user)
+                user_data = GitHubClient.response_object(user.json())
                 user_id = user_data.get("id")
                 login = user_data.get("login")
                 if (
@@ -78,10 +81,8 @@ class GitHubAuthorizationOperations(GitHubOperations):
                         headers=headers,
                         params={"per_page": 100, "page": page},
                     )
-                    GitHubTransport.check_response(installations)
-                    values = GitHubTransport.response_object(installations.json()).get(
-                        "installations"
-                    )
+                    GitHubClient.check_response(installations)
+                    values = GitHubClient.response_object(installations.json()).get("installations")
                     if not isinstance(values, list):
                         return None
                     if any(
@@ -98,7 +99,11 @@ class GitHubAuthorizationOperations(GitHubOperations):
                 ) from error
 
     async def has_repository_write_access(
-        self, installation: GitHubInstallation, repository: str, username: str
+        self,
+        installation: GitHubInstallation,
+        repository: str,
+        user_id: int,
+        username: str,
     ) -> bool:
         from urllib.parse import quote
 
@@ -107,6 +112,9 @@ class GitHubAuthorizationOperations(GitHubOperations):
         if (
             not isinstance(repository, str)
             or repository.count("/") != 1
+            or isinstance(user_id, bool)
+            or not isinstance(user_id, int)
+            or user_id < 1
             or not isinstance(username, str)
             or not username
         ):
@@ -121,8 +129,16 @@ class GitHubAuthorizationOperations(GitHubOperations):
             if error.kind in {"not_found", "forbidden"}:
                 return False
             raise
-        permission = self.client.response_object(data).get("permission")
-        return permission in {"write", "maintain", "admin"}
+        response = self.client.response_object(data)
+        user = response.get("user")
+        response_user_id = user.get("id") if isinstance(user, dict) else None
+        if (
+            isinstance(response_user_id, bool)
+            or not isinstance(response_user_id, int)
+            or response_user_id != user_id
+        ):
+            return False
+        return response.get("permission") in {"write", "maintain", "admin"}
 
     async def _installation_account_details(
         self, installation_id: int
@@ -148,11 +164,11 @@ class GitHubAuthorizationOperations(GitHubOperations):
             ) from error
         finally:
             await client.aclose()
-        GitHubTransport.check_response(response)
-        installation = GitHubTransport.response_object(response.json())
+        GitHubClient.check_response(response)
+        installation = GitHubClient.response_object(response.json())
         account = installation.get("account")
         if not isinstance(account, dict):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         login = account.get("login")
         account_type = account.get("type")
         account_id = account.get("id")
@@ -165,5 +181,5 @@ class GitHubAuthorizationOperations(GitHubOperations):
             or not isinstance(account_id, int)
             or account_id < 1
         ):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return login, cast(Literal["User", "Organization"], account_type), account_id, suspended

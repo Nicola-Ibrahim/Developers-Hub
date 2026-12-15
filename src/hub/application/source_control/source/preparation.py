@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import ConnectedRepositoryRepository
 from hub.application.interfaces.source_preparation import (
     SourcePreparationRepository,
     SourcePreparationScheduler,
@@ -105,7 +105,7 @@ class RequestSourcePreparationHandler:
     def __init__(
         self,
         preparations: SourcePreparationRepository,
-        integrations: SourceControlRepository,
+        integrations: ConnectedRepositoryRepository,
         scheduler: SourcePreparationScheduler,
     ) -> None:
         self._preparations = preparations

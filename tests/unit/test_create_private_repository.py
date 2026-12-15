@@ -41,7 +41,7 @@ def test_create_private_repository_creates_remotely_then_persists_scoped_reposit
         default_branch="main",
         private=True,
     )
-    handler = CreatePrivateRepositoryHandler(repository, github)
+    handler = CreatePrivateRepositoryHandler(repository, repository, github, github)
     command = CreatePrivateRepositoryCommand(
         project_id=project_id,
         connector_id=connector_id,
@@ -68,7 +68,7 @@ def test_create_private_repository_requires_a_connected_project_connector():
     repository = AsyncMock()
     repository.get_source_control_connection.return_value = None
     github = AsyncMock()
-    handler = CreatePrivateRepositoryHandler(repository, github)
+    handler = CreatePrivateRepositoryHandler(repository, repository, github, github)
     command = CreatePrivateRepositoryCommand(project_id=uuid4(), connector_id=uuid4(), name="api")
 
     with pytest.raises(HubApplicationError) as failure:
@@ -103,7 +103,7 @@ def test_create_private_repository_recovers_a_private_repository_after_retry():
             private=True,
         ),
     )
-    handler = CreatePrivateRepositoryHandler(repository, github)
+    handler = CreatePrivateRepositoryHandler(repository, repository, github, github)
     command = CreatePrivateRepositoryCommand(
         project_id=project_id, connector_id=connector_id, name="api"
     )

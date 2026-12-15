@@ -6,10 +6,10 @@ import pytest
 
 from hub.application.interfaces.source_control import (
     GitHubInstallation,
-    SourceControlRepository,
+    RepositoryProviderContext,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.errors import DomainError
@@ -55,9 +55,13 @@ def test_repository_provider_access_resolves_scoped_domain_records_and_credentia
         github_user_login="octocat",
     )
     credential = GitHubInstallation(installation_id=456)
-    repository = AsyncMock(spec=SourceControlRepository)
-    repository.get_repository_state.return_value = domain_repository
-    repository.get_source_control_connection.return_value = connector
+    repository = AsyncMock()
+    repository.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=domain_repository.slug.value,
+        repository_connected=True,
+        connector_connected=True,
+        installation_id=connector.installation_id,
+    )
 
     access = asyncio.run(
         get_repository_provider_access(
@@ -67,18 +71,15 @@ def test_repository_provider_access_resolves_scoped_domain_records_and_credentia
 
     assert access.slug == "owner/repository"
     assert access.installation == credential
-    repository.get_repository_state.assert_awaited_once_with(
+    repository.get_repository_provider_context.assert_awaited_once_with(
         project_id=project_id, repository_id=repository_id
-    )
-    repository.get_source_control_connection.assert_awaited_once_with(
-        project_id=project_id, connector_id=connector_id
     )
 
 
 def test_repository_provider_access_rejects_missing_repository_before_connector_lookup():
     project_id, repository_id = uuid4(), uuid4()
-    repository = AsyncMock(spec=SourceControlRepository)
-    repository.get_repository_state.return_value = None
+    repository = AsyncMock()
+    repository.get_repository_provider_context.return_value = None
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(
@@ -88,16 +89,18 @@ def test_repository_provider_access_rejects_missing_repository_before_connector_
         )
 
     assert error.value.code == "repository_not_found"
-    repository.get_source_control_connection.assert_not_awaited()
+    repository.get_repository_provider_context.assert_awaited_once()
 
 
 def test_repository_provider_access_rejects_disconnected_connector_before_secret_read():
     project_id, connector_id = uuid4(), uuid4()
     domain_repository = _repository(project_id, connector_id)
-    repository = AsyncMock(spec=SourceControlRepository)
-    repository.get_repository_state.return_value = domain_repository
-    repository.get_source_control_connection.return_value = SourceControlConnection(
-        connector_id, project_id, SourceControlProvider.GITHUB, "owner", uuid4(), connected=False
+    repository = AsyncMock()
+    repository.get_repository_provider_context.return_value = RepositoryProviderContext(
+        repository_slug=domain_repository.slug.value,
+        repository_connected=True,
+        connector_connected=False,
+        installation_id=456,
     )
 
     with pytest.raises(HubApplicationError) as error:
@@ -123,3 +126,36 @@ def test_connected_source_control_connection_always_has_installation_identity():
             github_user_id=987654,
             github_user_login="octocat",
         )
+
+
+@pytest.mark.parametrize(
+    ("context", "expected_code"),
+    [
+        (
+            RepositoryProviderContext("owner/repository", False, True, 456),
+            "repository_disconnected",
+        ),
+        (
+            RepositoryProviderContext("owner/repository", True, None, None),
+            "connector_not_found",
+        ),
+        (
+            RepositoryProviderContext("owner/repository", True, False, None),
+            "connector_disconnected",
+        ),
+        (
+            RepositoryProviderContext("owner/repository", True, True, None),
+            "connector_credential_unavailable",
+        ),
+    ],
+)
+def test_repository_provider_access_fails_closed_for_incomplete_context(context, expected_code):
+    queries = AsyncMock()
+    queries.get_repository_provider_context.return_value = context
+
+    with pytest.raises(HubApplicationError) as error:
+        asyncio.run(
+            get_repository_provider_access(queries, project_id=uuid4(), repository_id=uuid4())
+        )
+
+    assert error.value.code == expected_code

@@ -56,7 +56,7 @@ def customer_build() -> Build:
     )
 
 
-class SourceControlRepositoryFake:
+class SourceControlStateFake:
     def __init__(self, _session) -> None:
         self.connector_id = uuid4()
         self.repository: ConnectedRepository | None = None
@@ -75,6 +75,16 @@ class SourceControlRepositoryFake:
             default_branch="main",
         )
         return self.repository
+
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        from hub.application.interfaces.source_control import RepositoryProviderContext
+
+        return RepositoryProviderContext(
+            repository_slug="example/api",
+            repository_connected=True,
+            connector_connected=True,
+            installation_id=456,
+        )
 
     async def get_source_control_connection(self, *, project_id, connector_id):
         assert project_id == self.project_id
@@ -131,13 +141,17 @@ class GitHubFake:
 
 
 def make_provider(monkeypatch, github: GitHubFake):
-    repository = SourceControlRepositoryFake(None)
+    repository = SourceControlStateFake(None)
 
     def repository_factory(_session):
         return repository
 
     monkeypatch.setattr(
-        "hub.infra.delivery.github_actions_build.SQLAlchemySourceControlRepository",
+        "hub.infra.delivery.github_actions_build.SQLAlchemySourceControlQueries",
+        repository_factory,
+    )
+    monkeypatch.setattr(
+        "hub.infra.delivery.github_actions_build.SQLAlchemyConnectedRepositoryRepository",
         repository_factory,
     )
 

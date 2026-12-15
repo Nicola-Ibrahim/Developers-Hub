@@ -5,32 +5,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.resources import ResourceRepository
+from hub.application.resources.get_resource import GetResourceResult
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import LeaseViolation, TransitionViolation
 from hub.domain.resources.resource import ResourceRevision, ResourceRevisionConflict
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
 
-class RenewResourceLeaseResult(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    project_id: UUID
-    environment_id: UUID | None
-    owner_id: UUID
-    display_name: str
-    template_id: str
-    target_id: str
-    size_id: str
-    desired_state: str
-    status: str
-    revision: int
-    created_at: datetime
-    expires_at: datetime
-    failure_code: str | None
-
-
-class RenewResourceLeaseCommand(BaseModel, Command[RenewResourceLeaseResult]):
+class RenewResourceLeaseCommand(BaseModel, Command[GetResourceResult]):
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
         action="resources.lease.renew", resource="resource"
     )
@@ -47,7 +29,7 @@ class RenewResourceLeaseHandler:
     def __init__(self, repository: ResourceRepository) -> None:
         self.repository = repository
 
-    async def execute(self, command: RenewResourceLeaseCommand) -> RenewResourceLeaseResult:
+    async def execute(self, command: RenewResourceLeaseCommand) -> GetResourceResult:
         resource = await self.repository.get_for_update(resource_id=command.resource_id)
         now = await self.repository.current_time()
         try:
@@ -63,7 +45,7 @@ class RenewResourceLeaseHandler:
         except (LeaseViolation, TransitionViolation) as error:
             raise HubApplicationError("invalid_lease", error.message, kind="conflict") from error
         await self.repository.save_renewal(renewed)
-        return RenewResourceLeaseResult(
+        return GetResourceResult(
             id=renewed.id,
             project_id=renewed.project_id,
             environment_id=renewed.environment_id,

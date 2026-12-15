@@ -48,11 +48,17 @@ from hub.application.interfaces.resources import (
 )
 from hub.application.interfaces.services import ServiceRepository
 from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    GitHubAuthorizationAttemptStore,
+    GitHubAuthorizationProvider,
     GitHubAuthorizationSettings,
-    GitHubProvider,
+    GitHubConfigurationProvider,
+    GitHubDeliveryProvider,
+    GitHubRepositoryProvider,
+    GitHubSourceProvider,
     SourceArchiveInspector,
+    SourceControlConnectionRepository,
     SourceControlQueries,
-    SourceControlRepository,
 )
 from hub.application.interfaces.source_preparation import (
     SourcePreparationRepository,
@@ -95,6 +101,9 @@ from hub.infra.persistence.outbox import (
     SqlAlchemyTerraformRunScheduler,
 )
 from hub.infra.persistence.repositories.builds import SQLAlchemyBuildRepository
+from hub.infra.persistence.repositories.connected_repository import (
+    SQLAlchemyConnectedRepositoryRepository,
+)
 from hub.infra.persistence.repositories.deployments import SQLAlchemyDeploymentRepository
 from hub.infra.persistence.repositories.environments import SQLAlchemyEnvironmentInstanceRepository
 from hub.infra.persistence.repositories.infrastructure import (
@@ -111,7 +120,11 @@ from hub.infra.persistence.repositories.organizations import SQLAlchemyOrganizat
 from hub.infra.persistence.repositories.projects import SQLAlchemyProjectRepository
 from hub.infra.persistence.repositories.resource import SQLAlchemyResourceRepository
 from hub.infra.persistence.repositories.services import SQLAlchemyServiceRepository
-from hub.infra.persistence.repositories.source_control import SQLAlchemySourceControlRepository
+from hub.infra.persistence.repositories.source_control_connection import (
+    SQLAlchemyGitHubAuthorizationAttemptStore,
+    SQLAlchemySourceControlConnectionRepository,
+    SQLAlchemySourceControlQueries,
+)
 from hub.infra.persistence.repositories.source_preparations import (
     SQLAlchemySourcePreparationRepository,
 )
@@ -120,7 +133,12 @@ from hub.infra.security.server_credentials import (
     FernetServerCredentialCipher,
 )
 from hub.infra.source_control.archive import ZipSourceArchiveInspector
-from hub.infra.source_control.github.adapter import GitHubAdapter
+from hub.infra.source_control.github.authorization import GitHubAuthorization
+from hub.infra.source_control.github.client import GitHubClient
+from hub.infra.source_control.github.configuration import GitHubConfiguration
+from hub.infra.source_control.github.delivery import GitHubDelivery
+from hub.infra.source_control.github.repositories import GitHubRepositories
+from hub.infra.source_control.github.source import GitHubSource
 from identity.contracts import IdentityFacade as IdentityFacadeContract
 from identity.contracts import IdentityUserDirectory
 from shared.authorization.credentials import RequestCredentials
@@ -391,8 +409,8 @@ class HubModule(Provider):
         )
 
     @provide(scope=Scope.APP)
-    def github_provider(self, settings: BackendSettings) -> GitHubProvider:
-        return GitHubAdapter(
+    def github_client(self, settings: BackendSettings) -> GitHubClient:
+        return GitHubClient(
             settings.github_api_url,
             app_id=settings.github_app_id,
             app_private_key=(
@@ -409,6 +427,18 @@ class HubModule(Provider):
             oauth_callback_url=settings.github_callback_url,
         )
 
+    github_authorization = provide(
+        GitHubAuthorization, provides=GitHubAuthorizationProvider, scope=Scope.APP
+    )
+    github_repositories = provide(
+        GitHubRepositories, provides=GitHubRepositoryProvider, scope=Scope.APP
+    )
+    github_source = provide(GitHubSource, provides=GitHubSourceProvider, scope=Scope.APP)
+    github_configuration = provide(
+        GitHubConfiguration, provides=GitHubConfigurationProvider, scope=Scope.APP
+    )
+    github_delivery = provide(GitHubDelivery, provides=GitHubDeliveryProvider, scope=Scope.APP)
+
     @provide(scope=Scope.APP, provides=GitHubAuthorizationSettings)
     def github_authorization_settings(
         self, settings: BackendSettings
@@ -419,7 +449,26 @@ class HubModule(Provider):
     def source_archive_inspector(self) -> SourceArchiveInspector:
         return ZipSourceArchiveInspector()
 
-    integration_repository = provide(SQLAlchemySourceControlRepository, scope=Scope.ACTION)
+    source_control_connection_repository = provide(
+        SQLAlchemySourceControlConnectionRepository,
+        provides=SourceControlConnectionRepository,
+        scope=Scope.ACTION,
+    )
+    connected_repository_repository = provide(
+        SQLAlchemyConnectedRepositoryRepository,
+        provides=ConnectedRepositoryRepository,
+        scope=Scope.ACTION,
+    )
+    github_authorization_attempt_repository = provide(
+        SQLAlchemyGitHubAuthorizationAttemptStore,
+        provides=GitHubAuthorizationAttemptStore,
+        scope=Scope.ACTION,
+    )
+    source_control_query_repository = provide(
+        SQLAlchemySourceControlQueries,
+        provides=SourceControlQueries,
+        scope=Scope.ACTION,
+    )
     source_preparation_repository = provide(
         SQLAlchemySourcePreparationRepository, scope=Scope.ACTION
     )
@@ -493,22 +542,10 @@ class HubModule(Provider):
     ) -> EnvironmentInstanceReader:
         return repository
 
-    @provide(scope=Scope.ACTION, provides=SourceControlRepository)
-    def integration_write_repository(
-        self, repository: SQLAlchemySourceControlRepository
-    ) -> SourceControlRepository:
-        return repository
-
     @provide(scope=Scope.ACTION, provides=ServiceRepository)
     def service_write_repository(
         self, repository: SQLAlchemyServiceRepository
     ) -> ServiceRepository:
-        return repository
-
-    @provide(scope=Scope.ACTION, provides=SourceControlQueries)
-    def source_control_queries(
-        self, repository: SQLAlchemySourceControlRepository
-    ) -> SourceControlQueries:
         return repository
 
     project_repository = provide(SQLAlchemyProjectRepository, scope=Scope.ACTION)

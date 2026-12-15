@@ -30,8 +30,6 @@ from hub.application.projects.get_project_summary import (
 from hub.application.projects.list_projects import (
     ListProjectsQuery,
     ListProjectsResult,
-    ProjectEnvironment,
-    ProjectSummary,
 )
 from hub.application.projects.update_environment_policy import (
     EnvironmentPolicyUpdated,
@@ -46,11 +44,7 @@ from hub.application.resources.get_resource import (
     GetResourceQuery,
     GetResourceResult,
 )
-from hub.application.resources.list_resources import (
-    ListResourcesQuery,
-    ListResourcesResult,
-    ResourceSummary,
-)
+from hub.application.resources.list_resources import ListResourcesQuery, ListResourcesResult
 from hub.application.resources.request_resource import (  # noqa: E501
     AcceptedResourceRequest,
     RequestResourceCommand,
@@ -160,12 +154,14 @@ class FakePlatformQueries:
 
     @staticmethod
     def _project_details(project_id):
-        return ProjectSummary(
+        return GetProjectResult(
             project_id=project_id,
             organization_id=uuid4(),
             name="demo",
             environments=(
-                ProjectEnvironment(id=ENVIRONMENT_ID, name="dev", maximum_lifetime_seconds=86_400),
+                ProjectEnvironmentResult(
+                    id=ENVIRONMENT_ID, name="dev", maximum_lifetime_seconds=86_400
+                ),
             ),
         )
 
@@ -174,7 +170,7 @@ class FakePlatformQueries:
         self._raise_error("resources")
         self.calls.append(("resources", actor_id, project_id, after, limit))
         resource = self._resource()
-        return ListResourcesResult(items=(ResourceSummary(**resource.model_dump()),))
+        return ListResourcesResult(items=(GetResourceResult(**resource.model_dump()),))
 
     async def resource(self, actor_id, resource_id) -> GetResourceResult:
         self._authorize(actor_id)
@@ -699,7 +695,7 @@ def test_resource_collection_uses_lookahead_and_cursor_round_trip(monkeypatch):
         rows = (first, second)
         return ListResourcesResult(
             items=tuple(
-                ResourceSummary(**row.model_dump())
+                GetResourceResult(**row.model_dump())
                 for row in rows
                 if after is None or row.id > after
             )

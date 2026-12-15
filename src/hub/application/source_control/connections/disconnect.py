@@ -3,7 +3,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    SourceControlConnectionRepository,
+)
 from hub.application.shared.errors import HubApplicationError
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 
@@ -27,36 +30,41 @@ class DisconnectGitHubCommand(BaseModel, Command[GitHubDisconnected]):
 
 @command_handler(DisconnectGitHubCommand)
 class DisconnectGitHubHandler:
-    def __init__(self, repository: SourceControlRepository) -> None:
-        self.repository = repository
+    def __init__(
+        self,
+        connections: SourceControlConnectionRepository,
+        repositories: ConnectedRepositoryRepository,
+    ) -> None:
+        self.connections = connections
+        self.repositories = repositories
 
     async def execute(self, command: DisconnectGitHubCommand) -> GitHubDisconnected:
-        integration = await self.repository.get_source_control_connection(
+        integration = await self.connections.get_source_control_connection(
             project_id=command.project_id, connector_id=command.connector_id, for_update=True
         )
         if integration is None:
             raise HubApplicationError(
                 "connector_not_found", "GitHub connector was not found", kind="not_found"
             )
-        repositories = await self.repository.list_repositories_for_connector(
+        repositories = await self.repositories.list_repositories_for_connector(
             project_id=integration.project_id,
             connector_id=integration.id,
             for_update=True,
         )
         for repository in repositories:
             disconnected_repository = repository.disconnect()
-            if not await self.repository.save_repository(disconnected_repository):
+            if not await self.repositories.save_repository(disconnected_repository):
                 raise HubApplicationError(
                     "repository_not_found",
                     "Connected repository was not found",
                     kind="not_found",
                 )
-            await self.repository.revoke_all_repository_access(
+            await self.repositories.revoke_all_repository_access(
                 project_id=disconnected_repository.project_id,
                 repository_id=disconnected_repository.id,
             )
         disconnected = integration.disconnect()
-        if integration.connected and not await self.repository.disconnect_source_control(
+        if integration.connected and not await self.connections.disconnect_source_control(
             disconnected
         ):
             raise HubApplicationError(

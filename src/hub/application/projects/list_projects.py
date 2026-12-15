@@ -4,34 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.projects.get_project import GetProjectResult
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, query_handler
-
-
-class ProjectEnvironment(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: UUID
-    name: str
-    lifetime: str = "ephemeral"
-    maximum_lifetime_seconds: int | None
-    customer_server_id: UUID | None = None
-    domain: str | None = None
-
-
-class ProjectSummary(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    project_id: UUID
-    organization_id: UUID
-    name: str
-    environments: tuple[ProjectEnvironment, ...]
 
 
 class ListProjectsResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[ProjectSummary, ...]
+    items: tuple[GetProjectResult, ...]
 
 
 class ListProjectsReader(ABC):

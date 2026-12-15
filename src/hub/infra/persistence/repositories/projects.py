@@ -17,8 +17,6 @@ from hub.application.projects.get_project import (
 from hub.application.projects.list_projects import (
     ListProjectsReader,
     ListProjectsResult,
-    ProjectEnvironment,
-    ProjectSummary,
 )
 from hub.application.shared.errors import ledger_unavailable
 from hub.domain.projects.environment import (
@@ -220,12 +218,12 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
                     ProjectEnvironmentRow.id,
                 )
             )
-            grouped: dict[UUID, tuple[ProjectRow, list[ProjectEnvironment]]] = {}
+            grouped: dict[UUID, tuple[ProjectRow, list[ProjectEnvironmentResult]]] = {}
             for project, environment in rows:
                 details = grouped.setdefault(project.id, (project, []))
                 if environment is not None:
                     details[1].append(
-                        ProjectEnvironment(
+                        ProjectEnvironmentResult(
                             id=environment.id,
                             name=environment.name,
                             lifetime=environment.lifetime,
@@ -236,7 +234,7 @@ class SQLAlchemyProjectRepository(ProjectRepository, GetProjectReader, ListProje
                     )
             return ListProjectsResult(
                 items=tuple(
-                    ProjectSummary(
+                    GetProjectResult(
                         project_id=project.id,
                         organization_id=project.organization_id,
                         name=project.name,

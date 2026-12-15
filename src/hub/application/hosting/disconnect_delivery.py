@@ -10,13 +10,14 @@ from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.services import ServiceRepository
 from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    GitHubDeliveryProvider,
     GitHubInstallation,
-    GitHubProvider,
-    SourceControlRepository,
+    SourceControlQueries,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.errors import DomainError
@@ -67,13 +68,15 @@ class DisconnectDeliveryHandler:
         projects: ProjectRepository,
         onboardings: ProjectOnboardingRepository,
         services: ServiceRepository,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: ConnectedRepositoryRepository,
+        source_control_queries: SourceControlQueries,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self._projects = projects
         self._onboardings = onboardings
         self._services = services
         self._integrations = integrations
+        self._source_control_queries = source_control_queries
         self._github = github
 
     async def prepare_external(
@@ -192,7 +195,7 @@ class DisconnectDeliveryHandler:
                 kind="unavailable",
             )
         access = await get_repository_provider_access(
-            self._integrations,
+            self._source_control_queries,
             project_id=project.id,
             repository_id=repository.id,
         )

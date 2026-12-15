@@ -12,7 +12,10 @@ from hub.application.interfaces.delivery import (
 )
 from hub.application.interfaces.environments import EnvironmentInstanceRepository
 from hub.application.interfaces.projects import ProjectRepository
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
+    SourceControlQueries,
+)
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.resources.request_resource import (
     RequestResourceCommand,
@@ -21,7 +24,7 @@ from hub.application.resources.request_resource import (
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.delivery.build import Build, BuildStatus
@@ -116,8 +119,8 @@ class RequestPreviewEnvironmentCommand(BaseModel, Command[PreviewEnvironmentAcce
 class RequestPreviewEnvironmentHandler:
     def __init__(
         self,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: SourceControlQueries,
+        github: GitHubDeliveryProvider,
         projects: ProjectRepository,
         environments: EnvironmentInstanceRepository,
         builds: BuildRepository,

@@ -51,13 +51,13 @@ from hub.application.source_control.source.import_source import (
     PublishSourceImportCommand,
     PublishSourceImportResult,
 )
-from hub.application.source_control.source.inspection import (
-    ReviewSourceImportQuery,
-    SourceImportReviewResult,
-)
 from hub.application.source_control.source.preparation import (
     GetSourcePreparationQuery,
     RequestSourcePreparationCommand,
+)
+from hub.application.source_control.source.review_import import (
+    ReviewSourceImportQuery,
+    SourceImportReviewResult,
 )
 from hub.contracts import HubFacade
 

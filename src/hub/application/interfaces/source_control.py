@@ -100,6 +100,14 @@ class GitHubAuthorizationSettings(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class RepositoryProviderContext:
+    repository_slug: str
+    repository_connected: bool
+    connector_connected: bool | None
+    installation_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class RepositoryProviderAccess:
     slug: str
     installation: GitHubInstallation
@@ -195,76 +203,65 @@ class SourceArchiveInspector(ABC):
     ) -> tuple[SourceArchiveContent, ...]: ...
 
 
-class SourceControlRepository(ABC):
+class GitHubAuthorizationAttemptStore(ABC):
     @abstractmethod
     async def add_connection_attempt(self, attempt: GitHubConnectionAttempt) -> None: ...
-
     @abstractmethod
     async def get_connection_attempt(self, state_digest: str) -> GitHubConnectionAttempt | None: ...
-
     @abstractmethod
     async def update_connection_attempt(self, attempt: GitHubConnectionAttempt) -> None: ...
-
     @abstractmethod
     async def complete_connection_attempt(self, state_digest: str) -> None: ...
 
+
+class SourceControlConnectionRepository(ABC):
     @abstractmethod
     async def connect_source_control(
         self, *, integration: SourceControlConnection, now: datetime
     ) -> bool: ...
-
     @abstractmethod
     async def get_connection_by_account(
         self, *, project_id: UUID, provider: str, account_id: int, account_login: str
     ) -> SourceControlConnection | None: ...
-
     @abstractmethod
     async def disconnect_source_control(self, integration: SourceControlConnection) -> bool: ...
-
     @abstractmethod
     async def get_source_control_connection(
         self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> SourceControlConnection | None: ...
 
+
+class ConnectedRepositoryRepository(ABC):
     @abstractmethod
     async def list_repositories_for_connector(
         self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> tuple[ConnectedRepository, ...]: ...
-
     @abstractmethod
     async def connect_repository(self, repository: ConnectedRepository) -> bool: ...
-
     @abstractmethod
     async def get_repository_state(
         self, *, project_id: UUID, repository_id: UUID
     ) -> ConnectedRepository | None: ...
-
     @abstractmethod
     async def get_repository_by_provider_id(
         self, *, project_id: UUID, connector_id: UUID, provider_repository_id: str
     ) -> ConnectedRepository | None: ...
-
     @abstractmethod
     async def connected_provider_repository_ids(
         self, *, project_id: UUID, connector_id: UUID
     ) -> frozenset[str]: ...
-
     @abstractmethod
     async def find_repositories_by_provider_id(
         self, *, provider_repository_id: str
     ) -> tuple[ConnectedRepository, ...]: ...
-
     @abstractmethod
     async def save_repository(self, repository: ConnectedRepository) -> bool: ...
-
     @abstractmethod
     async def revoke_all_repository_access(
         self, *, project_id: UUID, repository_id: UUID
     ) -> None: ...
-
     @abstractmethod
     async def grant_repository_access(self, access: RepositoryAccess) -> None: ...
-
     @abstractmethod
     async def revoke_repository_access(
         self, *, project_id: UUID, repository_id: UUID, user_id: UUID
@@ -273,6 +270,11 @@ class SourceControlRepository(ABC):
 
 class SourceControlQueries(ABC):
     """CQRS read contract for source-control connection and repository views."""
+
+    @abstractmethod
+    async def get_repository_provider_context(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> RepositoryProviderContext | None: ...
 
     @abstractmethod
     async def list_source_control_connections(
@@ -299,26 +301,27 @@ class SourceControlQueries(ABC):
     ) -> ListRepositoryMembersResult | None: ...
 
 
-class GitHubProvider(Protocol):
-    @abstractmethod
+class GitHubAuthorizationProvider(Protocol):
     async def verify_installation(self, installation_id: int) -> GitHubInstallationAccount: ...
 
-    @abstractmethod
     async def verify_authorized_installation(
         self, *, code: str, verifier: str, installation_id: int
     ) -> GitHubAuthorizedUser | None: ...
 
-    @abstractmethod
     async def has_repository_write_access(
-        self, installation: GitHubInstallation, repository: str, username: str
+        self,
+        installation: GitHubInstallation,
+        repository: str,
+        user_id: int,
+        username: str,
     ) -> bool: ...
 
-    @abstractmethod
+
+class GitHubRepositoryProvider(Protocol):
     async def list_repositories(
         self, installation: GitHubInstallation
     ) -> tuple[GitHubRepository, ...]: ...
 
-    @abstractmethod
     async def create_private_repository(
         self,
         credential: GitHubInstallation,
@@ -327,7 +330,6 @@ class GitHubProvider(Protocol):
         description: str | None,
     ) -> GitHubRepository: ...
 
-    @abstractmethod
     async def import_private_repository(
         self,
         credential: GitHubInstallation,
@@ -340,7 +342,8 @@ class GitHubProvider(Protocol):
         files: tuple[SourceArchiveContent, ...],
     ) -> GitHubRepository: ...
 
-    @abstractmethod
+
+class GitHubConfigurationProvider(Protocol):
     async def create_configuration_pull_request(
         self,
         credential: GitHubInstallation,
@@ -353,52 +356,50 @@ class GitHubProvider(Protocol):
         files: tuple[SourceArchiveContent, ...],
     ) -> GitHubPullRequest: ...
 
-    @abstractmethod
-    async def list_branches(
-        self, credential: GitHubInstallation, repository: str
-    ) -> tuple[GitHubBranch, ...]: ...
 
-    @abstractmethod
-    async def list_pull_requests(
-        self, credential: GitHubInstallation, repository: str, state: str
-    ) -> tuple[GitHubPullRequest, ...]: ...
-
-    @abstractmethod
-    async def get_pull_request(
-        self, credential: GitHubInstallation, repository: str, number: int
-    ) -> GitHubPullRequest: ...
-
-    @abstractmethod
-    async def get_pull_request_review_status(
-        self, credential: GitHubInstallation, repository: str, number: int
-    ) -> GitHubPullRequestReviewStatus: ...
-
-    @abstractmethod
+class GitHubSourceProvider(Protocol):
     async def resolve_commit(
         self, credential: GitHubInstallation, repository: str, ref: str
     ) -> GitHubCommit: ...
 
-    @abstractmethod
+    async def get_source_archive(
+        self, credential: GitHubInstallation, repository: str, revision: SourceRevision
+    ) -> GitHubSourceArchive: ...
+
+
+class GitHubDeliveryProvider(Protocol):
+    async def list_branches(
+        self, credential: GitHubInstallation, repository: str
+    ) -> tuple[GitHubBranch, ...]: ...
+
+    async def list_pull_requests(
+        self, credential: GitHubInstallation, repository: str, state: str
+    ) -> tuple[GitHubPullRequest, ...]: ...
+
+    async def get_pull_request(
+        self, credential: GitHubInstallation, repository: str, number: int
+    ) -> GitHubPullRequest: ...
+
+    async def get_pull_request_review_status(
+        self, credential: GitHubInstallation, repository: str, number: int
+    ) -> GitHubPullRequestReviewStatus: ...
+
     async def list_workflows(
         self, credential: GitHubInstallation, repository: str
     ) -> tuple[GitHubWorkflow, ...]: ...
 
-    @abstractmethod
     async def list_workflow_runs(
         self, credential: GitHubInstallation, repository: str, workflow_id: str | None
     ) -> tuple[GitHubWorkflowRun, ...]: ...
 
-    @abstractmethod
     async def get_workflow_run(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> GitHubWorkflowRun: ...
 
-    @abstractmethod
     async def get_workflow_logs(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> tuple[tuple[str, str], ...]: ...
 
-    @abstractmethod
     async def trigger_workflow(
         self,
         credential: GitHubInstallation,
@@ -408,17 +409,14 @@ class GitHubProvider(Protocol):
         inputs: dict[str, str],
     ) -> None: ...
 
-    @abstractmethod
     async def retry_workflow(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> None: ...
 
-    @abstractmethod
     async def cancel_workflow(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> None: ...
 
-    @abstractmethod
     async def configure_deployment_environment(
         self,
         credential: GitHubInstallation,
@@ -426,7 +424,6 @@ class GitHubProvider(Protocol):
         environment: GitHubDeploymentEnvironment,
     ) -> None: ...
 
-    @abstractmethod
     async def delete_deployment_environment_secret(
         self,
         credential: GitHubInstallation,
@@ -435,20 +432,13 @@ class GitHubProvider(Protocol):
         secret_name: str,
     ) -> None: ...
 
-    @abstractmethod
     async def list_deployments(
         self, credential: GitHubInstallation, repository: str
     ) -> tuple[GitHubDeployment, ...]: ...
 
-    @abstractmethod
     async def get_deployment(
         self, credential: GitHubInstallation, repository: str, deployment_id: str
     ) -> GitHubDeployment: ...
-
-    @abstractmethod
-    async def get_source_archive(
-        self, credential: GitHubInstallation, repository: str, revision: SourceRevision
-    ) -> GitHubSourceArchive: ...
 
 
 if TYPE_CHECKING:

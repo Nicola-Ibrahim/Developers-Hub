@@ -2,7 +2,7 @@ import asyncio
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from hub.application.source_control.source.inspect_repository import inspect_source_archive
+from hub.application.source_control.source.inspection import inspect_source_archive
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.infra.source_control.archive import ZipSourceArchiveInspector
 

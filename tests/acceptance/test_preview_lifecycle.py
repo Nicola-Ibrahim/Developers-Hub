@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from hub.application.delivery.builds.process_build import BuildWorkerHandler
-from hub.application.delivery.deployments.process_deployment import DeploymentWorkerHandler
+from hub.application.delivery.builds.process import BuildWorkerHandler
+from hub.application.delivery.deployments.process import DeploymentWorkerHandler
 from hub.application.environments.delete_instance import (
     DeleteEnvironmentInstanceCommand,
     DeleteEnvironmentInstanceHandler,
@@ -38,7 +38,7 @@ from hub.application.interfaces.delivery import (
     GitHubSourceArchive,
     PublishedImage,
 )
-from hub.application.interfaces.source_control import GitHubInstallation
+from hub.application.interfaces.source_control import GitHubInstallation, RepositoryProviderContext
 from hub.application.resources.catalog import ApprovedResourceCatalog, PostgresOption
 from hub.application.resources.request_resource import AcceptedResourceRequest
 from hub.domain.delivery.build import Build, BuildRetryPolicy
@@ -176,6 +176,16 @@ class PreviewScenario:
             slug=RepositorySlug("developers/preview-project"),
             web_url="https://github.com/developers/preview-project",
             default_branch="main",
+        )
+
+    async def get_repository_provider_context(self, *, project_id, repository_id):
+        if (project_id, repository_id) != (self.project_id, self.repository_id):
+            return None
+        return RepositoryProviderContext(
+            repository_slug="developers/preview-project",
+            repository_connected=True,
+            connector_connected=True,
+            installation_id=456,
         )
 
     async def get_source_control_connection(self, *, project_id, connector_id):

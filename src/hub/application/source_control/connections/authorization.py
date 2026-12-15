@@ -13,11 +13,12 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from hub.application.interfaces.source_control import (
+    GitHubAuthorizationAttemptStore,
+    GitHubAuthorizationProvider,
     GitHubAuthorizationSettings,
     GitHubAuthorizedUser,
     GitHubConnectionAttempt,
-    GitHubProvider,
-    SourceControlRepository,
+    SourceControlConnectionRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
@@ -52,11 +53,11 @@ class StartGitHubConnectionCommand(BaseModel, Command[StartGitHubConnectionResul
 class StartGitHubConnectionHandler:
     def __init__(
         self,
-        repository: SourceControlRepository,
+        repository: GitHubAuthorizationAttemptStore,
         principal: AuthenticatedPrincipal,
         settings: GitHubAuthorizationSettings,
     ) -> None:
-        self._repository, self._principal, self._settings = repository, principal, settings
+        self._attempts, self._principal, self._settings = repository, principal, settings
 
     async def execute(self, command: StartGitHubConnectionCommand) -> StartGitHubConnectionResult:
         if not all(
@@ -84,7 +85,7 @@ class StartGitHubConnectionHandler:
             status="install",
             expires_at=command.now.astimezone(UTC) + timedelta(minutes=10),
         )
-        await self._repository.add_connection_attempt(attempt)
+        await self._attempts.add_connection_attempt(attempt)
         slug = quote(self._settings.github_app_slug or "", safe="")
         url = f"https://github.com/apps/{slug}/installations/new?{urlencode({'state': state})}"
         return StartGitHubConnectionResult(
@@ -118,12 +119,13 @@ class CompleteGitHubConnectionCommand(BaseModel, Command[CompleteGitHubConnectio
 class CompleteGitHubConnectionHandler:
     def __init__(
         self,
-        repository: SourceControlRepository,
-        github: GitHubProvider,
+        attempts: GitHubAuthorizationAttemptStore,
+        connections: SourceControlConnectionRepository,
+        github: GitHubAuthorizationProvider,
         principal: AuthenticatedPrincipal,
         settings: GitHubAuthorizationSettings,
     ) -> None:
-        self._repository, self._github = repository, github
+        self._attempts, self._connections, self._github = attempts, connections, github
         self._principal, self._settings = principal, settings
 
     async def prepare_external(
@@ -133,7 +135,7 @@ class CompleteGitHubConnectionHandler:
         if command.rejected:
             if attempt.status not in {"install", "authorize"}:
                 raise self._invalid_state()
-            await self._repository.update_connection_attempt(replace(attempt, status="rejected"))
+            await self._attempts.update_connection_attempt(replace(attempt, status="rejected"))
 
             async def rejected() -> object:
                 return None
@@ -142,7 +144,7 @@ class CompleteGitHubConnectionHandler:
         if command.installation_id is not None:
             if attempt.status != "install":
                 raise self._invalid_state()
-            await self._repository.update_connection_attempt(
+            await self._attempts.update_connection_attempt(
                 replace(attempt, status="verifying_installation")
             )
 
@@ -168,7 +170,7 @@ class CompleteGitHubConnectionHandler:
             raise self._invalid_state()
         if attempt.installation_id is None:
             raise self._invalid_state()
-        await self._repository.update_connection_attempt(replace(attempt, status="verifying_user"))
+        await self._attempts.update_connection_attempt(replace(attempt, status="verifying_user"))
 
         async def verify_user() -> object:
             return await self._github.verify_authorized_installation(
@@ -184,7 +186,7 @@ class CompleteGitHubConnectionHandler:
     ) -> CompleteGitHubConnectionResult:
         attempt = await self._load_attempt(command)
         if attempt.status == "rejected":
-            await self._repository.complete_connection_attempt(attempt.state_digest)
+            await self._attempts.complete_connection_attempt(attempt.state_digest)
             return CompleteGitHubConnectionResult(project_id=attempt.project_id, rejected=True)
         if command.installation_id is not None:
             if attempt.status != "verifying_installation":
@@ -194,7 +196,7 @@ class CompleteGitHubConnectionHandler:
             login = getattr(account, "login", None)
             if not isinstance(account_id, int) or not isinstance(login, str):
                 raise self._invalid_state()
-            await self._repository.update_connection_attempt(
+            await self._attempts.update_connection_attempt(
                 replace(
                     attempt,
                     status="authorize",
@@ -224,7 +226,7 @@ class CompleteGitHubConnectionHandler:
             or attempt.account_id is None
             or attempt.account_login is None
         ):
-            await self._repository.complete_connection_attempt(attempt.state_digest)
+            await self._attempts.complete_connection_attempt(attempt.state_digest)
             raise HubApplicationError(
                 "github_installation_not_authorized",
                 "The GitHub user cannot access this installation",
@@ -241,7 +243,7 @@ class CompleteGitHubConnectionHandler:
             github_user_id=provider_result.user_id,
             github_user_login=provider_result.login,
         )
-        existing = await self._repository.get_connection_by_account(
+        existing = await self._connections.get_connection_by_account(
             project_id=attempt.project_id,
             provider=SourceControlProvider.GITHUB.value,
             account_id=attempt.account_id,
@@ -262,7 +264,7 @@ class CompleteGitHubConnectionHandler:
                 github_user_id=provider_result.user_id,
                 github_user_login=provider_result.login,
             )
-        if not await self._repository.connect_source_control(
+        if not await self._connections.connect_source_control(
             integration=integration, now=command.now
         ):
             raise HubApplicationError(
@@ -270,14 +272,14 @@ class CompleteGitHubConnectionHandler:
                 "This GitHub installation is already connected",
                 kind="conflict",
             )
-        await self._repository.complete_connection_attempt(attempt.state_digest)
+        await self._attempts.complete_connection_attempt(attempt.state_digest)
         return CompleteGitHubConnectionResult(project_id=attempt.project_id, connected=True)
 
     async def _load_attempt(
         self, command: CompleteGitHubConnectionCommand
     ) -> GitHubConnectionAttempt:
         digest = hashlib.sha256(command.state.encode()).hexdigest()
-        attempt = await self._repository.get_connection_attempt(digest)
+        attempt = await self._attempts.get_connection_attempt(digest)
         if (
             attempt is None
             or attempt.expires_at <= command.now.astimezone(UTC)

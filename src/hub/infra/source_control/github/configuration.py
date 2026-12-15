@@ -11,12 +11,15 @@ from hub.application.interfaces.source_control import (
     SourceArchiveContent,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
+from hub.infra.source_control.github.client import GitHubClient
 
 _REPOSITORY_PATH = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 
 
-class GitHubConfigurationOperations(GitHubOperations):
+class GitHubConfiguration:
+    def __init__(self, client: GitHubClient) -> None:
+        self.client = client
+
     async def create_configuration_pull_request(
         self,
         credential: GitHubInstallation,
@@ -237,7 +240,7 @@ class GitHubConfigurationOperations(GitHubOperations):
             if recovered is None:
                 raise
             return recovered
-        return GitHubTransport.pull_request(self.client.response_object(data))
+        return GitHubClient.pull_request(self.client.response_object(data))
 
     async def _read_configuration_blob(
         self, credential: GitHubInstallation, repository: str, blob_sha: str

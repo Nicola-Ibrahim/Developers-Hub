@@ -4,12 +4,17 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.source_control import (
-    GitHubInstallation,
-    GitHubProvider,
-    SourceControlRepository,
+    ConnectedRepositoryRepository,
+    GitHubAuthorizationProvider,
+    GitHubRepositoryProvider,
+    SourceControlConnectionRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
+from hub.application.source_control.connections.queries import (
+    get_github_authorizing_user,
+    get_github_connection_access,
+)
 from hub.domain.errors import DomainError
 from hub.domain.source_control.repository import ConnectedRepository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
@@ -41,7 +46,8 @@ class ConnectRepositoryCommand(BaseModel, Command[ConnectRepositoryResult]):
 
 
 async def associate_repository(
-    repository: SourceControlRepository,
+    connections: SourceControlConnectionRepository,
+    repositories: ConnectedRepositoryRepository,
     candidate: ConnectedRepository,
     *,
     allow_existing: bool,
@@ -54,7 +60,7 @@ async def associate_repository(
             "GitHub returned a repository outside the requested scope",
             kind="conflict",
         )
-    connection = await repository.get_source_control_connection(
+    connection = await connections.get_source_control_connection(
         project_id=candidate.project_id,
         connector_id=candidate.connection_id,
         for_update=True,
@@ -84,7 +90,7 @@ async def associate_repository(
             kind="unavailable",
         ) from error
 
-    existing = await repository.get_repository_by_provider_id(
+    existing = await repositories.get_repository_by_provider_id(
         project_id=candidate.project_id,
         connector_id=candidate.connection_id,
         provider_repository_id=candidate.provider_repository_id,
@@ -97,9 +103,9 @@ async def associate_repository(
                 "repository_already_connected", conflict_message, kind="conflict"
             )
         associated = existing.reconnect(associated)
-    if await repository.connect_repository(associated):
+    if await repositories.connect_repository(associated):
         return associated
-    raced = await repository.get_repository_by_provider_id(
+    raced = await repositories.get_repository_by_provider_id(
         project_id=candidate.project_id,
         connector_id=candidate.connection_id,
         provider_repository_id=candidate.provider_repository_id,
@@ -111,49 +117,31 @@ async def associate_repository(
 
 @external_command_handler(ConnectRepositoryCommand, persists_result=True)
 class ConnectRepositoryHandler:
-    def __init__(self, repository: SourceControlRepository, github: GitHubProvider) -> None:
-        self.repository, self.github = repository, github
+    def __init__(
+        self,
+        connections: SourceControlConnectionRepository,
+        repositories: ConnectedRepositoryRepository,
+        github_repositories: GitHubRepositoryProvider,
+        github_authorization: GitHubAuthorizationProvider,
+    ) -> None:
+        self.connections = connections
+        self.repositories = repositories
+        self.github_repositories = github_repositories
+        self.github_authorization = github_authorization
 
     async def prepare_external(
         self, command: ConnectRepositoryCommand
     ) -> ExternalCall[ConnectedRepository]:
-        integration = await self.repository.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+        integration, credential = await get_github_connection_access(
+            self.connections, project_id=command.project_id, connector_id=command.connector_id
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected",
-                "The GitHub connector is disconnected",
-                kind="unavailable",
-            )
-        if integration.github_user_login is None:
-            raise HubApplicationError(
-                "connector_user_identity_unavailable",
-                "Reconnect GitHub to verify the authorizing user's repository access",
-                kind="unavailable",
-            )
-
-        github_user_login = integration.github_user_login
-        credential = (
-            GitHubInstallation(integration.installation_id)
-            if integration.installation_id is not None
-            else None
-        )
-        if credential is None:
-            raise HubApplicationError(
-                "connector_credential_unavailable",
-                "The GitHub connector credential is unavailable",
-                kind="unavailable",
-            )
+        github_user_id, github_user_login = get_github_authorizing_user(integration)
         provider_id = command.provider_repository_id
-        github = self.github
+        github_repositories = self.github_repositories
+        github_authorization = self.github_authorization
 
         async def invoke() -> ConnectedRepository:
-            available = await github.list_repositories(credential)
+            available = await github_repositories.list_repositories(credential)
             selected = next(
                 (item for item in available if item.provider_repository_id == provider_id),
                 None,
@@ -164,8 +152,8 @@ class ConnectRepositoryHandler:
                     "GitHub repository was not found",
                     kind="not_found",
                 )
-            if not await github.has_repository_write_access(
-                credential, selected.slug, github_user_login
+            if not await github_authorization.has_repository_write_access(
+                credential, selected.slug, github_user_id, github_user_login
             ):
                 raise HubApplicationError(
                     "github_repository_access_denied",
@@ -197,7 +185,8 @@ class ConnectRepositoryHandler:
                 kind="conflict",
             )
         provider_result = await associate_repository(
-            self.repository,
+            self.connections,
+            self.repositories,
             provider_result,
             allow_existing=False,
             conflict_message="ConnectedRepository is already connected to this project",

@@ -30,7 +30,7 @@ def test_available_repository_listing_excludes_connected_repositories_only():
     )
     repository.connected_provider_repository_ids.return_value = frozenset({"connected-id"})
     github = AsyncMock()
-    github.has_repository_write_access.side_effect = lambda _credential, slug, _login: (
+    github.has_repository_write_access.side_effect = lambda _credential, slug, _user_id, _login: (
         slug == "team/disconnected"
     )
     github.list_repositories.return_value = (
@@ -56,7 +56,7 @@ def test_available_repository_listing_excludes_connected_repositories_only():
             private=True,
         ),
     )
-    handler = ListAvailableRepositoriesHandler(repository, github)
+    handler = ListAvailableRepositoriesHandler(repository, repository, github, github)
 
     external_call = asyncio.run(
         handler.prepare_external(
@@ -76,7 +76,7 @@ def test_available_repository_listing_excludes_connected_repositories_only():
 def test_available_repository_listing_rejects_missing_connector_before_loading_credential():
     repository = AsyncMock()
     repository.get_source_control_connection.return_value = None
-    handler = ListAvailableRepositoriesHandler(repository, AsyncMock())
+    handler = ListAvailableRepositoriesHandler(repository, repository, AsyncMock(), AsyncMock())
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(

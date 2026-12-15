@@ -17,7 +17,7 @@ from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.shared.errors import HubApplicationError
 
 
-class GitHubTransport:
+class GitHubClient:
     def __init__(
         self,
         api_url: str = "https://api.github.com",
@@ -57,7 +57,7 @@ class GitHubTransport:
             return str(value)
         if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
             return value
-        raise GitHubTransport.invalid_response()
+        raise GitHubClient.invalid_response()
 
     @staticmethod
     def string(value: object) -> str:
@@ -71,13 +71,13 @@ class GitHubTransport:
     def required_string(value: object) -> str:
         if isinstance(value, str) and value.strip():
             return value
-        raise GitHubTransport.invalid_response()
+        raise GitHubClient.invalid_response()
 
     @staticmethod
     def https(value: object) -> str:
         if isinstance(value, str) and value.startswith("https://"):
             return value
-        raise GitHubTransport.invalid_response()
+        raise GitHubClient.invalid_response()
 
     @classmethod
     def optional_https(cls, value: object) -> str | None:
@@ -92,7 +92,7 @@ class GitHubTransport:
                     return parsed
             except ValueError:
                 pass
-        raise GitHubTransport.invalid_response()
+        raise GitHubClient.invalid_response()
 
     async def request(
         self,
@@ -233,13 +233,13 @@ class GitHubTransport:
     ) -> tuple[dict[str, object], ...]:
         rows = data.get(key) if isinstance(data, dict) else None
         if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return tuple(rows)
 
     @staticmethod
     def response_object(data: dict[str, object] | list[object]) -> dict[str, object]:
         if not isinstance(data, dict):
-            raise GitHubTransport.invalid_response()
+            raise GitHubClient.invalid_response()
         return data
 
     @staticmethod
@@ -292,10 +292,3 @@ class GitHubTransport:
             "ConnectedRepository source exceeds size limits",
             kind="response_too_large",
         )
-
-
-class GitHubOperations:
-    """Base for capability groups sharing an explicit GitHub transport client."""
-
-    def __init__(self, transport: GitHubTransport) -> None:
-        self.client = transport

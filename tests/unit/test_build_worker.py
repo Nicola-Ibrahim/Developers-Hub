@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
-from hub.application.delivery.builds.process_build import BuildWorkerHandler
+from hub.application.delivery.builds.process import BuildWorkerHandler
 from hub.application.interfaces.delivery import (
     BuildClaim,
     BuildClaimCandidate,

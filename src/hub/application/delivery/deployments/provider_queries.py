@@ -7,9 +7,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from hub.application.interfaces.delivery import GitHubDeploymentReference
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import (
+    GitHubDeliveryProvider,
+    SourceControlQueries,
+)
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
@@ -44,8 +47,8 @@ class GetProviderDeploymentQuery(BaseModel, Query[GetProviderDeploymentResult]):
 class GetProviderDeploymentHandler:
     def __init__(
         self,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: SourceControlQueries,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self.integrations, self.github = integrations, github
 
@@ -74,24 +77,10 @@ class GetProviderDeploymentHandler:
         return ExternalCall(invoke)
 
 
-class ProviderDeploymentSummary(BaseModel):
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
-
-    id: str
-    environment: str
-    state: str
-    ref: str
-    commit_sha: str
-    web_url: str | None
-    created_at: datetime
-    updated_at: datetime
-    developers_hub: GitHubDeploymentReference | None = None
-
-
 class ListProviderDeploymentsResult(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    items: tuple[ProviderDeploymentSummary, ...]
+    items: tuple[GetProviderDeploymentResult, ...]
 
 
 class ListProviderDeploymentsQuery(BaseModel, Query[ListProviderDeploymentsResult]):
@@ -108,8 +97,8 @@ class ListProviderDeploymentsQuery(BaseModel, Query[ListProviderDeploymentsResul
 class ListProviderDeploymentsHandler:
     def __init__(
         self,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: SourceControlQueries,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self.integrations, self.github = integrations, github
 
@@ -125,7 +114,7 @@ class ListProviderDeploymentsHandler:
             rows = await github.list_deployments(access.installation, access.slug)
             return ListProviderDeploymentsResult(
                 items=tuple(
-                    ProviderDeploymentSummary(
+                    GetProviderDeploymentResult(
                         id=row.id,
                         environment=row.environment,
                         state=row.state,

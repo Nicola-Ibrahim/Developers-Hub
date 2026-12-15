@@ -40,8 +40,8 @@ from hub.application.delivery.builds.queries import (
 )
 from hub.application.delivery.builds.request import RequestBuildCommand
 from hub.application.delivery.builds.retry import RetryBuildCommand
-from hub.application.delivery.deployments.delete_deployment import DeleteDeploymentCommand
-from hub.application.delivery.deployments.promote_deployment import PromoteDeploymentCommand
+from hub.application.delivery.deployments.delete import DeleteDeploymentCommand
+from hub.application.delivery.deployments.promote import PromoteDeploymentCommand
 from hub.application.delivery.deployments.provider_queries import (
     GetProviderDeploymentQuery,
     ListProviderDeploymentsQuery,
@@ -51,22 +51,26 @@ from hub.application.delivery.deployments.queries import (
     GetManagedDeploymentQuery,
     ListManagedDeploymentsQuery,
 )
-from hub.application.delivery.deployments.request_deployment import RequestDeploymentCommand
-from hub.application.delivery.deployments.request_persistent_deployment import (
+from hub.application.delivery.deployments.request import RequestDeploymentCommand
+from hub.application.delivery.deployments.request_persistent import (
     RequestPersistentDeploymentCommand,
 )
-from hub.application.delivery.workflows.cancel_workflow import CancelWorkflowCommand
+from hub.application.delivery.workflows.execution import (
+    CancelWorkflowCommand,
+    RetryWorkflowCommand,
+    TriggerWorkflowCommand,
+)
 from hub.application.delivery.workflows.queries import (
     GetWorkflowLogsQuery,
     GetWorkflowRunQuery,
     ListWorkflowRunsQuery,
     ListWorkflowsQuery,
 )
-from hub.application.delivery.workflows.retry_workflow import RetryWorkflowCommand
-from hub.application.delivery.workflows.trigger_workflow import TriggerWorkflowCommand
-from hub.application.source_control.repositories.get_pull_request import GetPullRequestQuery
-from hub.application.source_control.repositories.list_branches import ListBranchesQuery
-from hub.application.source_control.repositories.list_pull_requests import ListPullRequestsQuery
+from hub.application.source_control.repositories.pull_requests import (
+    GetPullRequestQuery,
+    ListPullRequestsQuery,
+)
+from hub.application.source_control.repositories.queries import ListBranchesQuery
 from hub.application.source_control.source.resolve_revision import ResolveSourceRevisionQuery
 from hub.contracts import HubFacade
 

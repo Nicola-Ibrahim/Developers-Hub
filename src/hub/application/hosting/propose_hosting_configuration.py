@@ -15,14 +15,15 @@ from hub.application.interfaces.onboarding import (
 from hub.application.interfaces.projects import ProjectRepository
 from hub.application.interfaces.services import ServiceRepository
 from hub.application.interfaces.source_control import (
-    GitHubProvider,
+    ConnectedRepositoryRepository,
+    GitHubConfigurationProvider,
     SourceArchiveContent,
-    SourceControlRepository,
+    SourceControlQueries,
 )
 from hub.application.interfaces.source_preparation import SourcePreparationRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.errors import DomainError
@@ -75,8 +76,9 @@ class ProposeHostingConfigurationHandler:
         onboardings: ProjectOnboardingRepository,
         projects: ProjectRepository,
         services: ServiceRepository,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: ConnectedRepositoryRepository,
+        source_control_queries: SourceControlQueries,
+        github: GitHubConfigurationProvider,
         renderer: HostingConfigurationRenderer,
         source_preparations: SourcePreparationRepository,
     ) -> None:
@@ -84,6 +86,7 @@ class ProposeHostingConfigurationHandler:
         self._projects = projects
         self._services = services
         self._integrations = integrations
+        self._source_control_queries = source_control_queries
         self._github = github
         self._renderer = renderer
         self._source_preparations = source_preparations
@@ -114,7 +117,7 @@ class ProposeHostingConfigurationHandler:
                 kind="conflict",
             )
         access = await get_repository_provider_access(
-            self._integrations,
+            self._source_control_queries,
             project_id=project.id,
             repository_id=repository.id,
         )

@@ -82,6 +82,7 @@ def test_complete_github_installation_verifies_and_then_persists_stable_account_
     github.verify_installation.return_value = account
     handler = CompleteGitHubConnectionHandler(
         repository,
+        repository,
         github,
         AuthenticatedPrincipal(user_id, session_id),
         _settings(),
@@ -131,6 +132,7 @@ def test_installation_callback_cannot_be_replayed_while_verification_is_pending(
     repository.update_connection_attempt.side_effect = update_attempt
     github = AsyncMock()
     handler = CompleteGitHubConnectionHandler(
+        repository,
         repository,
         github,
         AuthenticatedPrincipal(user_id, session_id),
@@ -186,7 +188,7 @@ def test_github_app_installation_and_user_authorization_complete_the_connection(
             StartGitHubConnectionCommand(project_id=project_id, now=NOW)
         )
     )
-    handler = CompleteGitHubConnectionHandler(repository, github, principal, settings)
+    handler = CompleteGitHubConnectionHandler(repository, repository, github, principal, settings)
     install_callback = CompleteGitHubConnectionCommand(
         project_id=project_id,
         state=started.state,
@@ -239,7 +241,7 @@ def test_complete_github_connection_rejects_cross_session_callback_before_provid
     )
     github = AsyncMock()
     handler = CompleteGitHubConnectionHandler(
-        repository, github, AuthenticatedPrincipal(user_id, session_id), _settings()
+        repository, repository, github, AuthenticatedPrincipal(user_id, session_id), _settings()
     )
     command = CompleteGitHubConnectionCommand(
         project_id=project_id,

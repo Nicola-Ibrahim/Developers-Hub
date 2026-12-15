@@ -13,7 +13,7 @@ from hub.domain.source_control.connection import SourceControlConnection, Source
 from hub.domain.source_control.repository import ConnectedRepository
 
 
-class SourceControlRepository:
+class RepositoryAccessStoreFake:
     def __init__(self) -> None:
         integration = SourceControlConnection(
             uuid4(),
@@ -63,7 +63,7 @@ class MembershipRepository:
 
 
 def test_repository_access_requires_active_project_member() -> None:
-    integrations = SourceControlRepository()
+    integrations = RepositoryAccessStoreFake()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)
     memberships = MembershipRepository(
@@ -91,7 +91,7 @@ def test_repository_access_requires_active_project_member() -> None:
 
 
 def test_repository_access_is_granted_to_active_project_member() -> None:
-    integrations = SourceControlRepository()
+    integrations = RepositoryAccessStoreFake()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)
     memberships = MembershipRepository(
@@ -118,7 +118,7 @@ def test_repository_access_is_granted_to_active_project_member() -> None:
 
 
 def test_repository_access_is_not_restored_while_repository_is_disconnected() -> None:
-    integrations = SourceControlRepository()
+    integrations = RepositoryAccessStoreFake()
     integrations.repository = integrations.repository.disconnect()
     user_id = uuid4()
     membership = ProjectMembership(user_id, integrations.project_id, ProjectRole.DEVELOPER)

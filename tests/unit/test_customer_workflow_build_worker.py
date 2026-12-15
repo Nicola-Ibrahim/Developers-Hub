@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
+from hub.application.delivery.builds.process_customer import CustomerWorkflowBuildWorker
 from hub.application.interfaces.delivery import (
     BuildTransitionCandidate,
     ExternalBuildObservation,

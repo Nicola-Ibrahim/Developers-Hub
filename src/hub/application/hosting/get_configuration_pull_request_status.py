@@ -9,10 +9,14 @@ from pydantic import BaseModel, ConfigDict
 from hub.application.interfaces.delivery import GitHubPullRequestReviewStatus
 from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.interfaces.services import ServiceRepository
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import (
+    ConnectedRepositoryRepository,
+    GitHubDeliveryProvider,
+    SourceControlQueries,
+)
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import (
+from hub.application.source_control.repositories.queries import (
     get_repository_provider_access,
 )
 from hub.domain.hosting.onboarding import ProjectOnboardingStage
@@ -55,12 +59,14 @@ class GetConfigurationPullRequestStatusHandler:
         self,
         onboardings: ProjectOnboardingRepository,
         services: ServiceRepository,
-        integrations: SourceControlRepository,
-        github: GitHubProvider,
+        integrations: ConnectedRepositoryRepository,
+        source_control_queries: SourceControlQueries,
+        github: GitHubDeliveryProvider,
     ) -> None:
         self._onboardings = onboardings
         self._services = services
         self._integrations = integrations
+        self._source_control_queries = source_control_queries
         self._github = github
 
     async def prepare_external(
@@ -108,7 +114,7 @@ class GetConfigurationPullRequestStatusHandler:
                 kind="invalid",
             )
         access = await get_repository_provider_access(
-            self._integrations,
+            self._source_control_queries,
             project_id=query.project_id,
             repository_id=repository.id,
         )
