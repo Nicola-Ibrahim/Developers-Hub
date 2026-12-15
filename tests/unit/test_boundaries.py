@@ -63,7 +63,7 @@ PROJECT_MEMBERSHIP_IMPORTS = {
 
 # These Hub handlers consume only Identity's stable, minimal principal contract.
 HUB_IDENTITY_PRINCIPAL_IMPORTS = {
-    "hub.application.source_control.connections.authorize",
+    "hub.application.source_control.connections.authorization",
     "hub.application.source_control.repositories.queries",
     "hub.application.projects.list_projects",
     "hub.application.projects.manage_project_membership",
@@ -182,8 +182,7 @@ def violation(module, target):
             if other == "shared" or "infra" in target_parts[1:]:
                 return True
             if other in {"secrets", "hmac"} and module in {
-                "hub.application.source_control.connections.authorize",
-                "hub.application.source_control.connections.complete",
+                "hub.application.source_control.connections.authorization",
             }:
                 return False  # OAuth state and PKCE require secure randomness and comparison.
             if other == "pydantic" and layer_parts == ["application"]:
@@ -542,6 +541,7 @@ def test_initial_migration_is_explicit_snapshot():
         "5fd8a132c9e4_durable_source_preparations.py",
         "8b7d2f4c1a90_link_onboarding_to_source_revision.py",
         "ab41d9e05c22_github_installations_only.py",
+        "ce82a1d7395b_store_github_authorizing_user.py",
     }
 
     initial = migration_paths["c240d991a1c6_initial_schema.py"]

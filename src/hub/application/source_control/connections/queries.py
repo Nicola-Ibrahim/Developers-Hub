@@ -1,10 +1,10 @@
-from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from hub.application.interfaces.source_control import SourceControlQueries
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 
@@ -26,13 +26,6 @@ class ListSourceControlConnectionsResult(BaseModel):
     items: tuple[SourceControlConnectionDetails, ...]
 
 
-class ListSourceControlConnectionsReader(ABC):
-    @abstractmethod
-    async def list_source_control_connections(
-        self, *, project_id: UUID
-    ) -> ListSourceControlConnectionsResult: ...
-
-
 class ListSourceControlConnectionsQuery(BaseModel, Query[ListSourceControlConnectionsResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
@@ -44,7 +37,7 @@ class ListSourceControlConnectionsQuery(BaseModel, Query[ListSourceControlConnec
 
 @query_handler(ListSourceControlConnectionsQuery)
 class ListSourceControlConnectionsHandler:
-    def __init__(self, repository: ListSourceControlConnectionsReader) -> None:
+    def __init__(self, repository: SourceControlQueries) -> None:
         self.repository = repository
 
     async def execute(

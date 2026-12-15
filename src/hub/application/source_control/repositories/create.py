@@ -5,11 +5,15 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.source_control import GitHubProvider, SourceControlRepository
+from hub.application.interfaces.source_control import (
+    GitHubInstallation,
+    GitHubProvider,
+    SourceControlRepository,
+)
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import get_installation
-from hub.domain.source_control.connected_repository import ConnectedRepository
+from hub.application.source_control.repositories.connect import associate_repository
+from hub.domain.source_control.repository import ConnectedRepository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
@@ -58,10 +62,10 @@ class CreatePrivateRepositoryHandler:
             raise HubApplicationError(
                 "connector_disconnected", "The GitHub connector is disconnected", kind="unavailable"
             )
-        credential = await get_installation(
-            self._repository,
-            project_id=command.project_id,
-            connector_id=command.connector_id,
+        credential = (
+            GitHubInstallation(integration.installation_id)
+            if integration.installation_id is not None
+            else None
         )
         if credential is None:
             raise HubApplicationError(
@@ -69,6 +73,14 @@ class CreatePrivateRepositoryHandler:
                 "The GitHub connector credential is unavailable",
                 kind="unavailable",
             )
+        if integration.github_user_login is None:
+            raise HubApplicationError(
+                "connector_user_identity_unavailable",
+                "Reconnect GitHub to verify the authorizing user's repository access",
+                kind="unavailable",
+            )
+
+        github_user_login = integration.github_user_login
         github = self._github
 
         async def invoke() -> ConnectedRepository:
@@ -111,6 +123,15 @@ class CreatePrivateRepositoryHandler:
                     "GitHub repository does not match the authorized account and private target",
                     kind="conflict",
                 )
+            if not await github.has_repository_write_access(
+                credential, created.slug, github_user_login
+            ):
+                raise HubApplicationError(
+                    "github_repository_access_denied",
+                    "The GitHub user who authorized this connection cannot "
+                    "write to this repository",
+                    kind="forbidden",
+                )
             return integration.connect_repository(
                 repository_id=uuid4(),
                 provider_repository_id=created.provider_repository_id,
@@ -133,46 +154,12 @@ class CreatePrivateRepositoryHandler:
                 "GitHub returned a repository outside the requested scope",
                 kind="conflict",
             )
-        integration = await self._repository.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+        created = await associate_repository(
+            self._repository,
+            created,
+            allow_existing=True,
+            conflict_message="Created GitHub repository is already connected to this project",
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected",
-                "The GitHub connector was disconnected during repository creation",
-                kind="unavailable",
-            )
-        created = integration.connect_repository(
-            repository_id=created.id,
-            provider_repository_id=created.provider_repository_id,
-            slug=created.slug.value,
-            web_url=created.web_url,
-            default_branch=created.default_branch,
-        )
-        existing = await self._repository.get_repository_by_provider_id(
-            project_id=command.project_id,
-            connector_id=command.connector_id,
-            provider_repository_id=created.provider_repository_id,
-        )
-        if existing is not None:
-            created = existing if existing.connected else existing.reconnect(created)
-        if not await self._repository.connect_repository(created):
-            existing = await self._repository.get_repository_by_provider_id(
-                project_id=command.project_id,
-                connector_id=command.connector_id,
-                provider_repository_id=created.provider_repository_id,
-            )
-            if existing is None or not existing.connected:
-                raise HubApplicationError(
-                    "repository_already_connected",
-                    "Created GitHub repository is already connected to this project",
-                    kind="conflict",
-                )
-            created = existing
         return CreatePrivateRepositoryResult(
             id=created.id,
             project_id=created.project_id,

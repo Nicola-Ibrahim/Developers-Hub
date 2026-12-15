@@ -29,7 +29,7 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
     EnvironmentDomain,

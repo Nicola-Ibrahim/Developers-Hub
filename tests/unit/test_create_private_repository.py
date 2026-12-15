@@ -23,6 +23,8 @@ def test_create_private_repository_creates_remotely_then_persists_scoped_reposit
         owner_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = AsyncMock()
     repository.get_source_control_connection.return_value = integration
@@ -87,6 +89,8 @@ def test_create_private_repository_recovers_a_private_repository_after_retry():
         owner_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()

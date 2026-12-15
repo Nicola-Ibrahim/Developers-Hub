@@ -5,7 +5,7 @@ from hub.domain.hosting.blueprint import (
     SUPPORTED_FASTAPI_VPS_POSTGRESQL,
     HostingBlueprintParameters,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.infra.persistence.models.onboarding import ProjectOnboardingRow
 
 

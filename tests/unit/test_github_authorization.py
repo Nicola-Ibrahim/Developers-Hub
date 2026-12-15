@@ -8,17 +8,16 @@ from uuid import uuid4
 import pytest
 
 from hub.application.interfaces.source_control import (
+    GitHubAuthorizedUser,
     GitHubConnectionAttempt,
     GitHubInstallationAccount,
 )
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.connections.authorize import (
-    StartGitHubConnectionCommand,
-    StartGitHubConnectionHandler,
-)
-from hub.application.source_control.connections.complete import (
+from hub.application.source_control.connections.authorization import (
     CompleteGitHubConnectionCommand,
     CompleteGitHubConnectionHandler,
+    StartGitHubConnectionCommand,
+    StartGitHubConnectionHandler,
 )
 from identity.contracts import AuthenticatedPrincipal
 
@@ -179,7 +178,7 @@ def test_github_app_installation_and_user_authorization_complete_the_connection(
     github.verify_installation.return_value = GitHubInstallationAccount(
         123, 456, "example-org", False, "Organization"
     )
-    github.verify_authorized_installation.return_value = True
+    github.verify_authorized_installation.return_value = GitHubAuthorizedUser(789, "octocat")
     settings = _settings()
 
     started = asyncio.run(
@@ -215,6 +214,8 @@ def test_github_app_installation_and_user_authorization_complete_the_connection(
     connection = repository.connect_source_control.await_args.kwargs["integration"]
     assert connection.account_id == 456
     assert connection.installation_id == 123
+    assert connection.github_user_id == 789
+    assert connection.github_user_login == "octocat"
     github.verify_authorized_installation.assert_awaited_once_with(
         code="single-use-code",
         verifier=started.pkce_verifier.get_secret_value(),

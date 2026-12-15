@@ -20,7 +20,7 @@ from hub.application.source_control.repositories.provider_access import (
     get_repository_provider_access,
 )
 from hub.domain.errors import DomainError
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.source_control.connection import SourceControlProvider
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 

@@ -38,6 +38,8 @@ def test_publish_import_requires_exact_review_and_persists_connected_repository(
         owner_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     integrations.get_repository_by_provider_id.return_value = None
@@ -89,6 +91,8 @@ def test_publish_import_requires_review_decision_for_sensitive_files():
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
@@ -124,6 +128,8 @@ def test_publish_import_requires_explicit_acknowledgement_for_provider_workflows
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
@@ -170,6 +176,8 @@ def test_publish_import_rejects_archive_different_from_review_before_provider_wr
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()

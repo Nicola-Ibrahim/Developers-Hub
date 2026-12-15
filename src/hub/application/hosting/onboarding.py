@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict
 from hub.application.interfaces.infrastructure import ServerConfigurationRepository
 from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.shared.errors import HubApplicationError
+from hub.domain.hosting.onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.infrastructure.server_configuration import ServerConfigurationStatus
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from shared.mediator import AuthorizationMetadata, Query, query_handler
 
 

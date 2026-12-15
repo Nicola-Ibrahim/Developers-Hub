@@ -13,19 +13,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from nacl.public import PrivateKey, SealedBox
 
-from hub.application.delivery.workflows.get_pull_request import (
-    GetPullRequestHandler,
-    GetPullRequestQuery,
-)
-from hub.application.delivery.workflows.list_branches import ListBranchesHandler, ListBranchesQuery
-from hub.application.delivery.workflows.list_pull_requests import (
-    ListPullRequestsHandler,
-    ListPullRequestsQuery,
-)
-from hub.application.delivery.workflows.resolve_source_revision import (
-    ResolveSourceRevisionHandler,
-    ResolveSourceRevisionQuery,
-)
 from hub.application.interfaces.delivery import (
     GitHubBranch,
     GitHubCommit,
@@ -41,9 +28,25 @@ from hub.application.interfaces.source_control import (
     SourceArchiveContent,
 )
 from hub.application.shared.errors import HubApplicationError
+from hub.application.source_control.repositories.get_pull_request import (
+    GetPullRequestHandler,
+    GetPullRequestQuery,
+)
+from hub.application.source_control.repositories.list_branches import (
+    ListBranchesHandler,
+    ListBranchesQuery,
+)
+from hub.application.source_control.repositories.list_pull_requests import (
+    ListPullRequestsHandler,
+    ListPullRequestsQuery,
+)
+from hub.application.source_control.source.resolve_revision import (
+    ResolveSourceRevisionHandler,
+    ResolveSourceRevisionQuery,
+)
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.infra.source_control.github.adapter import GitHubAdapter
 from hub.infra.source_control.github.client import GitHubTransport
 from hub.infra.source_control.github.delivery import GitHubDeliveryOperations
@@ -74,6 +77,8 @@ class IntegrationStoreFake:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
 
     async def get_installation(self, *, project_id, connector_id):
@@ -365,7 +370,7 @@ def test_github_source_import_creates_private_repository_and_commits_archive_onc
         return GitHubInstallationAccount(456, 789, "customer", False, "User")
 
     monkeypatch.setattr(adapter._authorization, "verify_installation", verify_installation)
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
 
     repository = asyncio.run(
         adapter.import_private_repository(
@@ -418,7 +423,7 @@ def test_github_source_import_retry_recovers_only_matching_import_marker(monkeyp
         }
 
     monkeypatch.setattr(adapter._repositories, "list_repositories", list_repositories)
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
 
     imported = asyncio.run(
         adapter.import_private_repository(
@@ -711,16 +716,16 @@ def test_github_pull_request_parser_requires_exact_commit_sha():
         "created_at": now,
         "updated_at": now,
     }
-    pull_request = GitHubTransport._pull_request(row)
+    pull_request = GitHubTransport.pull_request(row)
     assert pull_request.number == 17
     assert pull_request.head_commit_sha == "a" * 40
 
     row["state"] = "closed"
-    assert GitHubTransport._pull_request(row).state == "closed"
+    assert GitHubTransport.pull_request(row).state == "closed"
 
     row["head"] = {"ref": "feature/one", "sha": "main"}
     with pytest.raises(HubApplicationError):
-        GitHubTransport._pull_request(row)
+        GitHubTransport.pull_request(row)
 
 
 def test_github_configuration_pull_request_adds_files_only_when_paths_are_new(monkeypatch):
@@ -763,7 +768,7 @@ def test_github_configuration_pull_request_adds_files_only_when_paths_are_new(mo
             )
         raise AssertionError((method, path, params, json))
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     pull_request = asyncio.run(
         adapter.create_configuration_pull_request(
             GitHubInstallation(installation_id=456),
@@ -832,7 +837,7 @@ def test_github_configuration_pull_request_preserves_conflicting_customer_files(
             }
         raise AssertionError((method, path, params, json))
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     with pytest.raises(HubApplicationError, match="conflicts with an existing customer file"):
         asyncio.run(
             adapter.create_configuration_pull_request(
@@ -902,7 +907,7 @@ def test_github_configuration_pull_request_retry_verifies_existing_branch_conten
             writes.append((method, path))
         raise AssertionError((method, path, params, json))
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     pull_request = asyncio.run(
         adapter.create_configuration_pull_request(
             GitHubInstallation(installation_id=456),
@@ -958,7 +963,7 @@ def test_github_pull_request_status_counts_only_latest_approvals_for_current_hea
             return first_page if params["page"] == 1 else second_page
         raise AssertionError((method, path, params, json))
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     status = asyncio.run(
         adapter.get_pull_request_review_status(
             GitHubInstallation(installation_id=456), "acme/api", 7
@@ -981,7 +986,7 @@ def test_github_branch_listing_parses_only_valid_immutable_heads(monkeypatch):
         requested.update(token=access_token, method=method, path=path, params=params)
         return [{"name": "main", "commit": {"sha": "f" * 40}}]
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     credential = GitHubInstallation(installation_id=456)
     branches = asyncio.run(adapter.list_branches(credential, "owner/repository"))
 
@@ -1004,7 +1009,7 @@ def test_github_branch_listing_fails_instead_of_silently_truncating(monkeypatch)
         requested_pages.append(params["page"])
         return [{"name": f"branch-{index}", "commit": {"sha": "f" * 40}} for index in range(100)]
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
 
     with pytest.raises(HubApplicationError) as error:
         asyncio.run(adapter.list_branches(GitHubInstallation(installation_id=456), "o/r"))
@@ -1056,7 +1061,7 @@ def test_github_delivery_listings_read_all_pages(monkeypatch, list_method, respo
             ]
         return {response_key: items}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     if list_method == "list_workflows":
         results = asyncio.run(
             adapter.list_workflows(GitHubInstallation(installation_id=456), "o/r")
@@ -1092,7 +1097,7 @@ def test_github_pull_request_listing_reads_all_pages(monkeypatch):
         ]
 
     monkeypatch.setattr("hub.infra.source_control.github.delivery._MAX_GITHUB_LIST_PAGES", 2)
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
 
     pull_requests = asyncio.run(
         adapter.list_pull_requests(GitHubInstallation(installation_id=456), "o/r")
@@ -1122,7 +1127,7 @@ def test_github_deployment_listing_reads_all_pages(monkeypatch):
         ]
 
     monkeypatch.setattr("hub.infra.source_control.github.delivery._MAX_GITHUB_LIST_PAGES", 2)
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
 
     deployments = asyncio.run(
         adapter.list_deployments(GitHubInstallation(installation_id=456), "o/r")
@@ -1140,7 +1145,7 @@ def test_github_source_resolution_encodes_ref_and_rejects_untrusted_sha(monkeypa
         requested.update(token=access_token, method=method, path=path)
         return {"sha": "a" * 40}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     commit = asyncio.run(
         adapter.resolve_commit(
             GitHubInstallation(installation_id=456),
@@ -1155,7 +1160,7 @@ def test_github_source_resolution_encodes_ref_and_rejects_untrusted_sha(monkeypa
     async def invalid_request(*args, **kwargs):
         return {"sha": "branch-name"}
 
-    monkeypatch.setattr(adapter, "_request", invalid_request)
+    monkeypatch.setattr(adapter, "request", invalid_request)
     with pytest.raises(HubApplicationError):
         asyncio.run(
             adapter.resolve_commit(
@@ -1200,7 +1205,7 @@ def test_github_source_archive_is_pinned_to_sha_and_validates_zip_contents(monke
             },
         )
 
-    monkeypatch.setattr(adapter, "_client", client_for)
+    monkeypatch.setattr(adapter, "authenticated_client", client_for)
     revision = SourceRevision("a" * 40)
     result = asyncio.run(
         adapter.get_source_archive(
@@ -1305,7 +1310,7 @@ def test_github_source_archive_rejects_non_sha_and_cross_host_redirect(monkeypat
     async def client_for(*_args, **_kwargs):
         return client, {"Authorization": "Bearer token"}
 
-    monkeypatch.setattr(adapter, "_client", client_for)
+    monkeypatch.setattr(adapter, "authenticated_client", client_for)
     with pytest.raises(HubApplicationError):
         asyncio.run(
             adapter.get_source_archive(
@@ -1339,7 +1344,7 @@ def test_github_source_archive_follows_only_allowed_https_redirect_without_token
     async def client_for(*_args, **_kwargs):
         return client, {"Authorization": "Bearer token"}
 
-    monkeypatch.setattr(adapter, "_client", client_for)
+    monkeypatch.setattr(adapter, "authenticated_client", client_for)
 
     result = asyncio.run(
         adapter.get_source_archive(
@@ -1547,7 +1552,7 @@ def test_github_deployment_environment_secret_uses_libsodium_sealed_box(monkeypa
             return {"key_id": "key-1", "key": public_key}
         return {}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     environment = GitHubDeploymentEnvironment(
         name="production",
         required_reviewer_ids=(1234,),
@@ -1622,7 +1627,7 @@ def test_github_deployment_environment_preserves_existing_review_and_branch_prot
             return {"key_id": "key-1", "key": public_key}
         return {}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     environment = GitHubDeploymentEnvironment(
         name="production",
         required_reviewer_ids=(30,),
@@ -1660,7 +1665,7 @@ def test_github_deployment_environment_fails_closed_when_reviewers_are_not_enfor
             return {"protection_rules": []}
         return {}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     environment = GitHubDeploymentEnvironment(
         name="production",
         required_reviewer_ids=(1234,),
@@ -1686,7 +1691,7 @@ def test_github_deployment_environment_secret_removal_is_idempotent(monkeypatch)
         requests.append((method, path, expected))
         return {}
 
-    monkeypatch.setattr(adapter, "_request", request)
+    monkeypatch.setattr(adapter, "request", request)
     asyncio.run(
         adapter.delete_deployment_environment_secret(
             GitHubInstallation(installation_id=456),

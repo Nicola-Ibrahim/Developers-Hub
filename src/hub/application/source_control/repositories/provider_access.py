@@ -49,19 +49,13 @@ async def get_repository_provider_access(
             kind="unavailable",
         )
 
-    installation = await get_installation(
-        repository, project_id=project_id, connector_id=connector.id
-    )
-    if installation is None:
+    if connector.installation_id is None:
         raise HubApplicationError(
             "connector_credential_unavailable",
             "The GitHub connector credential is unavailable",
             kind="unavailable",
         )
-    return RepositoryProviderAccess(connected_repository.slug.value, installation)
-
-
-async def get_installation(
-    repository: SourceControlRepository, *, project_id: UUID, connector_id: UUID
-) -> GitHubInstallation | None:
-    return await repository.get_installation(project_id=project_id, connector_id=connector_id)
+    return RepositoryProviderAccess(
+        connected_repository.slug.value,
+        GitHubInstallation(connector.installation_id),
+    )

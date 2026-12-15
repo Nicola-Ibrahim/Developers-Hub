@@ -248,6 +248,8 @@ def test_build_repository_roundtrips_aggregate_and_rejects_stale_version(postgre
                 user_id,
                 installation_id=456,
                 account_id=789,
+                github_user_id=987654,
+                github_user_login="octocat",
             ).connect_repository(
                 repository_id=uuid4(),
                 provider_repository_id=disconnected.provider_repository_id,

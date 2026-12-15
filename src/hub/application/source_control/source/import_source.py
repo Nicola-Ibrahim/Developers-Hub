@@ -9,14 +9,15 @@ from pydantic import BaseModel, ConfigDict, Field, SecretBytes
 from hub.application.interfaces.source_control import (
     MAX_SOURCE_ARCHIVE_BYTES,
     MAX_SOURCE_IMPORT_CONTENT_BYTES,
+    GitHubInstallation,
     GitHubProvider,
     SourceArchiveInspector,
     SourceControlRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import get_installation
-from hub.domain.source_control.connected_repository import ConnectedRepository
+from hub.application.source_control.repositories.connect import associate_repository
+from hub.domain.source_control.repository import ConnectedRepository
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 
 
@@ -78,10 +79,10 @@ class PublishSourceImportHandler:
             raise HubApplicationError(
                 "connector_disconnected", "The GitHub connector is disconnected", kind="unavailable"
             )
-        credential = await get_installation(
-            self._integrations,
-            project_id=command.project_id,
-            connector_id=command.connector_id,
+        credential = (
+            GitHubInstallation(integration.installation_id)
+            if integration.installation_id is not None
+            else None
         )
         if credential is None:
             raise HubApplicationError(
@@ -89,6 +90,14 @@ class PublishSourceImportHandler:
                 "The GitHub connector credential is unavailable",
                 kind="unavailable",
             )
+        if integration.github_user_login is None:
+            raise HubApplicationError(
+                "connector_user_identity_unavailable",
+                "Reconnect GitHub to verify the authorizing user's repository access",
+                kind="unavailable",
+            )
+
+        github_user_login = integration.github_user_login
         archive = command.archive.get_secret_value()
         if len(archive) > MAX_SOURCE_ARCHIVE_BYTES:
             raise self._archive_too_large()
@@ -153,6 +162,15 @@ class PublishSourceImportHandler:
                     "GitHub repository does not match the connected account",
                     kind="conflict",
                 )
+            if not await github.has_repository_write_access(
+                credential, provider_repository.slug, github_user_login
+            ):
+                raise HubApplicationError(
+                    "github_repository_access_denied",
+                    "The GitHub user who authorized this connection cannot "
+                    "write to this repository",
+                    kind="forbidden",
+                )
             return integration.connect_repository(
                 repository_id=uuid4(),
                 provider_repository_id=provider_repository.provider_repository_id,
@@ -175,46 +193,12 @@ class PublishSourceImportHandler:
                 "GitHub returned a repository outside the requested project",
                 kind="conflict",
             )
-        integration = await self._integrations.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+        created = await associate_repository(
+            self._integrations,
+            created,
+            allow_existing=True,
+            conflict_message="Imported repository could not be connected to this project",
         )
-        if integration is None:
-            raise HubApplicationError(
-                "connector_not_found", "GitHub connector was not found", kind="not_found"
-            )
-        if not integration.connected:
-            raise HubApplicationError(
-                "connector_disconnected",
-                "The GitHub connector was disconnected during source import",
-                kind="unavailable",
-            )
-        created = integration.connect_repository(
-            repository_id=created.id,
-            provider_repository_id=created.provider_repository_id,
-            slug=created.slug.value,
-            web_url=created.web_url,
-            default_branch=created.default_branch,
-        )
-        existing = await self._integrations.get_repository_by_provider_id(
-            project_id=command.project_id,
-            connector_id=command.connector_id,
-            provider_repository_id=created.provider_repository_id,
-        )
-        if existing is not None:
-            created = existing if existing.connected else existing.reconnect(created)
-        if not await self._integrations.connect_repository(created):
-            existing = await self._integrations.get_repository_by_provider_id(
-                project_id=command.project_id,
-                connector_id=command.connector_id,
-                provider_repository_id=created.provider_repository_id,
-            )
-            if existing is None or not existing.connected:
-                raise HubApplicationError(
-                    "repository_already_connected",
-                    "Imported repository could not be connected to this project",
-                    kind="conflict",
-                )
-            created = existing
         return PublishSourceImportResult(
             import_id=command.import_id,
             id=created.id,

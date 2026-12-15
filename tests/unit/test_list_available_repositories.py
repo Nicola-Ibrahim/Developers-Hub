@@ -15,7 +15,7 @@ from hub.domain.source_control.connection import SourceControlConnection, Source
 
 def test_available_repository_listing_excludes_connected_repositories_only():
     project_id, connector_id = uuid4(), uuid4()
-    credential = GitHubInstallation(installation_id=37)
+    credential = GitHubInstallation(installation_id=456)
     repository = AsyncMock()
     repository.get_source_control_connection.return_value = SourceControlConnection(
         connector_id,
@@ -25,10 +25,14 @@ def test_available_repository_listing_excludes_connected_repositories_only():
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
-    repository.get_installation.return_value = credential
     repository.connected_provider_repository_ids.return_value = frozenset({"connected-id"})
     github = AsyncMock()
+    github.has_repository_write_access.side_effect = lambda _credential, slug, _login: (
+        slug == "team/disconnected"
+    )
     github.list_repositories.return_value = (
         GitHubRepository(
             provider_repository_id="connected-id",
@@ -43,6 +47,13 @@ def test_available_repository_listing_excludes_connected_repositories_only():
             web_url="https://github.com/team/disconnected",
             default_branch="main",
             private=False,
+        ),
+        GitHubRepository(
+            provider_repository_id="no-user-access-id",
+            slug="team/no-user-access",
+            web_url="https://github.com/team/no-user-access",
+            default_branch="main",
+            private=True,
         ),
     )
     handler = ListAvailableRepositoriesHandler(repository, github)
@@ -59,6 +70,7 @@ def test_available_repository_listing_excludes_connected_repositories_only():
         project_id=project_id, connector_id=connector_id
     )
     github.list_repositories.assert_awaited_once_with(credential)
+    assert github.has_repository_write_access.await_count == 2
 
 
 def test_available_repository_listing_rejects_missing_connector_before_loading_credential():

@@ -8,7 +8,7 @@ from uuid import UUID
 from hub.domain.errors import DomainError
 
 if TYPE_CHECKING:
-    from hub.domain.source_control.connected_repository import ConnectedRepository
+    from hub.domain.source_control.repository import ConnectedRepository
 
 
 class SourceControlProvider(StrEnum):
@@ -25,6 +25,8 @@ class SourceControlConnection:
     connected: bool = True
     installation_id: int | None = None
     account_id: int | None = None
+    github_user_id: int | None = None
+    github_user_login: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -56,6 +58,18 @@ class SourceControlConnection:
             or self.account_id < 1
         ):
             raise DomainError("GitHub account identity must be a positive stable identifier.")
+        if (self.github_user_id is None) != (self.github_user_login is None):
+            raise DomainError("Verified GitHub user ID and login must be stored together.")
+        if self.github_user_id is not None and (
+            isinstance(self.github_user_id, bool)
+            or not isinstance(self.github_user_id, int)
+            or self.github_user_id < 1
+            or not isinstance(self.github_user_login, str)
+            or not self.github_user_login.strip()
+            or self.github_user_login != self.github_user_login.strip()
+            or len(self.github_user_login) > 255
+        ):
+            raise DomainError("Verified GitHub user identity is invalid.")
         if (
             not isinstance(self.account_login, str)
             or not self.account_login.strip()
@@ -76,6 +90,8 @@ class SourceControlConnection:
         installation_id: int,
         account_id: int,
         account_login: str,
+        github_user_id: int | None = None,
+        github_user_login: str | None = None,
     ) -> "SourceControlConnection":
         if self.connected or not isinstance(connected_by, UUID):
             raise DomainError("Only a disconnected source-control connection can be reconnected.")
@@ -86,6 +102,8 @@ class SourceControlConnection:
             account_login=account_login,
             installation_id=installation_id,
             account_id=account_id,
+            github_user_id=github_user_id,
+            github_user_login=github_user_login,
         )
 
     def connect_repository(
@@ -97,7 +115,7 @@ class SourceControlConnection:
         web_url: str,
         default_branch: str,
     ) -> "ConnectedRepository":
-        from hub.domain.source_control.connected_repository import (
+        from hub.domain.source_control.repository import (
             ConnectedRepository,
             RepositorySlug,
         )

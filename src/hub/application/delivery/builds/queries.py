@@ -1,12 +1,12 @@
-"""Read one project and repository scoped build lifecycle."""
+"""Read one project and repository scoped build lifecycle.."""
 
 from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from hub.application.interfaces.delivery import BuildRepository
+from hub.application.interfaces.delivery import BuildLogReader, BuildRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.build import Build, BuildExecutionStrategy, BuildStatus
 from shared.mediator import AuthorizationMetadata, Query, query_handler
@@ -86,3 +86,79 @@ class GetBuildHandler:
         if build is None:
             raise HubApplicationError("build_not_found", "Build was not found", kind="not_found")
         return BuildResult.from_build(build)
+
+
+class BuildLogsResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    build_id: UUID
+    generation: int
+    content: str = Field(repr=False)
+
+
+class GetBuildLogsQuery(BaseModel, Query[BuildLogsResult]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.builds.get", resource="repository"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+    build_id: UUID
+
+
+@query_handler(GetBuildLogsQuery)
+class GetBuildLogsHandler:
+    def __init__(self, builds: BuildRepository, logs: BuildLogReader) -> None:
+        self._builds = builds
+        self._logs = logs
+
+    async def execute(self, query: GetBuildLogsQuery) -> BuildLogsResult:
+        build = await self._builds.get(
+            project_id=query.project_id,
+            repository_id=query.repository_id,
+            build_id=query.build_id,
+        )
+        if build is None:
+            raise HubApplicationError("build_not_found", "Build was not found", kind="not_found")
+        content = await self._logs.get_logs(
+            project_id=query.project_id,
+            repository_id=query.repository_id,
+            build_id=query.build_id,
+        )
+        return BuildLogsResult(
+            build_id=build.id,
+            generation=build.generation,
+            content=content or "",
+        )
+
+
+class ListBuildsResult(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+    items: tuple[BuildResult, ...]
+
+
+class ListBuildsQuery(BaseModel, Query[ListBuildsResult]):
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
+        action="delivery.builds.list", resource="repository"
+    )
+
+    project_id: UUID
+    repository_id: UUID
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+@query_handler(ListBuildsQuery)
+class ListBuildsHandler:
+    def __init__(self, repository: BuildRepository) -> None:
+        self._repository = repository
+
+    async def execute(self, query: ListBuildsQuery) -> ListBuildsResult:
+        builds = await self._repository.list(
+            project_id=query.project_id,
+            repository_id=query.repository_id,
+            limit=query.limit,
+        )
+        return ListBuildsResult(items=tuple(BuildResult.from_build(build) for build in builds))

@@ -15,7 +15,7 @@ from hub.application.shared.external_execution import ExternalCall
 from hub.application.source_control.repositories.provider_access import (
     get_repository_provider_access,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.source_control.connection import SourceControlProvider
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler
 

@@ -23,6 +23,7 @@ from hub.domain.delivery.specification import (
     DeploymentSpecification,
 )
 from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
+from hub.domain.hosting.onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.infrastructure.server import (
     DEPLOYMENT_SSH_USERNAME,
     CustomerServerStatus,
@@ -30,7 +31,6 @@ from hub.domain.infrastructure.server import (
     VpsInspection,
 )
 from hub.domain.infrastructure.server_configuration import ServerConfigurationStatus
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
     EnvironmentDomain,
@@ -39,8 +39,8 @@ from hub.domain.projects.environment import (
 )
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.services.service import Service
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.infra.persistence.onboarding_mapping import onboarding_from_row, onboarding_values
 
 NOW = datetime(2026, 12, 14, tzinfo=UTC)
@@ -168,6 +168,8 @@ def _fixture():
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     projects = AsyncMock()
@@ -359,6 +361,8 @@ def test_disconnect_delivery_revokes_managed_secrets_without_destroying_customer
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()

@@ -1,19 +1,19 @@
 """Project-scoped source-control and connected-repository queries."""
 
-from abc import ABC, abstractmethod
 from typing import ClassVar, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from hub.application.interfaces.source_control import (
+    GitHubInstallation,
     GitHubProvider,
     GitHubRepository,
+    SourceControlQueries,
     SourceControlRepository,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.application.shared.external_execution import ExternalCall
-from hub.application.source_control.repositories.provider_access import get_installation
 from identity.contracts import AuthenticatedPrincipal
 from shared.mediator import AuthorizationMetadata, Query, external_query_handler, query_handler
 
@@ -65,8 +65,18 @@ class ListAvailableRepositoriesHandler:
                 "The GitHub connector is disconnected",
                 kind="unavailable",
             )
-        credential = await get_installation(
-            self.repository, project_id=query.project_id, connector_id=query.connector_id
+        if integration.github_user_login is None:
+            raise HubApplicationError(
+                "connector_user_identity_unavailable",
+                "Reconnect GitHub to verify the authorizing user's repository access",
+                kind="unavailable",
+            )
+
+        github_user_login = integration.github_user_login
+        credential = (
+            GitHubInstallation(integration.installation_id)
+            if integration.installation_id is not None
+            else None
         )
         if credential is None:
             raise HubApplicationError(
@@ -81,13 +91,15 @@ class ListAvailableRepositoriesHandler:
 
         async def invoke() -> ListAvailableRepositoriesResult:
             repositories = await github.list_repositories(credential)
-            return ListAvailableRepositoriesResult(
-                items=tuple(
-                    self._result(repository)
-                    for repository in repositories
-                    if repository.provider_repository_id not in connected_ids
-                )
-            )
+            available: list[AvailableRepositoryResult] = []
+            for provider_repository in repositories:
+                if provider_repository.provider_repository_id in connected_ids:
+                    continue
+                if await github.has_repository_write_access(
+                    credential, provider_repository.slug, github_user_login
+                ):
+                    available.append(self._result(provider_repository))
+            return ListAvailableRepositoriesResult(items=tuple(available))
 
         return ExternalCall(invoke)
 
@@ -116,13 +128,6 @@ class GetRepositoryResult(BaseModel):
     connected: bool
 
 
-class GetRepositoryReader(ABC):
-    @abstractmethod
-    async def get_repository(
-        self, *, project_id: UUID, repository_id: UUID
-    ) -> GetRepositoryResult | None: ...
-
-
 class GetRepositoryQuery(BaseModel, Query[GetRepositoryResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
@@ -135,7 +140,7 @@ class GetRepositoryQuery(BaseModel, Query[GetRepositoryResult]):
 
 @query_handler(GetRepositoryQuery)
 class GetRepositoryHandler:
-    def __init__(self, repository: GetRepositoryReader) -> None:
+    def __init__(self, repository: SourceControlQueries) -> None:
         self.repository = repository
 
     async def execute(self, query: GetRepositoryQuery) -> GetRepositoryResult:
@@ -170,17 +175,6 @@ class ListRepositoriesResult(BaseModel):
     items: tuple[RepositoryDetails, ...]
 
 
-class ListRepositoriesReader(ABC):
-    @abstractmethod
-    async def list_repositories(
-        self,
-        *,
-        project_id: UUID,
-        user_id: UUID,
-        visibility: Literal["all", "assigned"],
-    ) -> ListRepositoriesResult: ...
-
-
 class ListRepositoriesQuery(BaseModel, Query[ListRepositoriesResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
@@ -193,9 +187,7 @@ class ListRepositoriesQuery(BaseModel, Query[ListRepositoriesResult]):
 
 @query_handler(ListRepositoriesQuery)
 class ListRepositoriesHandler:
-    def __init__(
-        self, repository: ListRepositoriesReader, principal: AuthenticatedPrincipal
-    ) -> None:
+    def __init__(self, repository: SourceControlQueries, principal: AuthenticatedPrincipal) -> None:
         self.repository, self.principal = repository, principal
 
     async def execute(self, query: ListRepositoriesQuery) -> ListRepositoriesResult:
@@ -219,13 +211,6 @@ class ListRepositoryMembersResult(BaseModel):
     items: tuple[RepositoryMemberResult, ...]
 
 
-class ListRepositoryMembersReader(ABC):
-    @abstractmethod
-    async def list_repository_members(
-        self, *, project_id: UUID, repository_id: UUID
-    ) -> ListRepositoryMembersResult | None: ...
-
-
 class ListRepositoryMembersQuery(BaseModel, Query[ListRepositoryMembersResult]):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     authorization: ClassVar[AuthorizationMetadata] = AuthorizationMetadata(
@@ -238,7 +223,7 @@ class ListRepositoryMembersQuery(BaseModel, Query[ListRepositoryMembersResult]):
 
 @query_handler(ListRepositoryMembersQuery)
 class ListRepositoryMembersHandler:
-    def __init__(self, repository: ListRepositoryMembersReader) -> None:
+    def __init__(self, repository: SourceControlQueries) -> None:
         self.repository = repository
 
     async def execute(self, query: ListRepositoryMembersQuery) -> ListRepositoryMembersResult:

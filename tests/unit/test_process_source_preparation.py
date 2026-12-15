@@ -10,7 +10,7 @@ from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.interfaces.source_preparation import SourcePreparationClaim
 from hub.application.source_control.source.process import ProcessSourcePreparationHandler
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.domain.source_control.connected_repository import RepositorySlug
+from hub.domain.source_control.repository import RepositorySlug
 from hub.domain.source_control.source_preparation import SourcePreparation
 from hub.infra.source_control.archive import ZipSourceArchiveInspector
 

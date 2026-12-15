@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 from test_foundation_postgres import async_engine_for
 
-from hub.application.infrastructure.terraform.disconnect_terraform_stack import (
+from hub.application.infrastructure.terraform.disconnect import (
     DisconnectTerraformStackCommand,
 )
 from hub.application.interfaces.infrastructure import TerraformPlanArtifact

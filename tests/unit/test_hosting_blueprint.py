@@ -15,6 +15,10 @@ from hub.application.hosting.accept_merged_configuration import (
     AcceptMergedConfigurationCommand,
     AcceptMergedConfigurationHandler,
 )
+from hub.application.hosting.onboarding import (
+    GetProjectOnboardingHandler,
+    GetProjectOnboardingQuery,
+)
 from hub.application.hosting.propose_hosting_configuration import (
     ProposeHostingConfigurationCommand,
     ProposeHostingConfigurationHandler,
@@ -28,10 +32,6 @@ from hub.application.interfaces.delivery import (
     GitHubPullRequestReviewStatus,
 )
 from hub.application.interfaces.source_control import GitHubInstallation
-from hub.application.onboarding.get_project_onboarding import (
-    GetProjectOnboardingHandler,
-    GetProjectOnboardingQuery,
-)
 from hub.application.projects.create_project import (
     CreateProjectCommand,
     CreateProjectHandler,
@@ -53,12 +53,12 @@ from hub.domain.hosting.blueprint import (
     FASTAPI_VPS_POSTGRESQL_V1_2,
     HostingBlueprintParameters,
 )
+from hub.domain.hosting.onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.infrastructure.server import CustomerVps, VpsInspection
 from hub.domain.infrastructure.server_configuration import (
     ServerConfigurationOperation,
     ServerConfigurationStatus,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.organizations.organization import Organization
 from hub.domain.projects.environment import (
     Environment,
@@ -69,8 +69,8 @@ from hub.domain.projects.environment import (
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import ProjectQuotaConfiguration
 from hub.domain.services.service import Service
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.source_preparation import SourceInspection, SourcePreparationStatus
 from hub.infra.hosting.renderer import (
     FastApiVpsHostingConfigurationRenderer,
@@ -1083,6 +1083,8 @@ def test_configuration_proposal_publishes_files_and_persists_pull_request_progre
         user_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()
@@ -1189,6 +1191,8 @@ def test_merged_configuration_is_accepted_only_after_a_current_head_approval():
         user_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations.get_installation.return_value = GitHubInstallation(installation_id=456)
     github = AsyncMock()

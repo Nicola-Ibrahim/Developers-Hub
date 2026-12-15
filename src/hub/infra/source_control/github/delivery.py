@@ -26,11 +26,14 @@ from hub.application.interfaces.source_control import (
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
-from hub.infra.source_control.github.configuration import (
-    _DEVELOPERS_HUB_BUILD_TITLE,
-    _DEVELOPERS_HUB_DEPLOYMENT_TITLE,
-    _MAX_GITHUB_LIST_PAGES,
+
+_DEVELOPERS_HUB_BUILD_TITLE = re.compile(
+    r"Developers-Hub build ([0-9a-fA-F-]{36}) ([0-9a-fA-F-]{36})\Z"
 )
+_DEVELOPERS_HUB_DEPLOYMENT_TITLE = re.compile(
+    r"Developers-Hub deploy ([0-9a-fA-F-]{36}) ([0-9a-fA-F-]{36})\Z"
+)
+_MAX_GITHUB_LIST_PAGES = 100
 
 
 class GitHubDeliveryOperations(GitHubOperations):
@@ -43,22 +46,22 @@ class GitHubDeliveryOperations(GitHubOperations):
             )
         rows: list[GitHubPullRequest] = []
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential,
                 "GET",
                 f"/repos/{repository}/pulls",
                 params={"state": state, "per_page": 100, "page": page},
             )
             if not isinstance(data, list):
-                raise self._invalid_response()
+                raise self.client.invalid_response()
             for item in data:
                 if not isinstance(item, dict):
-                    raise self._invalid_response()
-                rows.append(self._pull_request(item))
+                    raise self.client.invalid_response()
+                rows.append(self.client.pull_request(item))
             if len(data) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         return tuple(rows)
 
     async def list_branches(
@@ -66,30 +69,30 @@ class GitHubDeliveryOperations(GitHubOperations):
     ) -> tuple[GitHubBranch, ...]:
         branches: list[GitHubBranch] = []
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential,
                 "GET",
                 f"/repos/{repository}/branches",
                 params={"per_page": 100, "page": page},
             )
             if not isinstance(data, list):
-                raise self._invalid_response()
+                raise self.client.invalid_response()
             for item in data:
                 if not isinstance(item, dict):
-                    raise self._invalid_response()
+                    raise self.client.invalid_response()
                 commit = item.get("commit")
                 if not isinstance(commit, dict):
-                    raise self._invalid_response()
-                sha = self._required_string(commit.get("sha"))
+                    raise self.client.invalid_response()
+                sha = self.client.required_string(commit.get("sha"))
                 if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
-                    raise self._invalid_response()
+                    raise self.client.invalid_response()
                 branches.append(
-                    GitHubBranch(name=self._required_string(item.get("name")), commit_sha=sha)
+                    GitHubBranch(name=self.client.required_string(item.get("name")), commit_sha=sha)
                 )
             if len(data) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         return tuple(branches)
 
     async def get_pull_request(
@@ -99,8 +102,8 @@ class GitHubDeliveryOperations(GitHubOperations):
             raise HubApplicationError(
                 "pull_request_invalid", "Pull request number is invalid", kind="invalid"
             )
-        data = await self._request(credential, "GET", f"/repos/{repository}/pulls/{number}")
-        return GitHubTransport._pull_request(self._object(data))
+        data = await self.client.request(credential, "GET", f"/repos/{repository}/pulls/{number}")
+        return GitHubTransport.pull_request(self.client.response_object(data))
 
     async def get_pull_request_review_status(
         self, credential: GitHubInstallation, repository: str, number: int
@@ -109,32 +112,32 @@ class GitHubDeliveryOperations(GitHubOperations):
             raise HubApplicationError(
                 "pull_request_invalid", "Pull request number is invalid", kind="invalid"
             )
-        row = self._object(
-            await self._request(credential, "GET", f"/repos/{repository}/pulls/{number}")
+        row = self.client.response_object(
+            await self.client.request(credential, "GET", f"/repos/{repository}/pulls/{number}")
         )
-        pull_request = self._pull_request(row)
+        pull_request = self.client.pull_request(row)
         base = row.get("base")
         base_branch = base.get("ref") if isinstance(base, dict) else None
         merged = row.get("merged")
         if not isinstance(base_branch, str) or not base_branch or not isinstance(merged, bool):
-            raise self._invalid_response()
+            raise self.client.invalid_response()
         if merged and pull_request.state != "closed":
-            raise self._invalid_response()
+            raise self.client.invalid_response()
 
         latest_reviews: dict[str, tuple[datetime, int, str, str | None]] = {}
         sequence = 0
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential,
                 "GET",
                 f"/repos/{repository}/pulls/{number}/reviews",
                 params={"per_page": 100, "page": page},
             )
             if not isinstance(data, list):
-                raise self._invalid_response()
+                raise self.client.invalid_response()
             for review in data:
                 if not isinstance(review, dict):
-                    raise self._invalid_response()
+                    raise self.client.invalid_response()
                 reviewer = review.get("user")
                 login = reviewer.get("login") if isinstance(reviewer, dict) else None
                 state = review.get("state")
@@ -143,11 +146,11 @@ class GitHubDeliveryOperations(GitHubOperations):
                 if not isinstance(state, str) or (
                     commit_id is not None and not isinstance(commit_id, str)
                 ):
-                    raise self._invalid_response()
+                    raise self.client.invalid_response()
                 sequence += 1
                 if not isinstance(login, str) or not login or submitted_at is None:
                     continue
-                submitted = self._datetime(submitted_at)
+                submitted = self.client.datetime(submitted_at)
                 login = login.casefold()
                 previous = latest_reviews.get(login)
                 if previous is None or (submitted, sequence) > (previous[0], previous[1]):
@@ -155,7 +158,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             if len(data) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         approved_count = sum(
             state == "APPROVED" and commit_id == pull_request.head_commit_sha
             for _, _, state, commit_id in latest_reviews.values()
@@ -177,18 +180,18 @@ class GitHubDeliveryOperations(GitHubOperations):
     ) -> tuple[GitHubWorkflow, ...]:
         rows: list[GitHubWorkflow] = []
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential,
                 "GET",
                 f"/repos/{repository}/actions/workflows",
                 params={"per_page": 100, "page": page},
             )
-            items = self._items(data, "workflows")
+            items = self.client.response_items(data, "workflows")
             rows.extend(self._workflow(row) for row in items)
             if len(items) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         return tuple(rows)
 
     async def list_workflow_runs(
@@ -201,34 +204,36 @@ class GitHubDeliveryOperations(GitHubOperations):
         )
         rows: list[GitHubWorkflowRun] = []
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential, "GET", path, params={"per_page": 100, "page": page}
             )
-            items = self._items(data, "workflow_runs")
+            items = self.client.response_items(data, "workflow_runs")
             rows.extend(self._workflow_run(row) for row in items)
             if len(items) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         return tuple(rows)
 
     async def get_workflow_run(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> GitHubWorkflowRun:
-        data = await self._request(credential, "GET", f"/repos/{repository}/actions/runs/{run_id}")
-        return self._workflow_run(self._object(data))
+        data = await self.client.request(
+            credential, "GET", f"/repos/{repository}/actions/runs/{run_id}"
+        )
+        return self._workflow_run(self.client.response_object(data))
 
     async def get_workflow_logs(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> tuple[tuple[str, str], ...]:
-        client, headers = await self._client(credential, follow_redirects=True)
+        client, headers = await self.client.authenticated_client(credential, follow_redirects=True)
         chunks: list[bytes] = []
         size = 0
         async with client:
             async with client.stream(
                 "GET", f"/repos/{repository}/actions/runs/{run_id}/logs", headers=headers
             ) as response:
-                self._check(response)
+                self.client.check_response(response)
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
                     if size > 25_000_000:
@@ -257,7 +262,7 @@ class GitHubDeliveryOperations(GitHubOperations):
                     logs.append((name, data.decode("utf-8", errors="replace")))
                 return tuple(logs)
         except (BadZipFile, OSError) as error:
-            raise self._invalid_response() from error
+            raise self.client.invalid_response() from error
 
     async def trigger_workflow(
         self,
@@ -267,7 +272,7 @@ class GitHubDeliveryOperations(GitHubOperations):
         branch: str,
         inputs: dict[str, str],
     ) -> None:
-        await self._request(
+        await self.client.request(
             credential,
             "PUT",
             f"/repos/{repository}/actions/workflows/{workflow_id}/dispatches",
@@ -278,7 +283,7 @@ class GitHubDeliveryOperations(GitHubOperations):
     async def retry_workflow(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> None:
-        await self._request(
+        await self.client.request(
             credential,
             "POST",
             f"/repos/{repository}/actions/runs/{run_id}/rerun",
@@ -288,7 +293,7 @@ class GitHubDeliveryOperations(GitHubOperations):
     async def cancel_workflow(
         self, credential: GitHubInstallation, repository: str, run_id: str
     ) -> None:
-        await self._request(
+        await self.client.request(
             credential,
             "POST",
             f"/repos/{repository}/actions/runs/{run_id}/cancel",
@@ -311,7 +316,9 @@ class GitHubDeliveryOperations(GitHubOperations):
         base = f"/repos/{quote(owner, safe='')}/{quote(repository_name, safe='')}"
         environment_path = f"{base}/environments/{quote(environment.name, safe='')}"
         try:
-            existing = self._object(await self._request(credential, "GET", environment_path))
+            existing = self.client.response_object(
+                await self.client.request(credential, "GET", environment_path)
+            )
         except HubApplicationError as error:
             if error.code != "provider_resource_not_found":
                 raise
@@ -350,7 +357,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             }
             if existing is not None and isinstance(existing.get("deployment_branch_policy"), dict):
                 payload["deployment_branch_policy"] = existing["deployment_branch_policy"]
-            await self._request(
+            await self.client.request(
                 credential,
                 "PUT",
                 environment_path,
@@ -360,7 +367,9 @@ class GitHubDeliveryOperations(GitHubOperations):
 
         if environment.name == "production":
             try:
-                configured = self._object(await self._request(credential, "GET", environment_path))
+                configured = self.client.response_object(
+                    await self.client.request(credential, "GET", environment_path)
+                )
             except HubApplicationError as error:
                 if error.code != "provider_resource_not_found":
                     raise
@@ -381,8 +390,8 @@ class GitHubDeliveryOperations(GitHubOperations):
                     kind="conflict",
                 )
 
-        public_key_response = self._object(
-            await self._request(
+        public_key_response = self.client.response_object(
+            await self.client.request(
                 credential,
                 "GET",
                 f"{environment_path}/secrets/public-key",
@@ -396,13 +405,13 @@ class GitHubDeliveryOperations(GitHubOperations):
             public_key_bytes = base64.b64decode(public_key, validate=True)
             sealed_box = SealedBox(PublicKey(public_key_bytes))
         except (KeyError, TypeError, ValueError) as error:
-            raise self._invalid_response() from error
+            raise self.client.invalid_response() from error
 
         for secret in environment.secrets:
             encrypted_value = base64.b64encode(
                 sealed_box.encrypt(secret.value.encode("utf-8"))
             ).decode("ascii")
-            await self._request(
+            await self.client.request(
                 credential,
                 "PUT",
                 f"{environment_path}/secrets/{quote(secret.name, safe='')}",
@@ -433,7 +442,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             f"/repos/{quote(owner, safe='')}/{quote(repository_name, safe='')}"
             f"/environments/{quote(environment, safe='')}/secrets/{quote(secret_name, safe='')}"
         )
-        await self._request(credential, "DELETE", path, expected={204, 404})
+        await self.client.request(credential, "DELETE", path, expected={204, 404})
 
     @staticmethod
     def _repository_path(repository: str) -> tuple[str, str]:
@@ -460,7 +469,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return []
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         reviewer_rule = next(
             (
                 rule
@@ -473,11 +482,11 @@ class GitHubDeliveryOperations(GitHubOperations):
         if reviewers is None:
             return []
         if not isinstance(reviewers, list):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         normalized: list[dict[str, object]] = []
         for reviewer in reviewers:
             if not isinstance(reviewer, dict) or not isinstance(reviewer.get("reviewer"), dict):
-                raise GitHubTransport._invalid_response()
+                raise GitHubTransport.invalid_response()
             reviewer_type = reviewer.get("type")
             reviewer_id = reviewer["reviewer"].get("id")
             if (
@@ -486,7 +495,7 @@ class GitHubDeliveryOperations(GitHubOperations):
                 or not isinstance(reviewer_id, int)
                 or reviewer_id < 1
             ):
-                raise GitHubTransport._invalid_response()
+                raise GitHubTransport.invalid_response()
             normalized.append({"type": reviewer_type, "id": reviewer_id})
         return normalized
 
@@ -496,7 +505,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return False
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         reviewer_rule = next(
             (
                 rule
@@ -509,7 +518,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return False
         prevent = reviewer_rule.get("prevent_self_review")
         if not isinstance(prevent, bool):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         return prevent
 
     @staticmethod
@@ -518,7 +527,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             return 0
         protection_rules = existing.get("protection_rules", [])
         if not isinstance(protection_rules, list):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         wait_rule = next(
             (
                 rule
@@ -533,7 +542,7 @@ class GitHubDeliveryOperations(GitHubOperations):
             or not isinstance(wait_timer, int)
             or not 0 <= wait_timer <= 43_200
         ):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         return wait_timer
 
     async def list_deployments(
@@ -541,19 +550,19 @@ class GitHubDeliveryOperations(GitHubOperations):
     ) -> tuple[GitHubDeployment, ...]:
         rows: list[GitHubDeployment] = []
         for page in range(1, _MAX_GITHUB_LIST_PAGES + 1):
-            data = await self._request(
+            data = await self.client.request(
                 credential,
                 "GET",
                 f"/repos/{repository}/deployments",
                 params={"per_page": 100, "page": page},
             )
             if not isinstance(data, list):
-                raise self._invalid_response()
+                raise self.client.invalid_response()
             for item in data:
                 if not isinstance(item, dict):
-                    raise self._invalid_response()
-                deployment_id = self._identifier(item.get("id"))
-                statuses = await self._request(
+                    raise self.client.invalid_response()
+                deployment_id = self.client.identifier(item.get("id"))
+                statuses = await self.client.request(
                     credential,
                     "GET",
                     f"/repos/{repository}/deployments/{deployment_id}/statuses",
@@ -564,18 +573,18 @@ class GitHubDeliveryOperations(GitHubOperations):
             if len(data) < 100:
                 break
         else:
-            raise self._list_too_large()
+            raise self.client.list_too_large()
         return tuple(rows)
 
     async def get_deployment(
         self, credential: GitHubInstallation, repository: str, deployment_id: str
     ) -> GitHubDeployment:
-        item = self._object(
-            await self._request(
+        item = self.client.response_object(
+            await self.client.request(
                 credential, "GET", f"/repos/{repository}/deployments/{deployment_id}"
             )
         )
-        statuses = await self._request(
+        statuses = await self.client.request(
             credential,
             "GET",
             f"/repos/{repository}/deployments/{deployment_id}/statuses",
@@ -587,16 +596,16 @@ class GitHubDeliveryOperations(GitHubOperations):
     @classmethod
     def _workflow(cls, row: dict[str, object]) -> GitHubWorkflow:
         return GitHubWorkflow(
-            id=GitHubTransport._identifier(row.get("id")),
-            name=GitHubTransport._string(row.get("name")),
-            path=GitHubTransport._string(row.get("path")),
-            state=GitHubTransport._string(row.get("state")),
-            html_url=GitHubTransport._https(row.get("html_url")),
+            id=GitHubTransport.identifier(row.get("id")),
+            name=GitHubTransport.string(row.get("name")),
+            path=GitHubTransport.string(row.get("path")),
+            state=GitHubTransport.string(row.get("state")),
+            html_url=GitHubTransport.https(row.get("html_url")),
         )
 
     @classmethod
     def _workflow_run(cls, row: dict[str, object]) -> GitHubWorkflowRun:
-        display_title = GitHubTransport._optional_string(row.get("display_title"))
+        display_title = GitHubTransport.optional_string(row.get("display_title"))
         operation_id = None
         build_id = None
         deployment_id = None
@@ -615,104 +624,104 @@ class GitHubDeliveryOperations(GitHubOperations):
                     except ValueError:
                         pass
         return GitHubWorkflowRun(
-            id=GitHubTransport._identifier(row.get("id")),
-            workflow_id=GitHubTransport._identifier(row.get("workflow_id")),
-            workflow_name=GitHubTransport._string(row.get("name")),
+            id=GitHubTransport.identifier(row.get("id")),
+            workflow_id=GitHubTransport.identifier(row.get("workflow_id")),
+            workflow_name=GitHubTransport.string(row.get("name")),
             display_title=display_title,
             operation_id=operation_id,
             build_id=build_id,
             deployment_id=deployment_id,
-            status=GitHubTransport._string(row.get("status")),
-            conclusion=GitHubTransport._optional_string(row.get("conclusion")),
-            event=GitHubTransport._string(row.get("event")),
-            branch=GitHubTransport._string(row.get("head_branch")),
-            commit_sha=GitHubTransport._string(row.get("head_sha")),
-            web_url=GitHubTransport._https(row.get("html_url")),
-            created_at=GitHubTransport._datetime(row.get("created_at")),
-            updated_at=GitHubTransport._datetime(row.get("updated_at")),
+            status=GitHubTransport.string(row.get("status")),
+            conclusion=GitHubTransport.optional_string(row.get("conclusion")),
+            event=GitHubTransport.string(row.get("event")),
+            branch=GitHubTransport.string(row.get("head_branch")),
+            commit_sha=GitHubTransport.string(row.get("head_sha")),
+            web_url=GitHubTransport.https(row.get("html_url")),
+            created_at=GitHubTransport.datetime(row.get("created_at")),
+            updated_at=GitHubTransport.datetime(row.get("updated_at")),
         )
 
     @classmethod
     def _deployment(cls, row: dict[str, object], latest: dict[str, object]) -> GitHubDeployment:
-        created_at = GitHubTransport._datetime(row.get("created_at"))
+        created_at = GitHubTransport.datetime(row.get("created_at"))
         developers_hub = None
         customer_deployment = None
         payload = row.get("payload")
         if isinstance(payload, dict) and "developers_hub" in payload:
             raw_reference = payload["developers_hub"]
             if not isinstance(raw_reference, dict):
-                raise GitHubTransport._invalid_response()
+                raise GitHubTransport.invalid_response()
             try:
                 if "deployment_id" in raw_reference:
                     customer_deployment = GitHubExternalDeploymentReference(
                         operation_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("operation_id"))
+                            GitHubTransport.required_string(raw_reference.get("operation_id"))
                         ),
                         deployment_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("deployment_id"))
+                            GitHubTransport.required_string(raw_reference.get("deployment_id"))
                         ),
                         build_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("build_id"))
+                            GitHubTransport.required_string(raw_reference.get("build_id"))
                         ),
-                        workflow_run_id=GitHubTransport._optional_string(
+                        workflow_run_id=GitHubTransport.optional_string(
                             raw_reference.get("workflow_run_id")
                         ),
                         environment_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("environment_id"))
+                            GitHubTransport.required_string(raw_reference.get("environment_id"))
                         ),
-                        image_digest=GitHubTransport._required_string(
+                        image_digest=GitHubTransport.required_string(
                             raw_reference.get("image_digest")
                         ),
-                        endpoint_url=GitHubTransport._required_string(
+                        endpoint_url=GitHubTransport.required_string(
                             raw_reference.get("endpoint_url")
                         ),
-                        source_commit_sha=GitHubTransport._required_string(
+                        source_commit_sha=GitHubTransport.required_string(
                             raw_reference.get("source_commit_sha")
                         ),
-                        configuration_digest=GitHubTransport._required_string(
+                        configuration_digest=GitHubTransport.required_string(
                             raw_reference.get("configuration_digest")
                         ),
-                        configuration_commit_sha=GitHubTransport._required_string(
+                        configuration_commit_sha=GitHubTransport.required_string(
                             raw_reference.get("configuration_commit_sha")
                         ),
                     )
                 else:
                     developers_hub = GitHubDeploymentReference(
                         operation_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("operation_id"))
+                            GitHubTransport.required_string(raw_reference.get("operation_id"))
                         ),
                         build_id=UUID(
-                            GitHubTransport._required_string(raw_reference.get("build_id"))
+                            GitHubTransport.required_string(raw_reference.get("build_id"))
                         ),
-                        workflow_run_id=GitHubTransport._optional_string(
+                        workflow_run_id=GitHubTransport.optional_string(
                             raw_reference.get("workflow_run_id")
                         ),
-                        source_commit_sha=GitHubTransport._required_string(
+                        source_commit_sha=GitHubTransport.required_string(
                             raw_reference.get("source_commit_sha")
                         ),
-                        configuration_digest=GitHubTransport._required_string(
+                        configuration_digest=GitHubTransport.required_string(
                             raw_reference.get("configuration_digest")
                         ),
-                        configuration_commit_sha=GitHubTransport._optional_string(
+                        configuration_commit_sha=GitHubTransport.optional_string(
                             raw_reference.get("configuration_commit_sha")
                         ),
-                        image_digest=GitHubTransport._optional_string(
+                        image_digest=GitHubTransport.optional_string(
                             raw_reference.get("image_digest")
                         ),
                     )
             except ValueError as error:
-                raise GitHubTransport._invalid_response() from error
+                raise GitHubTransport.invalid_response() from error
         return GitHubDeployment(
-            id=GitHubTransport._identifier(row.get("id")),
-            environment=GitHubTransport._required_string(row.get("environment")),
-            state=GitHubTransport._required_string(latest.get("state"))
+            id=GitHubTransport.identifier(row.get("id")),
+            environment=GitHubTransport.required_string(row.get("environment")),
+            state=GitHubTransport.required_string(latest.get("state"))
             if latest.get("state")
             else "queued",
-            ref=GitHubTransport._string(row.get("ref")),
-            commit_sha=GitHubTransport._string(row.get("sha")),
-            web_url=GitHubTransport._optional_https(latest.get("target_url")),
+            ref=GitHubTransport.string(row.get("ref")),
+            commit_sha=GitHubTransport.string(row.get("sha")),
+            web_url=GitHubTransport.optional_https(latest.get("target_url")),
             created_at=created_at,
-            updated_at=GitHubTransport._datetime(latest.get("created_at"))
+            updated_at=GitHubTransport.datetime(latest.get("created_at"))
             if latest.get("created_at")
             else created_at,
             developers_hub=developers_hub,

@@ -17,8 +17,8 @@ from hub.domain.delivery.specification import (
     DeploymentSpecification,
 )
 from hub.domain.services.active_release import ActiveServiceRelease
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 
 
 def specification(*, port: int = 8000) -> DeploymentSpecification:

@@ -7,7 +7,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from hub.application.delivery.builds.process_customer_build import CustomerWorkflowBuildWorker
-from hub.application.delivery.builds.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.delivery.builds.request import RequestBuildCommand, RequestBuildHandler
 from hub.application.delivery.deployments.process_customer_deployment import (
     CustomerWorkflowDeploymentWorker,
 )
@@ -35,7 +35,7 @@ from hub.application.hosting.select_hosting_blueprint import (
     SelectHostingBlueprintCommand,
     SelectHostingBlueprintHandler,
 )
-from hub.application.infrastructure.servers.configure_server import (
+from hub.application.infrastructure.servers.configure import (
     ConfigureServerCommand,
     ConfigureServerHandler,
 )
@@ -59,11 +59,11 @@ from hub.application.source_control.source.preparation import (
 from hub.application.source_control.source.process import ProcessSourcePreparationHandler
 from hub.domain.delivery.deployment import ApplicationEndpoint, DeploymentStatus
 from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL_V1_2
+from hub.domain.hosting.onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.infrastructure.server import CustomerServerStatus, CustomerVps, VpsInspection
 from hub.domain.infrastructure.server_configuration import (
     ServerConfigurationStatus,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding, ProjectOnboardingStage
 from hub.domain.projects.environment import (
     Environment,
     EnvironmentLifetime,
@@ -71,8 +71,8 @@ from hub.domain.projects.environment import (
 )
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.services.service import Service
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.source_preparation import SourcePreparation
 from hub.infra.hosting.renderer import FastApiVpsHostingConfigurationRenderer
 from hub.infra.source_control.archive import ZipSourceArchiveInspector
@@ -498,6 +498,8 @@ class IntegrationStore:
             self.scenario.user_id,
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
 
     async def get_installation(self, *, project_id, connector_id):

@@ -29,6 +29,10 @@ from hub.application.hosting.list_hosting_blueprints import (
     HostingBlueprintResult,
     ListHostingBlueprintsQuery,
 )
+from hub.application.hosting.onboarding import (
+    GetProjectOnboardingQuery,
+    ProjectOnboardingResult,
+)
 from hub.application.hosting.propose_hosting_configuration import (
     ProposeHostingConfigurationCommand,
     ProposeHostingConfigurationResult,
@@ -36,10 +40,6 @@ from hub.application.hosting.propose_hosting_configuration import (
 from hub.application.hosting.select_hosting_blueprint import (
     SelectHostingBlueprintCommand,
     SelectHostingBlueprintResult,
-)
-from hub.application.onboarding.get_project_onboarding import (
-    GetProjectOnboardingQuery,
-    ProjectOnboardingResult,
 )
 from hub.contracts import HubFacade
 

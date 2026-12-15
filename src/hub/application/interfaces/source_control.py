@@ -11,9 +11,19 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from hub.domain.delivery.source_revision import SourceRevision
-from hub.domain.source_control.connected_repository import ConnectedRepository
 from hub.domain.source_control.connection import SourceControlConnection
+from hub.domain.source_control.repository import ConnectedRepository
 from hub.domain.source_control.repository_access import RepositoryAccess
+
+if TYPE_CHECKING:
+    from hub.application.source_control.connections.queries import (
+        ListSourceControlConnectionsResult,
+    )
+    from hub.application.source_control.repositories.queries import (
+        GetRepositoryResult,
+        ListRepositoriesResult,
+        ListRepositoryMembersResult,
+    )
 
 MAX_SOURCE_ARCHIVE_BYTES = 50_000_000
 MAX_SOURCE_IMPORT_CONTENT_BYTES = 50_000_000
@@ -49,6 +59,24 @@ class GitHubInstallationAccount:
     login: str
     suspended: bool
     account_type: Literal["User", "Organization"]
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubAuthorizedUser:
+    user_id: int
+    login: str
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.user_id, bool)
+            or not isinstance(self.user_id, int)
+            or self.user_id < 1
+            or not isinstance(self.login, str)
+            or not self.login.strip()
+            or self.login != self.login.strip()
+            or len(self.login) > 255
+        ):
+            raise ValueError("GitHub authorized user identity is invalid.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,18 +222,13 @@ class SourceControlRepository(ABC):
     async def disconnect_source_control(self, integration: SourceControlConnection) -> bool: ...
 
     @abstractmethod
-    async def get_installation(
-        self, *, project_id: UUID, connector_id: UUID
-    ) -> GitHubInstallation | None: ...
-
-    @abstractmethod
     async def get_source_control_connection(
-        self, *, project_id: UUID, connector_id: UUID
+        self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> SourceControlConnection | None: ...
 
     @abstractmethod
     async def list_repositories_for_connector(
-        self, *, project_id: UUID, connector_id: UUID
+        self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> tuple[ConnectedRepository, ...]: ...
 
     @abstractmethod
@@ -248,6 +271,34 @@ class SourceControlRepository(ABC):
     ) -> None: ...
 
 
+class SourceControlQueries(ABC):
+    """CQRS read contract for source-control connection and repository views."""
+
+    @abstractmethod
+    async def list_source_control_connections(
+        self, *, project_id: UUID
+    ) -> ListSourceControlConnectionsResult: ...
+
+    @abstractmethod
+    async def get_repository(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> GetRepositoryResult | None: ...
+
+    @abstractmethod
+    async def list_repositories(
+        self,
+        *,
+        project_id: UUID,
+        user_id: UUID,
+        visibility: Literal["all", "assigned"],
+    ) -> ListRepositoriesResult: ...
+
+    @abstractmethod
+    async def list_repository_members(
+        self, *, project_id: UUID, repository_id: UUID
+    ) -> ListRepositoryMembersResult | None: ...
+
+
 class GitHubProvider(Protocol):
     @abstractmethod
     async def verify_installation(self, installation_id: int) -> GitHubInstallationAccount: ...
@@ -255,6 +306,11 @@ class GitHubProvider(Protocol):
     @abstractmethod
     async def verify_authorized_installation(
         self, *, code: str, verifier: str, installation_id: int
+    ) -> GitHubAuthorizedUser | None: ...
+
+    @abstractmethod
+    async def has_repository_write_access(
+        self, installation: GitHubInstallation, repository: str, username: str
     ) -> bool: ...
 
     @abstractmethod

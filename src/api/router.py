@@ -8,8 +8,8 @@ from api.health.routes import router as health_router
 from api.hub.catalog.routes import router as catalog_router
 from api.hub.delivery.routes import router as delivery_router
 from api.hub.environments.routes import router as environments_router
+from api.hub.hosting.routes import router as onboarding_router
 from api.hub.infrastructure.routes import router as infrastructure_router
-from api.hub.onboarding.routes import router as onboarding_router
 from api.hub.operations.routes import router as operations_router
 from api.hub.organizations.routes import router as organizations_router
 from api.hub.projects.routes import router as projects_router

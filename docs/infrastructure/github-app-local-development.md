@@ -33,6 +33,6 @@ The API and worker need the App ID and private key to mint installation tokens. 
 4. Choose **Connect GitHub**. GitHub opens the App installation page; select an account and repositories.
 5. GitHub returns to Ownlayer, which verifies the installation with the App JWT and starts GitHub user authorization using PKCE.
 6. Approve access. Ownlayer verifies the user and that the selected installation is available to that user, then returns to the project.
-7. List available repositories, connect one or more, and disconnect the connector to verify repository access is revoked.
+7. List available repositories, connect one or more, and disconnect the connector to verify repository access is revoked. Ownlayer checks the authorizing GitHub user’s permission on each repository and only offers or connects repositories where that user has write, maintain, or administrator access. The installation token alone does not grant the user authority to associate every installed repository.
 
 The browser session must remain active in the same browser throughout the redirects. State is single-use, expires after ten minutes, and is bound to the project, Ownlayer user, and browser session.

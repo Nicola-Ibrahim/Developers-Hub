@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from conftest import add_test_organization_member
-from dishka import Scope, SourceControlProvider, provide
+from dishka import Provider, Scope, provide
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -249,7 +249,7 @@ def test_shared_policy_denies_identity_and_platform_without_fallback(
                 raise AuthorizationUnavailable()
             return AuthorizationDecision(False, "authorization-v1")
 
-    class Bindings(SourceControlProvider):
+    class Bindings(Provider):
         @provide(scope=Scope.APP, override=True)
         def decisions(self) -> AuthorizationDecisionPort:
             return Decisions()

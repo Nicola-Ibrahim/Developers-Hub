@@ -26,7 +26,7 @@ from hub.domain.delivery.specification import (
     DeploymentSpecification,
 )
 from hub.domain.hosting.blueprint import FASTAPI_VPS_POSTGRESQL, HostingBlueprintParameters
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.domain.projects.environment import (
     Environment,
     EnvironmentDomain,

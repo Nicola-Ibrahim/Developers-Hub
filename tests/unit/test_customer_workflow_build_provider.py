@@ -19,8 +19,8 @@ from hub.domain.delivery.specification import (
     ApplicationResources,
     DeploymentSpecification,
 )
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.infra.delivery.github_actions_build import GitHubActionsBuildProvider
 
 NOW = datetime(2026, 12, 12, tzinfo=UTC)
@@ -86,6 +86,8 @@ class SourceControlRepositoryFake:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
 
     async def get_installation(self, *, project_id, connector_id):

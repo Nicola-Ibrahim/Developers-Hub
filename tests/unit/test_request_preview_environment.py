@@ -25,8 +25,8 @@ from hub.domain.resources.target import (
     InfrastructureTarget,
     TargetCapability,
 )
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from identity.contracts import AuthenticatedPrincipal
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
@@ -55,6 +55,8 @@ class IntegrationStore:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
 
     async def get_installation(self, *, project_id, connector_id):

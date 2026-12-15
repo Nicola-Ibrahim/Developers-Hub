@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 from hub.application.interfaces.source_control import GitHubInstallation
-from hub.domain.source_control.connected_repository import RepositorySlug
+from hub.domain.source_control.repository import RepositorySlug
 from hub.domain.source_control.source_preparation import SourcePreparation
 
 

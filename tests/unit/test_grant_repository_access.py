@@ -9,8 +9,8 @@ from hub.application.source_control.repositories.access import (
     GrantRepositoryAccessHandler,
 )
 from hub.domain.projects.membership import ProjectMembership, ProjectMembershipState, ProjectRole
-from hub.domain.source_control.connected_repository import ConnectedRepository
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository
 
 
 class SourceControlRepository:
@@ -23,6 +23,8 @@ class SourceControlRepository:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
         self.project_id = integration.project_id
         self.repository = integration.connect_repository(

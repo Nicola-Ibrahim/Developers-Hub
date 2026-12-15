@@ -11,7 +11,7 @@ from hub.application.interfaces.projects import ProjectMembershipRepository, Pro
 from hub.application.interfaces.resources import ResourceRepository
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.errors import DomainError
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.domain.projects.membership import ProjectMembership, ProjectRole
 from hub.domain.projects.project import Project, ProjectName
 from hub.domain.resources.capacity import ProjectQuotaConfiguration

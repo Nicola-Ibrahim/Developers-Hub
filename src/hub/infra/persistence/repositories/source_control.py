@@ -11,27 +11,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.source_control import (
     GitHubConnectionAttempt,
-    GitHubInstallation,
+    SourceControlQueries,
     SourceControlRepository,
 )
 from hub.application.shared.errors import ledger_unavailable
 from hub.application.source_control.connections.queries import (
-    ListSourceControlConnectionsReader,
     ListSourceControlConnectionsResult,
     SourceControlConnectionDetails,
 )
 from hub.application.source_control.repositories.queries import (
-    GetRepositoryReader,
     GetRepositoryResult,
-    ListRepositoriesReader,
     ListRepositoriesResult,
-    ListRepositoryMembersReader,
     ListRepositoryMembersResult,
     RepositoryDetails,
     RepositoryMemberResult,
 )
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.repository_access import RepositoryAccess
 from hub.infra.persistence.models.project import ProjectRow
 from hub.infra.persistence.models.source_control import (
@@ -44,10 +40,7 @@ from hub.infra.persistence.models.source_control import (
 
 class SQLAlchemySourceControlRepository(
     SourceControlRepository,
-    GetRepositoryReader,
-    ListSourceControlConnectionsReader,
-    ListRepositoriesReader,
-    ListRepositoryMembersReader,
+    SourceControlQueries,
 ):
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -129,6 +122,8 @@ class SQLAlchemySourceControlRepository(
                         account_login=integration.account_login,
                         installation_id=integration.installation_id,
                         account_id=integration.account_id,
+                        github_user_id=integration.github_user_id,
+                        github_user_login=integration.github_user_login,
                         connected_by=integration.connected_by,
                         connected=integration.connected,
                         created_at=now,
@@ -158,6 +153,8 @@ class SQLAlchemySourceControlRepository(
                     account_login=integration.account_login,
                     installation_id=integration.installation_id,
                     account_id=integration.account_id,
+                    github_user_id=integration.github_user_id,
+                    github_user_login=integration.github_user_login,
                     connected_by=integration.connected_by,
                     connected=integration.connected,
                     created_at=now,
@@ -197,36 +194,22 @@ class SQLAlchemySourceControlRepository(
             items=tuple(self._provider_integration_result(row) for row in rows)
         )
 
-    async def get_installation(
-        self, *, project_id: UUID, connector_id: UUID
-    ) -> GitHubInstallation | None:
-        row = await self.session.scalar(
-            select(SourceControlConnectionRow)
-            .where(
-                SourceControlConnectionRow.id == connector_id,
-                SourceControlConnectionRow.project_id == project_id,
-            )
-            .with_for_update(read=True)
-        )
-        if row is None:
-            return None
-        if not row.connected or row.installation_id is None:
-            return None
-        return GitHubInstallation(row.installation_id)
-
     async def get_source_control_connection(
-        self, *, project_id: UUID, connector_id: UUID
+        self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> SourceControlConnection | None:
-        row = await self.session.scalar(
-            select(SourceControlConnectionRow)
-            .where(
-                SourceControlConnectionRow.id == connector_id,
-                SourceControlConnectionRow.project_id == project_id,
-            )
-            .with_for_update()
+        statement = select(SourceControlConnectionRow).where(
+            SourceControlConnectionRow.id == connector_id,
+            SourceControlConnectionRow.project_id == project_id,
         )
+        if for_update:
+            statement = statement.with_for_update()
+        row = await self.session.scalar(statement)
         if row is None:
             return None
+        return self._connection_from_row(row)
+
+    @staticmethod
+    def _connection_from_row(row: SourceControlConnectionRow) -> SourceControlConnection:
         return SourceControlConnection(
             id=row.id,
             project_id=row.project_id,
@@ -236,20 +219,24 @@ class SQLAlchemySourceControlRepository(
             connected=row.connected,
             installation_id=row.installation_id,
             account_id=row.account_id,
+            github_user_id=row.github_user_id,
+            github_user_login=row.github_user_login,
         )
 
     async def list_repositories_for_connector(
-        self, *, project_id: UUID, connector_id: UUID
+        self, *, project_id: UUID, connector_id: UUID, for_update: bool = False
     ) -> tuple[ConnectedRepository, ...]:
-        rows = await self.session.scalars(
+        statement = (
             select(RepositoryRow)
             .where(
                 RepositoryRow.project_id == project_id,
                 RepositoryRow.connector_id == connector_id,
             )
             .order_by(RepositoryRow.id)
-            .with_for_update()
         )
+        if for_update:
+            statement = statement.with_for_update()
+        rows = await self.session.scalars(statement)
         return tuple(self._repository_from_row(row) for row in rows)
 
     async def get_connection_by_account(
@@ -272,16 +259,7 @@ class SQLAlchemySourceControlRepository(
         )
         if row is None:
             return None
-        return SourceControlConnection(
-            id=row.id,
-            project_id=row.project_id,
-            provider=SourceControlProvider(row.provider),
-            account_login=row.account_login,
-            connected_by=row.connected_by,
-            connected=row.connected,
-            installation_id=row.installation_id,
-            account_id=row.account_id,
-        )
+        return self._connection_from_row(row)
 
     async def connect_repository(self, repository: ConnectedRepository) -> bool:
         try:

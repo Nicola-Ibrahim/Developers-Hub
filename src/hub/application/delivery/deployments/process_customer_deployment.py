@@ -11,7 +11,7 @@ from hub.application.interfaces.delivery import (
 )
 from hub.domain.delivery.deployment import Deployment, DeploymentStatus
 from hub.domain.errors import DomainError, TransitionViolation
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.domain.services.active_release import ActiveServiceRelease
 
 _POLL_INTERVAL = timedelta(seconds=15)

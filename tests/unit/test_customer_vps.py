@@ -11,11 +11,11 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
-from hub.application.infrastructure.servers.register_server import (
+from hub.application.infrastructure.servers.register import (
     RegisterServerCommand,
     RegisterServerHandler,
 )
-from hub.application.infrastructure.servers.verify_server import (
+from hub.application.infrastructure.servers.verify import (
     ServerVerificationResult,
     VerifyServerCommand,
     VerifyServerHandler,

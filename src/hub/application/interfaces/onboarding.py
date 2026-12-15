@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from hub.domain.hosting.blueprint import HostingBlueprint, HostingBlueprintParameters
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.domain.services.service import Service
 from hub.domain.source_control.source_preparation import SourceInspection
 

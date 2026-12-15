@@ -23,7 +23,7 @@ from hub.domain.delivery.deployment import (
     Deployment,
     DeploymentExecutionStrategy,
 )
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import Environment, EnvironmentLifetime
 from hub.domain.source_control.connection import SourceControlProvider
 from hub.infra.persistence.repositories.onboarding import SQLAlchemyProjectOnboardingRepository

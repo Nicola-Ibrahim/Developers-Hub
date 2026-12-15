@@ -4,8 +4,8 @@ import pytest
 
 from hub.domain.errors import DomainError
 from hub.domain.projects.membership import ProjectMembership, ProjectRole
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.repository_access import RepositoryRole
 
 
@@ -18,6 +18,8 @@ def test_provider_integration_derives_repository_ownership_and_provider() -> Non
         connected_by=uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
 
     repository = integration.connect_repository(
@@ -43,6 +45,8 @@ def test_disconnected_provider_retains_identity_but_cannot_connect_repositories(
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     disconnected = integration.disconnect()
 
@@ -56,6 +60,8 @@ def test_disconnected_provider_retains_identity_but_cannot_connect_repositories(
         connected_by=uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
         account_login="renamed-owner",
     )
     assert reconnected.connected
@@ -81,6 +87,8 @@ def test_repository_rejects_non_https_or_mismatched_github_url() -> None:
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
 
     with pytest.raises(DomainError, match="HTTPS"):
@@ -109,6 +117,8 @@ def test_repository_translates_malformed_url_authority_to_domain_error(web_url: 
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
 
     with pytest.raises(DomainError, match="HTTPS"):
@@ -133,6 +143,8 @@ def test_integration_domain_rejects_malformed_runtime_values() -> None:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )  # type: ignore[arg-type]
 
     integration = SourceControlConnection(
@@ -143,6 +155,8 @@ def test_integration_domain_rejects_malformed_runtime_values() -> None:
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     with pytest.raises(DomainError, match="HTTPS"):
         integration.connect_repository(
@@ -172,6 +186,8 @@ def test_repository_access_requires_membership_in_its_project() -> None:
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = integration.connect_repository(
         repository_id=uuid4(),
@@ -203,6 +219,8 @@ def test_repository_access_rejects_malformed_membership_and_repository_identity(
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     with pytest.raises(DomainError, match="slug"):
         ConnectedRepository(
@@ -246,6 +264,8 @@ def test_repository_disconnect_retains_identity_and_reconnect_requires_same_owne
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = integration.connect_repository(
         repository_id=uuid4(),
@@ -285,6 +305,8 @@ def test_repository_disconnect_retains_identity_and_reconnect_requires_same_owne
                 uuid4(),
                 installation_id=456,
                 account_id=789,
+                github_user_id=987654,
+                github_user_login="octocat",
             ).connect_repository(
                 repository_id=uuid4(),
                 provider_repository_id="123",

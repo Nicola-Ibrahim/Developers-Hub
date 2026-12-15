@@ -51,6 +51,7 @@ from hub.application.interfaces.source_control import (
     GitHubAuthorizationSettings,
     GitHubProvider,
     SourceArchiveInspector,
+    SourceControlQueries,
     SourceControlRepository,
 )
 from hub.application.interfaces.source_preparation import (
@@ -66,12 +67,6 @@ from hub.application.projects.list_projects import ListProjectsReader
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.application.resources.get_operation import OperationProgressReader
 from hub.application.resources.reader import ResourceReader
-from hub.application.source_control.connections.queries import ListSourceControlConnectionsReader
-from hub.application.source_control.repositories.queries import (
-    GetRepositoryReader,
-    ListRepositoriesReader,
-    ListRepositoryMembersReader,
-)
 from hub.contracts import HubFacade as HubFacadeContract
 from hub.domain.delivery.build import BuildRetryPolicy
 from hub.domain.resources.capacity import Capacity, ProjectQuotaConfiguration
@@ -510,28 +505,10 @@ class HubModule(Provider):
     ) -> ServiceRepository:
         return repository
 
-    @provide(scope=Scope.ACTION, provides=GetRepositoryReader)
-    def get_repository_reader(
+    @provide(scope=Scope.ACTION, provides=SourceControlQueries)
+    def source_control_queries(
         self, repository: SQLAlchemySourceControlRepository
-    ) -> GetRepositoryReader:
-        return repository
-
-    @provide(scope=Scope.ACTION, provides=ListSourceControlConnectionsReader)
-    def provider_integrations_reader(
-        self, repository: SQLAlchemySourceControlRepository
-    ) -> ListSourceControlConnectionsReader:
-        return repository
-
-    @provide(scope=Scope.ACTION, provides=ListRepositoriesReader)
-    def repositories_reader(
-        self, repository: SQLAlchemySourceControlRepository
-    ) -> ListRepositoriesReader:
-        return repository
-
-    @provide(scope=Scope.ACTION, provides=ListRepositoryMembersReader)
-    def repository_members_reader(
-        self, repository: SQLAlchemySourceControlRepository
-    ) -> ListRepositoryMembersReader:
+    ) -> SourceControlQueries:
         return repository
 
     project_repository = provide(SQLAlchemyProjectRepository, scope=Scope.ACTION)

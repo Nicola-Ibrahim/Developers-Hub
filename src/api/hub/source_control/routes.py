@@ -26,8 +26,10 @@ from api.hub.source_control.webhooks import router as github_webhooks_router
 from api.settings.config import APISettings, BrowserCookiePolicy
 from hub.application.interfaces.source_control import MAX_SOURCE_ARCHIVE_BYTES
 from hub.application.shared.errors import HubApplicationError
-from hub.application.source_control.connections.authorize import StartGitHubConnectionCommand
-from hub.application.source_control.connections.complete import CompleteGitHubConnectionCommand
+from hub.application.source_control.connections.authorization import (
+    CompleteGitHubConnectionCommand,
+    StartGitHubConnectionCommand,
+)
 from hub.application.source_control.connections.disconnect import DisconnectGitHubCommand
 from hub.application.source_control.connections.queries import (
     ListSourceControlConnectionsQuery,

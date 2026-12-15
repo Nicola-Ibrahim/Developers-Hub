@@ -20,7 +20,7 @@ from hub.domain.delivery.deployment import (
     DeploymentStatus,
 )
 from hub.domain.errors import DomainError
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.projects.environment import EnvironmentLifetime
 from shared.mediator import AuthorizationMetadata, Command, command_handler
 

@@ -27,6 +27,11 @@ class SourceControlConnectionRow(Base):
             "(NOT connected AND installation_id IS NULL)",
             name="installation_identity",
         ),
+        CheckConstraint(
+            "(github_user_id IS NULL AND github_user_login IS NULL) OR "
+            "(github_user_id > 0 AND length(trim(github_user_login)) > 0)",
+            name="github_user_identity",
+        ),
         UniqueConstraint(
             "project_id", "provider", "account_id", name="uq_project_connector_account_id"
         ),
@@ -42,6 +47,8 @@ class SourceControlConnectionRow(Base):
     account_login: Mapped[str] = mapped_column(String(255))
     installation_id: Mapped[int | None] = mapped_column(nullable=True)
     account_id: Mapped[int | None] = mapped_column(nullable=True)
+    github_user_id: Mapped[int | None] = mapped_column(nullable=True)
+    github_user_login: Mapped[str | None] = mapped_column(String(255), nullable=True)
     connected_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     connected: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=true(), nullable=False

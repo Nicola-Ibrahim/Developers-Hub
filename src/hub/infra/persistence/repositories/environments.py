@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from hub.application.environments.get_instance import EnvironmentInstanceResult
+from hub.application.environments.queries import EnvironmentInstanceResult
 from hub.application.interfaces.environments import (
     EnvironmentInstanceReader,
     EnvironmentInstanceRepository,

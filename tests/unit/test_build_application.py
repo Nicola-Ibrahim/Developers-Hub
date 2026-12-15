@@ -4,8 +4,8 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.delivery.builds.get_build import BuildResult
-from hub.application.delivery.builds.request_build import RequestBuildCommand, RequestBuildHandler
+from hub.application.delivery.builds.queries import BuildResult
+from hub.application.delivery.builds.request import RequestBuildCommand, RequestBuildHandler
 from hub.application.interfaces.source_control import GitHubInstallation
 from hub.application.resources.catalog import ApprovedResourceCatalog
 from hub.domain.delivery.build import BuildCapacity, BuildStatus
@@ -23,8 +23,8 @@ from hub.domain.resources.target import (
     TargetCapability,
 )
 from hub.domain.services.service import Service
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 
@@ -90,6 +90,8 @@ class SourceControlRepositoryFake:
             uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
 
     async def get_installation(self, *, project_id, connector_id):

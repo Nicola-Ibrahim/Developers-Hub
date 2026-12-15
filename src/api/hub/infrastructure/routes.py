@@ -13,50 +13,46 @@ from hub.application.infrastructure.connections.connect_aws_account import (
     AwsCustomerConnectionResult,
     ConnectAwsAccountCommand,
 )
-from hub.application.infrastructure.servers.configure_server import (
+from hub.application.infrastructure.servers.configure import (
     ConfigureServerCommand,
     ServerConfigurationResult,
 )
-from hub.application.infrastructure.servers.disconnect_server import DisconnectServerCommand
-from hub.application.infrastructure.servers.get_server import GetServerQuery
-from hub.application.infrastructure.servers.get_server_configuration import (
+from hub.application.infrastructure.servers.disconnect import DisconnectServerCommand
+from hub.application.infrastructure.servers.queries import (
     GetServerConfigurationQuery,
-)
-from hub.application.infrastructure.servers.get_server_verification import (
+    GetServerQuery,
     GetServerVerificationQuery,
+    ListServersQuery,
 )
-from hub.application.infrastructure.servers.list_servers import ListServersQuery
-from hub.application.infrastructure.servers.register_server import (
+from hub.application.infrastructure.servers.register import (
     CustomerVpsResult,
     RegisterServerCommand,
 )
-from hub.application.infrastructure.servers.verify_server import (
+from hub.application.infrastructure.servers.verify import (
     ServerVerificationResult,
     VerifyServerCommand,
 )
-from hub.application.infrastructure.terraform.approve_terraform_plan import (
+from hub.application.infrastructure.terraform.approve import (
     ApproveTerraformPlanCommand,
 )
-from hub.application.infrastructure.terraform.create_terraform_stack import (
+from hub.application.infrastructure.terraform.create import (
     CreateTerraformStackCommand,
     TerraformStackResult,
 )
-from hub.application.infrastructure.terraform.disconnect_terraform_stack import (
+from hub.application.infrastructure.terraform.disconnect import (
     DisconnectTerraformStackCommand,
 )
-from hub.application.infrastructure.terraform.get_terraform_run import GetTerraformRunQuery
-from hub.application.infrastructure.terraform.get_terraform_stack import GetTerraformStackQuery
-from hub.application.infrastructure.terraform.list_terraform_runs import (
-    ListTerraformRunsQuery,
-    ListTerraformRunsResult,
-)
-from hub.application.infrastructure.terraform.list_terraform_stacks import (
-    ListTerraformStacksQuery,
-    ListTerraformStacksResult,
-)
-from hub.application.infrastructure.terraform.request_terraform_plan import (
+from hub.application.infrastructure.terraform.plan import (
     RequestTerraformPlanCommand,
     TerraformRunResult,
+)
+from hub.application.infrastructure.terraform.queries import (
+    GetTerraformRunQuery,
+    GetTerraformStackQuery,
+    ListTerraformRunsQuery,
+    ListTerraformRunsResult,
+    ListTerraformStacksQuery,
+    ListTerraformStacksResult,
 )
 from hub.application.interfaces.infrastructure import MAX_SSH_PRIVATE_KEY_LENGTH
 from hub.contracts import HubFacade

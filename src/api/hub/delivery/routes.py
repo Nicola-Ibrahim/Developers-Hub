@@ -32,36 +32,42 @@ from api.hub.delivery.schemas import (
     WorkflowRunView,
     WorkflowView,
 )
-from hub.application.delivery.builds.cancel_build import CancelBuildCommand
-from hub.application.delivery.builds.get_build import GetBuildQuery
-from hub.application.delivery.builds.get_build_logs import GetBuildLogsQuery
-from hub.application.delivery.builds.list_builds import ListBuildsQuery
-from hub.application.delivery.builds.request_build import RequestBuildCommand
-from hub.application.delivery.builds.retry_build import RetryBuildCommand
+from hub.application.delivery.builds.cancel import CancelBuildCommand
+from hub.application.delivery.builds.queries import (
+    GetBuildLogsQuery,
+    GetBuildQuery,
+    ListBuildsQuery,
+)
+from hub.application.delivery.builds.request import RequestBuildCommand
+from hub.application.delivery.builds.retry import RetryBuildCommand
 from hub.application.delivery.deployments.delete_deployment import DeleteDeploymentCommand
-from hub.application.delivery.deployments.get_deployment import GetProviderDeploymentQuery
-from hub.application.delivery.deployments.get_deployment_logs import GetDeploymentLogsQuery
-from hub.application.delivery.deployments.get_managed_deployment import GetManagedDeploymentQuery
-from hub.application.delivery.deployments.list_deployments import ListProviderDeploymentsQuery
-from hub.application.delivery.deployments.list_managed_deployments import (
+from hub.application.delivery.deployments.promote_deployment import PromoteDeploymentCommand
+from hub.application.delivery.deployments.provider_queries import (
+    GetProviderDeploymentQuery,
+    ListProviderDeploymentsQuery,
+)
+from hub.application.delivery.deployments.queries import (
+    GetDeploymentLogsQuery,
+    GetManagedDeploymentQuery,
     ListManagedDeploymentsQuery,
 )
-from hub.application.delivery.deployments.promote_deployment import PromoteDeploymentCommand
 from hub.application.delivery.deployments.request_deployment import RequestDeploymentCommand
 from hub.application.delivery.deployments.request_persistent_deployment import (
     RequestPersistentDeploymentCommand,
 )
 from hub.application.delivery.workflows.cancel_workflow import CancelWorkflowCommand
-from hub.application.delivery.workflows.get_pull_request import GetPullRequestQuery
-from hub.application.delivery.workflows.get_workflow_logs import GetWorkflowLogsQuery
-from hub.application.delivery.workflows.get_workflow_run import GetWorkflowRunQuery
-from hub.application.delivery.workflows.list_branches import ListBranchesQuery
-from hub.application.delivery.workflows.list_pull_requests import ListPullRequestsQuery
-from hub.application.delivery.workflows.list_workflow_runs import ListWorkflowRunsQuery
-from hub.application.delivery.workflows.list_workflows import ListWorkflowsQuery
-from hub.application.delivery.workflows.resolve_source_revision import ResolveSourceRevisionQuery
+from hub.application.delivery.workflows.queries import (
+    GetWorkflowLogsQuery,
+    GetWorkflowRunQuery,
+    ListWorkflowRunsQuery,
+    ListWorkflowsQuery,
+)
 from hub.application.delivery.workflows.retry_workflow import RetryWorkflowCommand
 from hub.application.delivery.workflows.trigger_workflow import TriggerWorkflowCommand
+from hub.application.source_control.repositories.get_pull_request import GetPullRequestQuery
+from hub.application.source_control.repositories.list_branches import ListBranchesQuery
+from hub.application.source_control.repositories.list_pull_requests import ListPullRequestsQuery
+from hub.application.source_control.source.resolve_revision import ResolveSourceRevisionQuery
 from hub.contracts import HubFacade
 
 router = APIRouter(tags=["delivery"])

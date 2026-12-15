@@ -5,13 +5,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.interfaces.infrastructure import ServerConfigurationRepository
-from hub.application.interfaces.onboarding import ProjectOnboardingRepository
-from hub.application.interfaces.services import ServiceRepository
-from hub.application.onboarding.get_project_onboarding import (
+from hub.application.hosting.onboarding import (
     ProjectOnboardingResult,
     project_onboarding_result,
 )
+from hub.application.interfaces.infrastructure import ServerConfigurationRepository
+from hub.application.interfaces.onboarding import ProjectOnboardingRepository
+from hub.application.interfaces.services import ServiceRepository
 from hub.application.projects.get_project import GetProjectReader, GetProjectResult
 from hub.application.services.create_service import ServiceResult, _result
 from hub.application.shared.errors import resource_not_found

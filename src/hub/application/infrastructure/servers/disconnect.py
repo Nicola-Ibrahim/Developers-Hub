@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from hub.application.infrastructure.servers.register_server import (
+from hub.application.infrastructure.servers.register import (
     CustomerVpsResult,
     customer_vps_result,
 )

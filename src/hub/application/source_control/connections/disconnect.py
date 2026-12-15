@@ -32,7 +32,7 @@ class DisconnectGitHubHandler:
 
     async def execute(self, command: DisconnectGitHubCommand) -> GitHubDisconnected:
         integration = await self.repository.get_source_control_connection(
-            project_id=command.project_id, connector_id=command.connector_id
+            project_id=command.project_id, connector_id=command.connector_id, for_update=True
         )
         if integration is None:
             raise HubApplicationError(
@@ -41,6 +41,7 @@ class DisconnectGitHubHandler:
         repositories = await self.repository.list_repositories_for_connector(
             project_id=integration.project_id,
             connector_id=integration.id,
+            for_update=True,
         )
         for repository in repositories:
             disconnected_repository = repository.disconnect()

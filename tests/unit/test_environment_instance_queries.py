@@ -8,12 +8,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from hub.application.environments.get_instance import (
+from hub.application.environments.queries import (
     EnvironmentInstanceResult,
     GetEnvironmentInstanceHandler,
     GetEnvironmentInstanceQuery,
-)
-from hub.application.environments.list_instances import (
     ListEnvironmentInstancesHandler,
     ListEnvironmentInstancesQuery,
 )

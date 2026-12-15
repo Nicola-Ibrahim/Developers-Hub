@@ -21,7 +21,7 @@ from hub.domain.delivery.deployment import (
 )
 from hub.domain.environments.instance import EnvironmentInstance
 from hub.domain.errors import DomainError
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.domain.services.active_release import ActiveServiceRelease
 from hub.infra.persistence.deployment_mapping import (
     deployment_from_row,

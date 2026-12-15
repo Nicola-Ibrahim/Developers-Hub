@@ -4,7 +4,11 @@ from typing import Literal, cast
 
 import httpx
 
-from hub.application.interfaces.source_control import GitHubInstallationAccount
+from hub.application.interfaces.source_control import (
+    GitHubAuthorizedUser,
+    GitHubInstallation,
+    GitHubInstallationAccount,
+)
 from hub.application.shared.errors import HubApplicationError
 from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
 
@@ -20,13 +24,13 @@ class GitHubAuthorizationOperations(GitHubOperations):
 
     async def verify_authorized_installation(
         self, *, code: str, verifier: str, installation_id: int
-    ) -> bool:
-        """Use a one-time OAuth token to verify the user can access this installation."""
-        transport = self._transport
+    ) -> GitHubAuthorizedUser | None:
+        """Verify the one-time OAuth user token and return the installation author."""
+        transport = self.client
         if (
-            not transport._oauth_client_id
-            or not transport._oauth_client_secret
-            or not transport._oauth_callback_url
+            not transport.oauth_client_id
+            or not transport.oauth_client_secret
+            or not transport.oauth_callback_url
         ):
             raise HubApplicationError(
                 "github_app_not_configured",
@@ -39,49 +43,86 @@ class GitHubAuthorizationOperations(GitHubOperations):
                     "https://github.com/login/oauth/access_token",
                     headers={"Accept": "application/json"},
                     data={
-                        "client_id": transport._oauth_client_id,
-                        "client_secret": transport._oauth_client_secret,
+                        "client_id": transport.oauth_client_id,
+                        "client_secret": transport.oauth_client_secret,
                         "code": code,
-                        "redirect_uri": transport._oauth_callback_url,
+                        "redirect_uri": transport.oauth_callback_url,
                         "code_verifier": verifier,
                     },
                 )
-                GitHubTransport._check(response)
-                payload = GitHubTransport._object(response.json())
+                GitHubTransport.check_response(response)
+                payload = GitHubTransport.response_object(response.json())
                 token = payload.get("access_token")
                 if not isinstance(token, str) or not token.startswith("ghu_"):
-                    return False
+                    return None
                 headers = {
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/vnd.github+json",
                 }
                 user = await client.get(f"{transport.api_url}/user", headers=headers)
-                GitHubTransport._check(user)
-                user_id = GitHubTransport._object(user.json()).get("id")
-                if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id < 1:
-                    return False
+                GitHubTransport.check_response(user)
+                user_data = GitHubTransport.response_object(user.json())
+                user_id = user_data.get("id")
+                login = user_data.get("login")
+                if (
+                    isinstance(user_id, bool)
+                    or not isinstance(user_id, int)
+                    or user_id < 1
+                    or not isinstance(login, str)
+                    or not login
+                ):
+                    return None
                 for page in range(1, 21):
                     installations = await client.get(
                         f"{transport.api_url}/user/installations",
                         headers=headers,
                         params={"per_page": 100, "page": page},
                     )
-                    GitHubTransport._check(installations)
-                    values = GitHubTransport._object(installations.json()).get("installations")
+                    GitHubTransport.check_response(installations)
+                    values = GitHubTransport.response_object(installations.json()).get(
+                        "installations"
+                    )
                     if not isinstance(values, list):
-                        return False
+                        return None
                     if any(
                         isinstance(item, dict) and item.get("id") == installation_id
                         for item in values
                     ):
-                        return True
+                        return GitHubAuthorizedUser(user_id, login)
                     if len(values) < 100:
                         break
-                return False
+                return None
             except httpx.HTTPError as error:
                 raise HubApplicationError(
                     "provider_unavailable", "GitHub is unavailable", kind="unavailable"
                 ) from error
+
+    async def has_repository_write_access(
+        self, installation: GitHubInstallation, repository: str, username: str
+    ) -> bool:
+        from urllib.parse import quote
+
+        from hub.application.shared.errors import HubApplicationError
+
+        if (
+            not isinstance(repository, str)
+            or repository.count("/") != 1
+            or not isinstance(username, str)
+            or not username
+        ):
+            return False
+        try:
+            data = await self.client.request(
+                installation,
+                "GET",
+                f"/repos/{repository}/collaborators/{quote(username, safe='')}/permission",
+            )
+        except HubApplicationError as error:
+            if error.kind in {"not_found", "forbidden"}:
+                return False
+            raise
+        permission = self.client.response_object(data).get("permission")
+        return permission in {"write", "maintain", "admin"}
 
     async def _installation_account_details(
         self, installation_id: int
@@ -94,12 +135,12 @@ class GitHubAuthorizationOperations(GitHubOperations):
             raise HubApplicationError(
                 "connector_credential_invalid", "GitHub installation is invalid", kind="invalid"
             )
-        transport = self._transport
+        transport = self.client
         client = httpx.AsyncClient(base_url=transport.api_url, timeout=20.0)
         try:
             response = await client.get(
                 f"/app/installations/{installation_id}",
-                headers=transport._app_headers(),
+                headers=transport.app_headers(),
             )
         except httpx.HTTPError as error:
             raise HubApplicationError(
@@ -107,11 +148,11 @@ class GitHubAuthorizationOperations(GitHubOperations):
             ) from error
         finally:
             await client.aclose()
-        GitHubTransport._check(response)
-        installation = GitHubTransport._object(response.json())
+        GitHubTransport.check_response(response)
+        installation = GitHubTransport.response_object(response.json())
         account = installation.get("account")
         if not isinstance(account, dict):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         login = account.get("login")
         account_type = account.get("type")
         account_id = account.get("id")
@@ -124,5 +165,5 @@ class GitHubAuthorizationOperations(GitHubOperations):
             or not isinstance(account_id, int)
             or account_id < 1
         ):
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         return login, cast(Literal["User", "Organization"], account_type), account_id, suspended

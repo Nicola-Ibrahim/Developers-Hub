@@ -27,14 +27,14 @@ from hub.application.source_control.repositories.provider_access import (
 )
 from hub.domain.errors import DomainError
 from hub.domain.hosting.blueprint import HostingBlueprint
-from hub.domain.onboarding.project_onboarding import (
+from hub.domain.hosting.onboarding import (
     ProjectOnboarding,
     ProjectOnboardingStage,
 )
 from hub.domain.projects.project import Project
 from hub.domain.services.service import Service
-from hub.domain.source_control.connected_repository import ConnectedRepository
 from hub.domain.source_control.connection import SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository
 from hub.domain.source_control.source_preparation import SourceInspection, SourcePreparationStatus
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 

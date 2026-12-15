@@ -28,13 +28,13 @@ from hub.application.shared.external_execution import ExternalCall
 from hub.application.source_control.repositories.provider_access import (
     get_repository_provider_access,
 )
+from hub.domain.hosting.onboarding import ProjectOnboardingStage
 from hub.domain.infrastructure.server import (
     DEPLOYMENT_SSH_USERNAME,
     CustomerServerStatus,
     CustomerVps,
 )
 from hub.domain.infrastructure.server_configuration import ServerConfigurationStatus
-from hub.domain.onboarding.project_onboarding import ProjectOnboardingStage
 from hub.domain.source_control.connection import SourceControlProvider
 from shared.mediator import AuthorizationMetadata, Command, external_command_handler
 

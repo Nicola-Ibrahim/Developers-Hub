@@ -15,12 +15,11 @@ from hub.application.interfaces.source_control import MAX_SOURCE_ARCHIVE_BYTES, 
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.source_revision import SourceRevision
 from hub.infra.source_control.github.client import GitHubOperations, GitHubTransport
-from hub.infra.source_control.github.configuration import (
-    _MAX_ARCHIVE_EXPANDED_BYTES,
-    _MAX_ARCHIVE_FILE_BYTES,
-    _MAX_ARCHIVE_FILES,
-    _REPOSITORY_PATH,
-)
+from hub.infra.source_control.github.configuration import _REPOSITORY_PATH
+
+_MAX_ARCHIVE_FILES = 20_000
+_MAX_ARCHIVE_FILE_BYTES = 100_000_000
+_MAX_ARCHIVE_EXPANDED_BYTES = 500_000_000
 
 
 class GitHubSourceOperations(GitHubOperations):
@@ -31,14 +30,14 @@ class GitHubSourceOperations(GitHubOperations):
             raise HubApplicationError(
                 "source_ref_invalid", "Source reference is invalid", kind="invalid"
             )
-        data = await self._request(
+        data = await self.client.request(
             credential,
             "GET",
             f"/repos/{repository}/commits/{quote(ref, safe='')}",
         )
-        sha = self._required_string(self._object(data).get("sha"))
+        sha = self.client.required_string(self.client.response_object(data).get("sha"))
         if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
-            raise self._invalid_response()
+            raise self.client.invalid_response()
         return GitHubCommit(sha=sha)
 
     async def get_source_archive(
@@ -54,11 +53,11 @@ class GitHubSourceOperations(GitHubOperations):
                 "source_revision_invalid", "Source revision is invalid", kind="invalid"
             )
         encoded_repository = "/".join(quote(part, safe="") for part in repository.split("/"))
-        client, headers = await self._client(credential)
+        client, headers = await self.client.authenticated_client(credential)
         chunks: list[bytes] = []
         size = 0
         current_url = f"/repos/{encoded_repository}/zipball/{revision.commit_sha}"
-        allowed_hosts = {urlsplit(self.api_url).hostname, "codeload.github.com"}
+        allowed_hosts = {urlsplit(self.client.api_url).hostname, "codeload.github.com"}
         try:
             async with client:
                 for redirect_count in range(6):
@@ -68,13 +67,13 @@ class GitHubSourceOperations(GitHubOperations):
                         if response.status_code in {301, 302, 303, 307, 308}:
                             location = response.headers.get("location")
                             if location is None:
-                                raise self._invalid_response()
+                                raise self.client.invalid_response()
                             destination = urljoin(str(response.url), location)
                             parsed_destination = urlsplit(destination)
                             try:
                                 destination_port = parsed_destination.port
                             except ValueError as error:
-                                raise self._invalid_response() from error
+                                raise self.client.invalid_response() from error
                             if (
                                 parsed_destination.scheme != "https"
                                 or parsed_destination.hostname not in allowed_hosts
@@ -82,9 +81,9 @@ class GitHubSourceOperations(GitHubOperations):
                                 or parsed_destination.password is not None
                                 or destination_port not in {None, 443}
                             ):
-                                raise self._invalid_response()
+                                raise self.client.invalid_response()
                             if redirect_count == 5:
-                                raise self._invalid_response()
+                                raise self.client.invalid_response()
                             response_origin = (
                                 response.url.scheme,
                                 response.url.host,
@@ -102,28 +101,28 @@ class GitHubSourceOperations(GitHubOperations):
                                 headers = {}
                             continue
 
-                        self._check(response)
+                        self.client.check_response(response)
                         if (
                             response.url.scheme != "https"
                             or response.url.host not in allowed_hosts
                             or response.url.port not in {None, 443}
                         ):
-                            raise self._invalid_response()
+                            raise self.client.invalid_response()
                         content_length = response.headers.get("content-length")
                         if content_length is not None:
                             try:
                                 if int(content_length) > MAX_SOURCE_ARCHIVE_BYTES:
-                                    raise self._archive_too_large()
+                                    raise self.client.archive_too_large()
                             except ValueError as error:
-                                raise self._invalid_response() from error
+                                raise self.client.invalid_response() from error
                         async for chunk in response.aiter_bytes():
                             size += len(chunk)
                             if size > MAX_SOURCE_ARCHIVE_BYTES:
-                                raise self._archive_too_large()
+                                raise self.client.archive_too_large()
                             chunks.append(chunk)
                         break
                 else:
-                    raise self._invalid_response()
+                    raise self.client.invalid_response()
         except httpx.HTTPError as error:
             raise HubApplicationError(
                 "provider_unavailable", "GitHub is unavailable", kind="unavailable"
@@ -135,12 +134,12 @@ class GitHubSourceOperations(GitHubOperations):
     @classmethod
     def _validate_source_archive(cls, content: bytes) -> None:
         if not content or len(content) > MAX_SOURCE_ARCHIVE_BYTES:
-            raise GitHubTransport._invalid_response()
+            raise GitHubTransport.invalid_response()
         try:
             with ZipFile(BytesIO(content)) as archive:
                 entries = archive.infolist()
                 if not entries or len(entries) > _MAX_ARCHIVE_FILES:
-                    raise GitHubTransport._invalid_response()
+                    raise GitHubTransport.invalid_response()
                 root: str | None = None
                 path_types: dict[str, int] = {}
                 expanded_size = 0
@@ -155,53 +154,53 @@ class GitHubSourceOperations(GitHubOperations):
                         or name.startswith("/")
                         or any(ord(char) < 32 or ord(char) == 127 for char in name)
                     ):
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     parts = name.rstrip("/").split("/")
                     if (
                         not parts
                         or any(part in {"", ".", ".."} for part in parts)
                         or (root is not None and parts[0] != root)
                     ):
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     root = parts[0]
                     if len(parts) == 1 and not entry.is_dir():
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     canonical_path = "/".join(parts)
                     is_directory = entry.is_dir()
                     if canonical_path in path_types or any(
                         path_types.get("/".join(parts[:index])) == stat.S_IFREG
                         for index in range(1, len(parts))
                     ):
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     mode = entry.external_attr >> 16
                     file_type = stat.S_IFMT(mode)
                     if file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     if (file_type == stat.S_IFDIR) != is_directory and file_type != 0:
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     if not is_directory and any(
                         path.startswith(canonical_path + "/") for path in path_types
                     ):
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                     path_types[canonical_path] = stat.S_IFDIR if is_directory else stat.S_IFREG
                     if is_directory:
                         continue
                     file_count += 1
                     if entry.file_size > _MAX_ARCHIVE_FILE_BYTES:
-                        raise GitHubTransport._archive_too_large()
+                        raise GitHubTransport.archive_too_large()
                     expanded_size += entry.file_size
                     if expanded_size > _MAX_ARCHIVE_EXPANDED_BYTES:
-                        raise GitHubTransport._archive_too_large()
+                        raise GitHubTransport.archive_too_large()
                     actual_size = 0
                     with archive.open(entry) as source_file:
                         while chunk := source_file.read(64 * 1024):
                             actual_size += len(chunk)
                             if actual_size > _MAX_ARCHIVE_FILE_BYTES:
-                                raise GitHubTransport._archive_too_large()
+                                raise GitHubTransport.archive_too_large()
                     if actual_size != entry.file_size:
-                        raise GitHubTransport._invalid_response()
+                        raise GitHubTransport.invalid_response()
                 if file_count == 0:
-                    raise GitHubTransport._invalid_response()
+                    raise GitHubTransport.invalid_response()
         except (
             BadZipFile,
             EOFError,
@@ -211,4 +210,4 @@ class GitHubSourceOperations(GitHubOperations):
             ValueError,
             zlib.error,
         ) as error:
-            raise GitHubTransport._invalid_response() from error
+            raise GitHubTransport.invalid_response() from error

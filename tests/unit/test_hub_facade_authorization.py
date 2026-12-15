@@ -6,7 +6,7 @@ from uuid import uuid4
 from dishka import Scope
 from handler_registries import HUB_HANDLERS
 
-from hub.application.delivery.workflows.list_workflows import ListWorkflowsQuery
+from hub.application.delivery.workflows.queries import ListWorkflowsQuery
 from hub.application.projects.get_project import GetProjectHandler, GetProjectQuery
 from hub.application.projects.get_project_summary import (
     GetProjectSummaryHandler,

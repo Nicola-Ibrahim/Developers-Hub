@@ -4,7 +4,10 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.interfaces.source_control import SourceControlRepository
+from hub.application.interfaces.source_control import (
+    GitHubRepository,
+    SourceControlRepository,
+)
 from hub.application.shared.errors import HubApplicationError
 from hub.application.source_control.connections.disconnect import (
     DisconnectGitHubCommand,
@@ -31,6 +34,8 @@ def test_disconnect_handler_persists_domain_lifecycle_without_deleting_identity(
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repositories = (
         integration.connect_repository(
@@ -63,17 +68,17 @@ def test_disconnect_handler_persists_domain_lifecycle_without_deleting_identity(
     assert disconnected_repository.id == repositories[0].id
     assert not disconnected_repository.connected
     repository.list_repositories_for_connector.assert_awaited_once_with(
-        project_id=integration.project_id, connector_id=integration.id
+        project_id=integration.project_id, connector_id=integration.id, for_update=True
     )
     repository.revoke_all_repository_access.assert_awaited_once_with(
         project_id=integration.project_id, repository_id=repositories[0].id
     )
     assert repository.mock_calls == [
         call.get_source_control_connection(
-            project_id=integration.project_id, connector_id=integration.id
+            project_id=integration.project_id, connector_id=integration.id, for_update=True
         ),
         call.list_repositories_for_connector(
-            project_id=integration.project_id, connector_id=integration.id
+            project_id=integration.project_id, connector_id=integration.id, for_update=True
         ),
         call.save_repository(disconnected_repository),
         call.revoke_all_repository_access(
@@ -93,6 +98,8 @@ def test_disconnect_handler_clears_grants_for_already_disconnected_repositories(
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     disconnected_repository = integration.connect_repository(
         repository_id=uuid4(),
@@ -141,6 +148,8 @@ def test_provider_integration_can_only_reconnect_after_disconnection() -> None:
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
 
     with pytest.raises(DomainError):
@@ -148,6 +157,8 @@ def test_provider_integration_can_only_reconnect_after_disconnection() -> None:
             connected_by=uuid4(),
             installation_id=456,
             account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
             account_login="owner",
         )
 
@@ -155,6 +166,8 @@ def test_provider_integration_can_only_reconnect_after_disconnection() -> None:
         connected_by=uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
         account_login="owner",
     )
     assert reconnected.connected
@@ -171,6 +184,8 @@ def test_connect_repository_revalidates_connector_and_persists_domain_repository
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = AsyncMock(spec=SourceControlRepository)
     repository.get_source_control_connection.return_value = integration
@@ -202,7 +217,7 @@ def test_connect_repository_revalidates_connector_and_persists_domain_repository
     assert persisted.connection_id == integration.id
     assert persisted.provider is integration.provider
     repository.get_source_control_connection.assert_awaited_once_with(
-        project_id=integration.project_id, connector_id=integration.id
+        project_id=integration.project_id, connector_id=integration.id, for_update=True
     )
 
 
@@ -215,6 +230,8 @@ def test_connect_repository_rejects_connector_disconnected_before_persistence() 
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = AsyncMock(spec=SourceControlRepository)
     repository.get_source_control_connection.return_value = integration.disconnect()
@@ -243,6 +260,46 @@ def test_connect_repository_rejects_connector_disconnected_before_persistence() 
     repository.connect_repository.assert_not_awaited()
 
 
+def test_connect_repository_fails_closed_when_authorizing_user_lacks_write_permission() -> None:
+    integration = SourceControlConnection(
+        uuid4(),
+        uuid4(),
+        SourceControlProvider.GITHUB,
+        "owner",
+        uuid4(),
+        installation_id=456,
+        account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
+    )
+    repository = AsyncMock(spec=SourceControlRepository)
+    repository.get_source_control_connection.return_value = integration
+    github = AsyncMock()
+    github.list_repositories.return_value = (
+        GitHubRepository(
+            provider_repository_id="123",
+            slug="owner/repository",
+            web_url="https://github.com/owner/repository",
+            default_branch="main",
+            private=True,
+        ),
+    )
+    github.has_repository_write_access.return_value = False
+    handler = ConnectRepositoryHandler(repository, github)
+    command = ConnectRepositoryCommand(
+        project_id=integration.project_id,
+        connector_id=integration.id,
+        provider_repository_id="123",
+    )
+
+    external_call = asyncio.run(handler.prepare_external(command))
+    with pytest.raises(HubApplicationError) as error:
+        asyncio.run(external_call.execute())
+
+    assert error.value.code == "github_repository_access_denied"
+    repository.connect_repository.assert_not_awaited()
+
+
 def test_connect_repository_rejects_external_result_outside_requested_scope() -> None:
     integration = SourceControlConnection(
         uuid4(),
@@ -252,6 +309,8 @@ def test_connect_repository_rejects_external_result_outside_requested_scope() ->
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = AsyncMock(spec=SourceControlRepository)
     handler = ConnectRepositoryHandler(repository, AsyncMock())
@@ -288,6 +347,8 @@ def test_connect_repository_maps_concurrent_insert_conflict() -> None:
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository = AsyncMock(spec=SourceControlRepository)
     repository.get_source_control_connection.return_value = integration
@@ -326,6 +387,8 @@ def test_repository_disconnect_revokes_access_but_keeps_domain_identity() -> Non
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     repository_state = integration.connect_repository(
         repository_id=uuid4(),

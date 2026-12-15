@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from hub.application.interfaces.onboarding import ProjectOnboardingRepository
 from hub.application.shared.errors import ledger_unavailable
-from hub.domain.onboarding.project_onboarding import ProjectOnboarding
+from hub.domain.hosting.onboarding import ProjectOnboarding
 from hub.infra.persistence.models.onboarding import ProjectOnboardingRow
 from hub.infra.persistence.onboarding_mapping import onboarding_from_row, onboarding_values
 

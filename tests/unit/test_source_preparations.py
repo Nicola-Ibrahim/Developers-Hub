@@ -13,8 +13,8 @@ from hub.application.source_control.source.preparation import (
     RequestSourcePreparationCommand,
     RequestSourcePreparationHandler,
 )
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.connection import SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 from hub.domain.source_control.source_preparation import SourcePreparation, SourcePreparationStatus
 
 NOW = datetime.now(UTC)

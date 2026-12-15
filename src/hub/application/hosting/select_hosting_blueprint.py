@@ -17,11 +17,11 @@ from hub.domain.hosting.blueprint import (
     FASTAPI_VPS_POSTGRESQL_V1_2,
     HostingBlueprintParameters,
 )
-from hub.domain.infrastructure.server import CustomerServerStatus
-from hub.domain.onboarding.project_onboarding import (
+from hub.domain.hosting.onboarding import (
     ProjectOnboarding,
     ProjectOnboardingStage,
 )
+from hub.domain.infrastructure.server import CustomerServerStatus
 from hub.domain.projects.environment import EnvironmentDomain, EnvironmentLifetime
 from hub.domain.source_control.source_preparation import SourcePreparationStatus
 from shared.mediator import AuthorizationMetadata, Command, command_handler

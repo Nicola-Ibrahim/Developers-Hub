@@ -4,14 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from hub.application.delivery.deployments.get_managed_deployment import (
+from hub.application.delivery.deployments.queries import (
     GetManagedDeploymentHandler,
     GetManagedDeploymentQuery,
-    ManagedDeploymentResult,
-)
-from hub.application.delivery.deployments.list_managed_deployments import (
     ListManagedDeploymentsHandler,
     ListManagedDeploymentsQuery,
+    ManagedDeploymentResult,
 )
 from hub.application.shared.errors import HubApplicationError
 from hub.domain.delivery.deployment import DeploymentStatus

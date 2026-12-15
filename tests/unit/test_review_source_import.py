@@ -26,6 +26,8 @@ def test_source_import_review_is_scoped_and_never_returns_file_contents():
         owner_id,
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     integrations = AsyncMock()
     integrations.get_source_control_connection.return_value = integration

@@ -12,8 +12,9 @@ from hub.application.shared.errors import HubApplicationError
 from hub.application.source_control.repositories.provider_access import (
     get_repository_provider_access,
 )
-from hub.domain.source_control.connected_repository import ConnectedRepository, RepositorySlug
+from hub.domain.errors import DomainError
 from hub.domain.source_control.connection import SourceControlConnection, SourceControlProvider
+from hub.domain.source_control.repository import ConnectedRepository, RepositorySlug
 
 
 def _repository(project_id, connector_id, *, connected=True):
@@ -50,12 +51,13 @@ def test_repository_provider_access_resolves_scoped_domain_records_and_credentia
         uuid4(),
         installation_id=456,
         account_id=789,
+        github_user_id=987654,
+        github_user_login="octocat",
     )
     credential = GitHubInstallation(installation_id=456)
     repository = AsyncMock(spec=SourceControlRepository)
     repository.get_repository_state.return_value = domain_repository
     repository.get_source_control_connection.return_value = connector
-    repository.get_installation.return_value = credential
 
     access = asyncio.run(
         get_repository_provider_access(
@@ -69,9 +71,6 @@ def test_repository_provider_access_resolves_scoped_domain_records_and_credentia
         project_id=project_id, repository_id=repository_id
     )
     repository.get_source_control_connection.assert_awaited_once_with(
-        project_id=project_id, connector_id=connector_id
-    )
-    repository.get_installation.assert_awaited_once_with(
         project_id=project_id, connector_id=connector_id
     )
 
@@ -90,7 +89,6 @@ def test_repository_provider_access_rejects_missing_repository_before_connector_
 
     assert error.value.code == "repository_not_found"
     repository.get_source_control_connection.assert_not_awaited()
-    repository.get_installation.assert_not_awaited()
 
 
 def test_repository_provider_access_rejects_disconnected_connector_before_secret_read():
@@ -110,31 +108,18 @@ def test_repository_provider_access_rejects_disconnected_connector_before_secret
         )
 
     assert error.value.code == "connector_disconnected"
-    repository.get_installation.assert_not_awaited()
 
 
-def test_repository_provider_access_rejects_credentialless_connector():
-    project_id, connector_id = uuid4(), uuid4()
-    domain_repository = _repository(project_id, connector_id)
-    connector = SourceControlConnection(
-        connector_id,
-        project_id,
-        SourceControlProvider.GITHUB,
-        "owner",
-        uuid4(),
-        installation_id=456,
-        account_id=789,
-    )
-    repository = AsyncMock(spec=SourceControlRepository)
-    repository.get_repository_state.return_value = domain_repository
-    repository.get_source_control_connection.return_value = connector
-    repository.get_installation.return_value = None
-
-    with pytest.raises(HubApplicationError) as error:
-        asyncio.run(
-            get_repository_provider_access(
-                repository, project_id=project_id, repository_id=domain_repository.id
-            )
+def test_connected_source_control_connection_always_has_installation_identity():
+    with pytest.raises(DomainError):
+        SourceControlConnection(
+            uuid4(),
+            uuid4(),
+            SourceControlProvider.GITHUB,
+            "owner",
+            uuid4(),
+            installation_id=None,
+            account_id=789,
+            github_user_id=987654,
+            github_user_login="octocat",
         )
-
-    assert error.value.code == "connector_credential_unavailable"
